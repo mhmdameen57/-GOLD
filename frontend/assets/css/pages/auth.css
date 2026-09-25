@@ -1,0 +1,130 @@
+/* Login and registration (P4-T13): a single centred card, no app shell. */
+
+.auth-page {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-4);
+  min-block-size: 100vh;
+  padding: var(--space-4);
+}
+
+.auth-tools {
+  display: flex;
+  justify-content: flex-end;
+  inline-size: min(100%, 440px);
+}
+
+.auth-card {
+  display: grid;
+  gap: var(--space-5);
+  inline-size: min(100%, 440px);
+  box-shadow: var(--shadow-md);
+}
+
+.auth-card h1 {
+  font-size: var(--fs-xl);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--fw-bold);
+}
+
+.auth-notice {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  font-size: var(--fs-sm);
+}
+
+.auth-disclaimer {
+  inline-size: min(100%, 440px);
+  text-align: center;
+}
+
+.password-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.code-input {
+  font-size: var(--fs-lg);
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+
+/* Strength meter: 4 segments; colour + the text next to it (colour is never the only cue). */
+.strength {
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-3);
+  overflow: hidden;
+}
+
+.strength span {
+  display: block;
+  block-size: 100%;
+  inline-size: calc(var(--level, 0) * 25%);
+  background: var(--color-danger);
+  transition: inline-size var(--duration-fast) var(--ease);
+}
+
+.strength[data-strength='0'] {
+  --level: 0;
+}
+
+.strength[data-strength='1'] {
+  --level: 1;
+}
+
+.strength[data-strength='2'] {
+  --level: 2;
+}
+
+.strength[data-strength='2'] span {
+  background: var(--color-warning);
+}
+
+.strength[data-strength='3'] {
+  --level: 3;
+}
+
+.strength[data-strength='3'] span,
+.strength[data-strength='4'] span {
+  background: var(--color-success);
+}
+
+.strength[data-strength='4'] {
+  --level: 4;
+}
+
+.rules {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.rules li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.rules li[data-ok='true'] {
+  color: var(--color-success);
+}
+
+.disclaimer-box {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+}

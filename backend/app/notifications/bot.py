@@ -1,0 +1,343 @@
+"""Telegram bot service (P3-T11/T12).
+
+    python -m app.notifications.bot
+
+Two concurrent loops:
+  • commands (long polling): /start <token> links a chat; /status /signals /stop /resume /help
+    work only for linked chats. /stop and /resume ask for confirmation with inline buttons.
+  • dispatcher: forwards bus events — approved signals, outcomes, system alerts, execution
+    results — to linked chats. In semi-auto mode a signal carries a signed "execute" button.
+    Identical alerts are sent at most once per 10 minutes; loss-limit alerts once per trading day.
+"""
+
+import asyncio
+import json
+import sys
+from datetime import UTC, datetime
+from typing import Any
+
+import structlog
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.audit import audit
+from app.core.events import EVENT_PREFIX, heartbeat_forever
+from app.data.repository import dialect_insert
+from app.execution.worker import COMMANDS_KEY
+from app.models.signals import Signal, TelegramLink
+from app.notifications import actions
+from app.notifications import templates as tpl
+from app.notifications.telegram import TelegramClient, TelegramError, inline_keyboard
+from app.risk.kill_switch import get_state, set_state
+from app.risk.limits import trading_day_start
+from app.signals.account import paper_snapshot
+from app.signals.config import load_configs, load_settings
+
+log = structlog.get_logger()
+
+ALERT_DEDUPE_SECONDS = 600
+ALERT_TYPES = {
+    "data.stale",
+    "data.recovered",
+    "killswitch.changed",
+    "strategy.unhealthy",
+    "strategy.recovered",
+    "risk.limit_reached",
+    "execution.orphan",
+    "ai.budget_exceeded",
+}
+EXECUTE_LABEL = "⚡ تنفيذ على الحساب التجريبي"
+
+
+class BotService:
+    def __init__(
+        self,
+        client: TelegramClient,
+        sessions: async_sessionmaker[AsyncSession],
+        redis: Redis,
+        admin_chat_ids: list[int] | None = None,
+        secret: str = "",
+    ) -> None:
+        self.client, self.sessions, self.redis = client, sessions, redis
+        self.admin_chat_ids = set(admin_chat_ids or [])
+        self.secret = secret  # signs the execute buttons (app.notifications.actions)
+
+    # --- recipients -------------------------------------------------------------------------
+
+    async def linked_chats(self) -> list[int]:
+        async with self.sessions() as s:
+            rows = await s.scalars(
+                select(TelegramLink.chat_id).where(TelegramLink.active.is_(True))
+            )
+            return list(rows)
+
+    async def is_linked(self, chat_id: int) -> bool:
+        async with self.sessions() as s:
+            link = await s.get(TelegramLink, chat_id)
+            return bool(link and link.active)
+
+    async def send(self, chat_id: int, text: str, markup: dict[str, Any] | None = None) -> None:
+        try:
+            await self.client.send_message(chat_id, text, markup)
+        except TelegramError as exc:
+            log.warning(
+                "telegram_send_failed", chat_id=chat_id, code=exc.code, error=exc.description
+            )
+            if exc.code == 403:  # the user blocked the bot: stop sending to that chat
+                async with self.sessions() as s:
+                    link = await s.get(TelegramLink, chat_id)
+                    if link:
+                        link.active = False
+                        await s.commit()
+
+    async def broadcast(
+        self, text: str, *, admins_too: bool = False, markup: dict[str, Any] | None = None
+    ) -> None:
+        targets = set(await self.linked_chats()) | (self.admin_chat_ids if admins_too else set())
+        await asyncio.gather(*(self.send(c, text, markup) for c in sorted(targets)))
+
+    # --- commands -----------------------------------------------------------------------------
+
+    async def handle_update(self, update: dict[str, Any]) -> None:
+        if "callback_query" in update:
+            await self._callback(update["callback_query"])
+            return
+        message = update.get("message") or {}
+        text = (message.get("text") or "").strip()
+        chat = message.get("chat") or {}
+        chat_id = chat.get("id")
+        if not chat_id or not text.startswith("/"):
+            return
+        command, _, arg = text.partition(" ")
+        command = command.split("@")[0].lower()
+
+        if command == "/start":
+            await self._link(chat_id, arg.strip(), (message.get("from") or {}).get("username"))
+            return
+        if not await self.is_linked(chat_id):
+            await self.send(
+                chat_id,
+                tpl.NOT_LINKED,
+            )
+            return
+        if command == "/status":
+            await self.send(chat_id, await self._status())
+        elif command == "/signals":
+            await self.send(chat_id, await self._signals())
+        elif command == "/stop":
+            await self.send(
+                chat_id,
+                "هل تريد إيقاف كل التداول الآلي الآن؟",
+                inline_keyboard([("⛔ إيقاف الآن", "kill:on"), ("إلغاء", "kill:cancel")]),
+            )
+        elif command == "/resume":
+            await self.send(
+                chat_id,
+                "هل تريد استئناف التداول؟",
+                inline_keyboard([("▶️ استئناف", "kill:off"), ("إلغاء", "kill:cancel")]),
+            )
+        else:
+            await self.send(chat_id, tpl.HELP)
+
+    async def _link(self, chat_id: int, token: str, username: str | None) -> None:
+        owner = await self.redis.getdel(f"telegram:link:{token}") if token else None
+        if not owner:
+            await self.send(chat_id, "رمز الربط غير صالح أو منتهي. أنشئ رمزاً جديداً من الإعدادات.")
+            return
+        async with self.sessions() as s:
+            stmt = dialect_insert(s, TelegramLink).values(
+                chat_id=chat_id, username=username, active=True
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["chat_id"], set_={"active": True, "username": username}
+            )
+            await s.execute(stmt)
+            await s.commit()
+        await self.send(
+            chat_id, "✅ تم ربط هذه المحادثة. ستصلك الإشارات والتنبيهات هنا.\n\n" + tpl.HELP
+        )
+
+    async def _callback(self, cq: dict[str, Any]) -> None:
+        data = cq.get("data", "")
+        message = cq.get("message") or {}
+        chat_id = (message.get("chat") or {}).get("id")
+        if data.startswith(f"{actions.PREFIX}:"):
+            await self._execute_callback(cq["id"], chat_id, data)
+            return
+        await self.client.answer_callback(cq["id"])
+        if not chat_id or not await self.is_linked(chat_id):
+            return
+        if data in ("kill:on", "kill:off"):
+            async with self.sessions() as s:
+                await set_state(
+                    self.redis, s, active=data == "kill:on", actor=f"telegram:{chat_id}"
+                )
+            text = "⛔ تم تفعيل إيقاف الطوارئ." if data == "kill:on" else "▶️ تم استئناف التداول."
+        else:
+            text = "تم الإلغاء."
+        await self.client.edit_message(chat_id, message["message_id"], text)
+
+    async def _execute_callback(self, callback_id: str, chat_id: int | None, data: str) -> None:
+        """Semi-auto (P5-T08): queue the same command as the web button. The worker re-checks the
+        mode, the signal, the broker and every risk limit, and reports back in this chat."""
+        signal_id = actions.parse_execute_callback(self.secret, data, datetime.now(UTC))
+        if not chat_id or not await self.is_linked(chat_id):
+            await self.client.answer_callback(callback_id, "غير مسموح")
+            return
+        if signal_id is None:
+            await self.client.answer_callback(callback_id, "انتهت صلاحية الزر أو أنه غير صالح")
+            return
+        async with self.sessions() as s:
+            mode = (await load_settings(s)).execution_mode
+            if mode == "signals_only":
+                await self.client.answer_callback(callback_id, "التنفيذ متوقف (إشارات فقط)")
+                return
+            await audit(
+                s,
+                actor=f"telegram:{chat_id}",
+                action="execution.queued",
+                entity="signal",
+                entity_id=signal_id,
+            )
+            await s.commit()
+        await self.redis.rpush(  # type: ignore[misc]
+            COMMANDS_KEY,
+            json.dumps({"op": "execute", "signal_id": signal_id, "actor": f"telegram:{chat_id}"}),
+        )
+        await self.client.answer_callback(callback_id, "⏳ تم إرسال أمر التنفيذ")
+
+    async def _execute_markup(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.secret or not data.get("valid_until"):
+            return None
+        async with self.sessions() as s:
+            if (await load_settings(s)).execution_mode != "semi_auto":
+                return None
+        valid_until = datetime.fromisoformat(data["valid_until"])
+        callback = actions.execute_callback(self.secret, data["id"], valid_until)
+        return inline_keyboard([(EXECUTE_LABEL, callback)])
+
+    async def _status(self) -> str:
+        async with self.sessions() as s:
+            settings = await load_settings(s)
+            configs = await load_configs(s)
+            now = datetime.now(UTC)
+            snap = await paper_snapshot(s, settings, now)
+            last = await s.scalar(
+                select(Signal.created_at).order_by(Signal.created_at.desc()).limit(1)
+            )
+            kill = await get_state(self.redis, s)
+        return tpl.status_message(
+            kill_active=kill.active,
+            strategies=[n for n, c in configs.items() if c.enabled],
+            open_positions=snap.open_positions,
+            today_pnl=float(snap.realized_today),
+            balance=float(snap.balance),
+            last_signal=last.isoformat() if last else None,
+        )
+
+    async def _signals(self) -> str:
+        from app.signals.serialize import signal_to_dict
+
+        async with self.sessions() as s:
+            rows = await s.scalars(
+                select(Signal)
+                .where(Signal.status == "active")
+                .order_by(Signal.created_at.desc())
+                .limit(5)
+            )
+            items = [signal_to_dict(r) for r in rows]
+        if not items:
+            return "لا توجد إشارات نشطة الآن."
+        return "\n\n———\n\n".join(tpl.signal_message(i) for i in items)
+
+    async def poll_forever(self) -> None:
+        offset: int | None = None
+        while True:
+            try:
+                for update in await self.client.get_updates(offset):
+                    offset = update["update_id"] + 1
+                    try:
+                        await self.handle_update(update)
+                    except Exception:
+                        log.exception("telegram_update_failed", update_id=update.get("update_id"))
+            except Exception:
+                log.exception("telegram_poll_failed")
+                await asyncio.sleep(5)
+
+    # --- dispatcher -------------------------------------------------------------------------------
+
+    async def dispatch(self, event: dict[str, Any]) -> bool:
+        """Send one bus event if it concerns the user. Returns True when something was sent."""
+        etype, data = event.get("type", ""), event.get("data") or {}
+        if etype == "signal.created":
+            if data.get("status") == "active":  # rejected signals are visible in the UI only
+                markup = await self._execute_markup(data)
+                await self.broadcast(tpl.signal_message(data), markup=markup)
+                return True
+            return False
+        if etype == "report.daily":
+            await self.broadcast(tpl.daily_report_message(data))
+            return True
+        if etype == "execution.result":
+            await self.broadcast(tpl.execution_result_message(data))
+            return True
+        if etype == "execution.closed":
+            await self.broadcast(tpl.execution_closed_message(data))
+            return True
+        if etype == "signal.updated" and data.get("outcome") not in (None, "pending", "none"):
+            if await self.redis.set(f"alert:outcome:{data['id']}", "1", nx=True, ex=86400 * 30):
+                await self.broadcast(tpl.outcome_message(data))
+                return True
+            return False
+        if etype in ALERT_TYPES:
+            text = tpl.alert_message(etype, data)
+            if etype == "risk.limit_reached":  # once per trading day and limit
+                day = trading_day_start(datetime.now(UTC)).date().isoformat()
+                key = f"alert:limit:{data.get('reason')}:{day}"
+            else:
+                key = f"alert:dedupe:{etype}:{data.get('strategy') or data.get('active') or ''}"
+            if text and await self.redis.set(key, "1", nx=True, ex=ALERT_DEDUPE_SECONDS):
+                await self.broadcast(text, admins_too=True)
+                return True
+        return False
+
+    async def dispatch_forever(self) -> None:
+        pubsub = self.redis.pubsub()
+        await pubsub.subscribe(
+            f"{EVENT_PREFIX}signals", f"{EVENT_PREFIX}system", f"{EVENT_PREFIX}trades"
+        )
+        async for message in pubsub.listen():
+            if message.get("type") != "message":
+                continue
+            try:
+                await self.dispatch(json.loads(message["data"]))
+            except Exception:
+                log.exception("telegram_dispatch_failed")
+
+
+async def _main() -> int:
+    from app.config import get_settings
+    from app.db import get_sessionmaker
+    from app.redis_client import get_redis
+
+    settings = get_settings()
+    if not settings.telegram_bot_token:
+        log.warning("telegram_disabled", reason="TELEGRAM_BOT_TOKEN not set; idling")
+        # Idle forever (no crash loop); the heartbeat tells the admin page why nothing is sent.
+        await heartbeat_forever(get_redis(), "telegram", note="no_token")
+    bot = BotService(
+        TelegramClient(settings.telegram_bot_token),
+        get_sessionmaker(),
+        get_redis(),
+        settings.telegram_admin_chat_ids,
+        secret=settings.secret_key,
+    )
+    await asyncio.gather(
+        bot.poll_forever(), bot.dispatch_forever(), heartbeat_forever(get_redis(), "telegram")
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(_main()))

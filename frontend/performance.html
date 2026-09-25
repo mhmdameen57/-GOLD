@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>الأداء — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/performance.css" />
+    <script type="module" src="/assets/js/pages/performance.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="performance.title"></h1>
+          <p class="muted" data-i18n="performance.subtitle"></p>
+        </div>
+        <div class="segmented" role="group" data-range data-i18n-attr="aria-label:performance.range">
+          <button type="button" data-value="30" aria-pressed="false" data-i18n="performance.range_30"></button>
+          <button type="button" data-value="90" aria-pressed="false" data-i18n="performance.range_90"></button>
+          <button type="button" data-value="365" aria-pressed="false" data-i18n="performance.range_365"></button>
+          <button type="button" data-value="all" aria-pressed="true" data-i18n="performance.range_all"></button>
+        </div>
+      </header>
+
+      <p class="banner banner-info" data-i18n="common.paper_mode"></p>
+
+      <section class="perf-tiles" aria-live="polite" data-tiles>
+        <stat-tile data-tile="net" label-key="performance.net"></stat-tile>
+        <stat-tile data-tile="win_rate" label-key="performance.win_rate"></stat-tile>
+        <stat-tile data-tile="profit_factor" label-key="performance.profit_factor"></stat-tile>
+        <stat-tile data-tile="max_dd" label-key="performance.max_dd"></stat-tile>
+        <stat-tile data-tile="avg_r" label-key="performance.avg_r"></stat-tile>
+        <stat-tile data-tile="trades" label-key="performance.trades"></stat-tile>
+        <stat-tile data-tile="return" label-key="performance.return"></stat-tile>
+        <stat-tile data-tile="streak" label-key="performance.streak"></stat-tile>
+      </section>
+
+      <section class="card perf-section" aria-labelledby="perf-equity">
+        <h2 class="card-title" id="perf-equity" data-i18n="performance.equity"></h2>
+        <p class="empty-state" data-empty hidden></p>
+        <equity-chart data-equity></equity-chart>
+      </section>
+
+      <div class="page-grid perf-section">
+        <section class="card span-6" aria-labelledby="perf-monthly">
+          <h2 class="card-title" id="perf-monthly" data-i18n="performance.monthly"></h2>
+          <data-table page-size="12" caption-key="performance.monthly" data-monthly></data-table>
+        </section>
+        <section class="card span-6" aria-labelledby="perf-strategy">
+          <h2 class="card-title" id="perf-strategy" data-i18n="performance.by_strategy"></h2>
+          <data-table page-size="10" caption-key="performance.by_strategy" data-by-strategy></data-table>
+        </section>
+      </div>
+
+      <section class="card perf-section" aria-labelledby="perf-compare">
+        <h2 class="card-title" id="perf-compare" data-i18n="performance.comparison"></h2>
+        <div class="table-scroll" data-comparison></div>
+      </section>
+
+      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

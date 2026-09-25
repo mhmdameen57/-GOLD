@@ -1,0 +1,289 @@
+/*
+ * App shell (P4-T03). Breakpoints: 640 / 1024 / 1280px.
+ * Grid columns follow the document direction, so the sidebar sits on the right in RTL.
+ */
+
+app-shell {
+  display: grid;
+  grid-template:
+    'topbar topbar' var(--topbar-size)
+    'sidebar main' 1fr
+    / var(--sidebar-size) minmax(0, 1fr);
+  min-block-size: 100vh;
+}
+
+.topbar {
+  grid-area: topbar;
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-inline: var(--space-4);
+  background: var(--color-surface);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text);
+  font-weight: var(--fw-bold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.brand:hover {
+  color: var(--color-text);
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+  font-size: var(--fs-sm);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.nav-toggle {
+  display: none;
+}
+
+.sidebar {
+  grid-area: sidebar;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  inset-block-start: var(--topbar-size);
+  block-size: calc(100vh - var(--topbar-size));
+  overflow-y: auto;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border-inline-end: 1px solid var(--color-border);
+}
+
+.nav-list {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-3);
+  border-inline-start: 3px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.nav-link:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.nav-link[aria-current='page'] {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  border-inline-start-color: var(--color-primary);
+}
+
+.nav-backdrop {
+  display: none;
+}
+
+.main {
+  grid-area: main;
+  min-inline-size: 0;
+  padding: var(--space-6);
+}
+
+.main:focus {
+  outline: none;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-end: var(--space-6);
+}
+
+.page-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.page-grid > * {
+  min-inline-size: 0;
+}
+
+.span-12 {
+  grid-column: span 12;
+}
+
+.span-8 {
+  grid-column: span 8;
+}
+
+.span-6 {
+  grid-column: span 6;
+}
+
+.span-4 {
+  grid-column: span 4;
+}
+
+.span-3 {
+  grid-column: span 3;
+}
+
+@media (width <= 1280px) {
+  .span-3 {
+    grid-column: span 6;
+  }
+}
+
+/* Tablet & phone: sidebar becomes an off-canvas drawer. */
+@media (width <= 1024px) {
+  app-shell {
+    grid-template:
+      'topbar' var(--topbar-size)
+      'main' 1fr
+      / minmax(0, 1fr);
+  }
+
+  .nav-toggle {
+    display: inline-flex;
+  }
+
+  .sidebar {
+    --drawer-hidden: -100%;
+
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: var(--z-drawer);
+    inline-size: min(85vw, 300px);
+    block-size: 100vh;
+    box-shadow: var(--shadow-lg);
+    translate: var(--drawer-hidden) 0;
+    visibility: hidden;
+    transition:
+      translate var(--duration-base) var(--ease),
+      visibility 0s linear var(--duration-base);
+  }
+
+  [dir='rtl'] .sidebar {
+    --drawer-hidden: 100%;
+  }
+
+  app-shell[data-nav-open] .sidebar {
+    translate: 0 0;
+    visibility: visible;
+    transition: translate var(--duration-base) var(--ease);
+  }
+
+  app-shell[data-nav-open] .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-drawer) - 1);
+    background: var(--color-overlay);
+  }
+
+  .span-8,
+  .span-6,
+  .span-4 {
+    grid-column: span 12;
+  }
+
+  .main {
+    padding: var(--space-4);
+  }
+}
+
+@media (width <= 640px) {
+  .span-3 {
+    grid-column: span 12;
+  }
+
+  .brand-name {
+    display: none;
+  }
+
+  .topbar {
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
+  }
+}
+
+/* Hidden until the shell has built itself (no flash of unstyled content). Opacity, not
+   visibility: WebKit can leave a stale inherited `visibility: hidden` on the moved children. */
+app-shell:not([data-ready]) {
+  opacity: 0;
+}
+
+.mock-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-end: var(--space-4);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
+  border: 1px dashed var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+/* Compact top bar on phones: connection badge becomes a dot (text stays for screen readers). */
+@media (width <= 640px) {
+  .topbar status-badge {
+    gap: 0;
+    padding: 6px;
+    font-size: 0;
+  }
+
+  .topbar .btn-ghost {
+    padding-inline: var(--space-2);
+  }
+
+  .topbar-actions {
+    gap: var(--space-1);
+  }
+}
+
+.topbar-actions,
+.brand {
+  min-inline-size: 0;
+}
+
+.sidebar-account {
+  margin-block-start: auto;
+  padding: var(--space-3);
+  overflow-wrap: anywhere;
+}

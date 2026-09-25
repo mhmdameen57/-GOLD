@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>الاختبار الخلفي — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/backtest.css" />
+    <script type="module" src="/assets/js/pages/backtest.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="backtest.title"></h1>
+          <p class="muted" data-i18n="backtest.subtitle"></p>
+        </div>
+      </header>
+
+      <div class="bt-layout">
+        <section class="card bt-form-card" aria-labelledby="bt-new">
+          <h2 class="card-title" id="bt-new" data-i18n="backtest.new_run"></h2>
+          <form class="stack bt-form" data-form novalidate>
+            <div class="field">
+              <label for="bt-strategy" data-i18n="backtest.strategy"></label>
+              <select id="bt-strategy" class="select" name="strategy" required></select>
+            </div>
+
+            <fieldset class="field">
+              <legend data-i18n="backtest.mode"></legend>
+              <div class="segmented" role="radiogroup" data-mode>
+                <button type="button" data-value="single" aria-pressed="true" data-i18n="backtest.mode_single"></button>
+                <button
+                  type="button"
+                  data-value="walk_forward"
+                  aria-pressed="false"
+                  data-i18n="backtest.mode_wf"
+                ></button>
+              </div>
+            </fieldset>
+
+            <div class="bt-row">
+              <div class="field">
+                <label for="bt-from" data-i18n="backtest.from"></label>
+                <input id="bt-from" class="input" type="date" name="start" required />
+              </div>
+              <div class="field">
+                <label for="bt-to" data-i18n="backtest.to"></label>
+                <input id="bt-to" class="input" type="date" name="end" required />
+              </div>
+            </div>
+
+            <div class="bt-row">
+              <div class="field">
+                <label for="bt-risk" data-i18n="backtest.risk"></label>
+                <input
+                  id="bt-risk"
+                  class="input num"
+                  type="number"
+                  name="risk"
+                  min="0.1"
+                  max="2"
+                  step="0.1"
+                  value="1"
+                  required
+                />
+              </div>
+              <div class="field">
+                <label for="bt-exit" data-i18n="backtest.exit_mode"></label>
+                <select id="bt-exit" class="select" name="exit_mode">
+                  <option value="partial" data-i18n="backtest.exit_partial"></option>
+                  <option value="tp1" data-i18n="backtest.exit_tp1"></option>
+                  <option value="tp2" data-i18n="backtest.exit_tp2"></option>
+                </select>
+              </div>
+            </div>
+
+            <div class="bt-row" data-wf-only hidden>
+              <div class="field">
+                <label for="bt-train" data-i18n="backtest.train_months"></label>
+                <input id="bt-train" class="input num" type="number" name="train_months" min="3" max="36" value="12" />
+              </div>
+              <div class="field">
+                <label for="bt-test" data-i18n="backtest.test_months"></label>
+                <input id="bt-test" class="input num" type="number" name="test_months" min="1" max="12" value="3" />
+              </div>
+            </div>
+
+            <fieldset class="stack-sm">
+              <legend data-i18n="backtest.params"></legend>
+              <p class="muted text-xs" data-wf-only hidden data-i18n="backtest.grid_hint"></p>
+              <div class="bt-params" data-params></div>
+              <p class="text-sm" data-combos hidden></p>
+            </fieldset>
+
+            <p class="field-error" role="alert" data-form-error hidden></p>
+            <button type="submit" class="btn" data-submit data-i18n="backtest.run"></button>
+          </form>
+        </section>
+
+        <section class="card bt-result-card" aria-labelledby="bt-result" aria-live="polite">
+          <div class="card-header">
+            <h2 class="card-title" id="bt-result" data-i18n="backtest.result"></h2>
+            <status-badge data-run-status hidden></status-badge>
+          </div>
+          <div data-result>
+            <p class="empty-state" data-i18n="backtest.empty"></p>
+          </div>
+        </section>
+      </div>
+
+      <section class="card bt-history" aria-labelledby="bt-history">
+        <div class="card-header">
+          <h2 class="card-title" id="bt-history" data-i18n="backtest.history"></h2>
+          <div class="row">
+            <span class="muted text-sm" data-i18n="backtest.compare_hint"></span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              data-compare
+              disabled
+              data-i18n="backtest.compare"
+            ></button>
+          </div>
+        </div>
+        <data-table page-size="8" row-clickable caption-key="backtest.history" data-history></data-table>
+      </section>
+
+      <section class="card" aria-labelledby="bt-compare" data-compare-card hidden>
+        <h2 class="card-title" id="bt-compare" data-i18n="backtest.compare_title"></h2>
+        <equity-chart data-compare-chart></equity-chart>
+        <div
+          class="table-scroll bt-compare-table"
+          tabindex="0"
+          role="region"
+          data-i18n-attr="aria-label:backtest.compare_title"
+          data-compare-table
+        ></div>
+      </section>
+
+      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

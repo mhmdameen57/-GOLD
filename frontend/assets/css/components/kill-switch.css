@@ -1,0 +1,30 @@
+kill-switch {
+  display: inline-flex;
+}
+
+kill-switch .btn {
+  gap: var(--space-2);
+}
+
+kill-switch[data-active] .btn {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  color: var(--color-surface);
+  animation: kill-pulse 2s ease-in-out infinite;
+}
+
+@keyframes kill-pulse {
+  50% {
+    box-shadow: 0 0 0 4px var(--color-danger-bg);
+  }
+}
+
+@media (width <= 640px) {
+  kill-switch .kill-label {
+    display: none;
+  }
+
+  kill-switch .btn {
+    padding-inline: var(--space-3);
+  }
+}

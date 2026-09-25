@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>لوحة التحكم — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/dashboard.css" />
+    <script type="module" src="/assets/js/pages/dashboard.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="dashboard.title"></h1>
+          <p class="muted" data-i18n="dashboard.subtitle"></p>
+        </div>
+      </header>
+
+      <p class="banner banner-danger" role="alert" data-stale-banner hidden></p>
+      <p class="banner banner-warning" role="status" data-kill-banner hidden></p>
+      <p class="banner banner-info" data-i18n="common.paper_mode"></p>
+
+      <section class="dash-tiles" data-i18n-attr="aria-label:dashboard.today">
+        <stat-tile data-tile="balance" label-key="dashboard.balance"></stat-tile>
+        <stat-tile data-tile="today" label-key="dashboard.today_pnl"></stat-tile>
+        <stat-tile data-tile="daily" label-key="dashboard.daily_left"></stat-tile>
+        <stat-tile data-tile="open" label-key="dashboard.open_trades"></stat-tile>
+      </section>
+
+      <div class="page-grid">
+        <section class="card span-8 dash-chart" aria-labelledby="dash-chart-title">
+          <h2 class="visually-hidden" id="dash-chart-title" data-i18n="chart.label"></h2>
+          <price-chart timeframe="H1" timeframes="M1,M5,M15,H1,H4,D1" structure></price-chart>
+        </section>
+
+        <section class="card span-4" aria-labelledby="dash-market">
+          <h2 class="card-title" id="dash-market" data-i18n="dashboard.market"></h2>
+          <dl class="kv dash-market" data-market aria-busy="true"></dl>
+        </section>
+
+        <section class="card span-6" aria-labelledby="dash-signals">
+          <div class="card-header">
+            <h2 class="card-title" id="dash-signals" data-i18n="dashboard.active_signals"></h2>
+            <a class="link-btn" href="/signals.html?status=active" data-i18n="common.view_all"></a>
+          </div>
+          <div class="stack" data-signals aria-live="polite"></div>
+        </section>
+
+        <section class="card span-6" aria-labelledby="dash-trades">
+          <div class="card-header">
+            <h2 class="card-title" id="dash-trades" data-i18n="dashboard.open_trades"></h2>
+            <a class="link-btn" href="/trades.html" data-i18n="common.view_all"></a>
+          </div>
+          <data-table page-size="5" caption-key="dashboard.open_trades" data-trades></data-table>
+        </section>
+
+        <section class="card span-12" aria-labelledby="dash-report">
+          <div class="card-header">
+            <h2 class="card-title" id="dash-report" data-i18n="report.title"></h2>
+            <button type="button" class="link-btn" data-report-generate hidden data-i18n="report.generate"></button>
+          </div>
+          <div class="stack-sm" data-report aria-live="polite"></div>
+        </section>
+      </div>
+
+      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

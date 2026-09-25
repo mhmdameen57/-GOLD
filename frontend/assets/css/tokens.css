@@ -1,0 +1,171 @@
+/*
+ * Design tokens (P4-T01).
+ * Dark values are defined twice (system preference + explicit data-theme); `npm run check:contrast`
+ * verifies both copies are identical and that every text/background pair meets WCAG AA (4.5:1).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces & text */
+  --color-bg: #f6f5f1;
+  --color-surface: #fff;
+  --color-surface-2: #efede6;
+  --color-surface-3: #e4e1d7;
+  --color-text: #1c1b18;
+  --color-text-muted: #5a564d;
+  --color-border: #d6d2c4;
+  --color-border-strong: #b8b3a3;
+  --color-overlay: rgb(20 18 14 / 45%);
+
+  /* Brand & semantic */
+  --color-primary: #8a5f00;
+  --color-primary-hover: #724f00;
+  --color-primary-contrast: #fff;
+  --color-buy: #0d6e37;
+  --color-buy-bg: #e1f2e8;
+  --color-sell: #b3261e;
+  --color-sell-bg: #fbe7e5;
+  --color-warning: #7d5100;
+  --color-warning-bg: #fdf0d5;
+  --color-danger: #b3261e;
+  --color-danger-bg: #fbe7e5;
+  --color-success: #0d6e37;
+  --color-success-bg: #e1f2e8;
+  --color-info: #1f5fa8;
+  --color-info-bg: #e3eefb;
+
+  /* Chart */
+  --chart-grid: #ebe8df;
+  --chart-text: #5a564d;
+  --chart-up: #13894a;
+  --chart-down: #d0342c;
+  --chart-ema-fast: #1f5fa8;
+  --chart-ema-slow: #8a5f00;
+  --chart-ema-long: #7b3fa0;
+
+  /* Spacing (4px scale) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Typography */
+  --font-sans: 'IBM Plex Sans Arabic', system-ui, 'Segoe UI', tahoma, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', consolas, monospace;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.375rem;
+  --fs-2xl: 1.75rem;
+  --fw-regular: 400;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --lh-tight: 1.3;
+  --lh-base: 1.6;
+
+  /* Shape & depth */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 8%);
+  --shadow-lg: 0 12px 40px rgb(0 0 0 / 16%);
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layout */
+  --sidebar-size: 240px;
+  --topbar-size: 60px;
+  --touch-target: 44px;
+  --z-sticky: 10;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --color-bg: #121110;
+    --color-surface: #1b1a17;
+    --color-surface-2: #25231f;
+    --color-surface-3: #2f2c27;
+    --color-text: #f1efe8;
+    --color-text-muted: #b4ae9f;
+    --color-border: #3a372f;
+    --color-border-strong: #545046;
+    --color-overlay: rgb(0 0 0 / 60%);
+    --color-primary: #e3b64e;
+    --color-primary-hover: #efc668;
+    --color-primary-contrast: #1b1a17;
+    --color-buy: #5ccb8b;
+    --color-buy-bg: #173324;
+    --color-sell: #ff8a80;
+    --color-sell-bg: #3d1c1a;
+    --color-warning: #eeba52;
+    --color-warning-bg: #3a2c10;
+    --color-danger: #ff8a80;
+    --color-danger-bg: #3d1c1a;
+    --color-success: #5ccb8b;
+    --color-success-bg: #173324;
+    --color-info: #8ab8f0;
+    --color-info-bg: #16283d;
+    --chart-grid: #26241f;
+    --chart-text: #b4ae9f;
+    --chart-up: #3fb872;
+    --chart-down: #f0625a;
+    --chart-ema-fast: #6fa6ea;
+    --chart-ema-slow: #e3b64e;
+    --chart-ema-long: #c08be0;
+    --shadow-md: 0 4px 16px rgb(0 0 0 / 40%);
+    --shadow-lg: 0 12px 40px rgb(0 0 0 / 55%);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #121110;
+  --color-surface: #1b1a17;
+  --color-surface-2: #25231f;
+  --color-surface-3: #2f2c27;
+  --color-text: #f1efe8;
+  --color-text-muted: #b4ae9f;
+  --color-border: #3a372f;
+  --color-border-strong: #545046;
+  --color-overlay: rgb(0 0 0 / 60%);
+  --color-primary: #e3b64e;
+  --color-primary-hover: #efc668;
+  --color-primary-contrast: #1b1a17;
+  --color-buy: #5ccb8b;
+  --color-buy-bg: #173324;
+  --color-sell: #ff8a80;
+  --color-sell-bg: #3d1c1a;
+  --color-warning: #eeba52;
+  --color-warning-bg: #3a2c10;
+  --color-danger: #ff8a80;
+  --color-danger-bg: #3d1c1a;
+  --color-success: #5ccb8b;
+  --color-success-bg: #173324;
+  --color-info: #8ab8f0;
+  --color-info-bg: #16283d;
+  --chart-grid: #26241f;
+  --chart-text: #b4ae9f;
+  --chart-up: #3fb872;
+  --chart-down: #f0625a;
+  --chart-ema-fast: #6fa6ea;
+  --chart-ema-slow: #e3b64e;
+  --chart-ema-long: #c08be0;
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 40%);
+  --shadow-lg: 0 12px 40px rgb(0 0 0 / 55%);
+}

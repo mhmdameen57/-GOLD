@@ -1,0 +1,32 @@
+{
+  "name": "gold-platform-frontend-tools",
+  "private": true,
+  "description": "Dev tooling only. The frontend is plain HTML/CSS/JS served as-is, with no build step.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "lint": "npm run lint:js && npm run lint:css && npm run format:check && npm run check:i18n && npm run check:contrast",
+    "check:i18n": "node scripts/check-i18n.js",
+    "check:contrast": "node scripts/check-contrast.js",
+    "lint:js": "eslint frontend",
+    "lint:css": "stylelint \"frontend/**/*.css\"",
+    "format": "prettier --write \"frontend/**/*.{js,css,html,json}\"",
+    "format:check": "prettier --check \"frontend/**/*.{js,css,html,json}\"",
+    "test": "node --test \"frontend/tests/unit/**/*.test.js\"",
+    "test:e2e": "playwright test",
+    "serve": "node scripts/dev-server.js"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.63.0",
+    "eslint": "^10.11.0",
+    "eslint-plugin-no-unsanitized": "^4.1.0",
+    "globals": "^15.9.0",
+    "prettier": "^3.3.0",
+    "stylelint": "^16.9.0",
+    "stylelint-config-standard": "^36.0.0"
+  }
+}

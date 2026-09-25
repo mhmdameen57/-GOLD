@@ -1,0 +1,338 @@
+{
+  "strategy": "sweep_bos",
+  "params": {
+    "rr1": 1.0,
+    "rr2": 1.8,
+    "ema_fast": 50,
+    "ema_slow": 200,
+    "slope_bars": 5,
+    "use_vwap": true,
+    "atr_ratio_min": 0.7,
+    "atr_ratio_max": 1.8,
+    "swing_lookback": 20,
+    "structure_lookback": 3,
+    "confirm_bars": 3,
+    "close_pos_min": 0.65,
+    "sl_buffer_atr": 0.15,
+    "session_start": 12,
+    "session_end": 16,
+    "news_minutes": 10,
+    "assumed_spread": 0.35,
+    "max_cost_r": 0.15
+  },
+  "development_period": [
+    "2021-10-01",
+    "2026-03-19"
+  ],
+  "holdout_period": [
+    "2026-03-19",
+    "2026-09-19"
+  ],
+  "criteria": {
+    "min_trades": 30,
+    "min_positive_years": 0.6,
+    "min_plateau": 0.7,
+    "min_pf_double_costs": 1.0,
+    "max_mc_drawdown_p95": 25.0,
+    "max_random_p_value": 0.05
+  },
+  "summary": {
+    "trades": 351,
+    "net_profit": -1194.71,
+    "return_pct": -11.95,
+    "profit_factor": 0.581,
+    "win_rate": 0.41,
+    "avg_r": -0.163,
+    "max_drawdown_pct": 13.24
+  },
+  "by_year": [
+    {
+      "year": 2021,
+      "trades": 7,
+      "net": 2.89,
+      "profit_factor": 1.231,
+      "win_rate": 0.429,
+      "max_drawdown_pct": 0.11
+    },
+    {
+      "year": 2022,
+      "trades": 54,
+      "net": -201.42,
+      "profit_factor": 0.608,
+      "win_rate": 0.407,
+      "max_drawdown_pct": 2.82
+    },
+    {
+      "year": 2023,
+      "trades": 40,
+      "net": -252.69,
+      "profit_factor": 0.401,
+      "win_rate": 0.375,
+      "max_drawdown_pct": 2.77
+    },
+    {
+      "year": 2024,
+      "trades": 84,
+      "net": -410.14,
+      "profit_factor": 0.418,
+      "win_rate": 0.357,
+      "max_drawdown_pct": 4.46
+    },
+    {
+      "year": 2025,
+      "trades": 135,
+      "net": -337.77,
+      "profit_factor": 0.668,
+      "win_rate": 0.444,
+      "max_drawdown_pct": 3.44
+    },
+    {
+      "year": 2026,
+      "trades": 31,
+      "net": 4.42,
+      "profit_factor": 1.025,
+      "win_rate": 0.452,
+      "max_drawdown_pct": 1.13
+    }
+  ],
+  "positive_year_share": 0.333,
+  "plateau": [
+    {
+      "param": "rr1",
+      "value": 0.8,
+      "profit_factor": 0.555,
+      "no_effect": false
+    },
+    {
+      "param": "rr1",
+      "value": 1.2,
+      "profit_factor": 0.596,
+      "no_effect": false
+    },
+    {
+      "param": "rr2",
+      "value": 1.44,
+      "profit_factor": 0.601,
+      "no_effect": false
+    },
+    {
+      "param": "rr2",
+      "value": 2.16,
+      "profit_factor": 0.571,
+      "no_effect": false
+    },
+    {
+      "param": "ema_fast",
+      "value": 49,
+      "profit_factor": 0.588,
+      "no_effect": false
+    },
+    {
+      "param": "ema_fast",
+      "value": 51,
+      "profit_factor": 0.549,
+      "no_effect": false
+    },
+    {
+      "param": "ema_slow",
+      "value": 199,
+      "profit_factor": 0.581,
+      "no_effect": true
+    },
+    {
+      "param": "ema_slow",
+      "value": 201,
+      "profit_factor": 0.581,
+      "no_effect": true
+    },
+    {
+      "param": "slope_bars",
+      "value": 4,
+      "profit_factor": 0.565,
+      "no_effect": false
+    },
+    {
+      "param": "slope_bars",
+      "value": 6,
+      "profit_factor": 0.581,
+      "no_effect": false
+    },
+    {
+      "param": "atr_ratio_min",
+      "value": 0.56,
+      "profit_factor": 0.581,
+      "no_effect": true
+    },
+    {
+      "param": "atr_ratio_min",
+      "value": 0.84,
+      "profit_factor": 0.587,
+      "no_effect": false
+    },
+    {
+      "param": "atr_ratio_max",
+      "value": 1.44,
+      "profit_factor": 0.59,
+      "no_effect": false
+    },
+    {
+      "param": "atr_ratio_max",
+      "value": 2.16,
+      "profit_factor": 0.575,
+      "no_effect": false
+    },
+    {
+      "param": "swing_lookback",
+      "value": 19,
+      "profit_factor": 0.628,
+      "no_effect": false
+    },
+    {
+      "param": "swing_lookback",
+      "value": 21,
+      "profit_factor": 0.565,
+      "no_effect": false
+    },
+    {
+      "param": "structure_lookback",
+      "value": 2,
+      "profit_factor": 0.611,
+      "no_effect": false
+    },
+    {
+      "param": "structure_lookback",
+      "value": 4,
+      "profit_factor": 0.554,
+      "no_effect": false
+    },
+    {
+      "param": "confirm_bars",
+      "value": 2,
+      "profit_factor": 0.723,
+      "no_effect": false
+    },
+    {
+      "param": "confirm_bars",
+      "value": 4,
+      "profit_factor": 0.602,
+      "no_effect": false
+    },
+    {
+      "param": "close_pos_min",
+      "value": 0.52,
+      "profit_factor": 0.591,
+      "no_effect": false
+    },
+    {
+      "param": "close_pos_min",
+      "value": 0.78,
+      "profit_factor": 0.576,
+      "no_effect": false
+    },
+    {
+      "param": "sl_buffer_atr",
+      "value": 0.12,
+      "profit_factor": 0.583,
+      "no_effect": false
+    },
+    {
+      "param": "sl_buffer_atr",
+      "value": 0.18,
+      "profit_factor": 0.565,
+      "no_effect": false
+    },
+    {
+      "param": "session_start",
+      "value": 11,
+      "profit_factor": 0.589,
+      "no_effect": false
+    },
+    {
+      "param": "session_start",
+      "value": 13,
+      "profit_factor": 0.671,
+      "no_effect": false
+    },
+    {
+      "param": "session_end",
+      "value": 15,
+      "profit_factor": 0.562,
+      "no_effect": false
+    },
+    {
+      "param": "session_end",
+      "value": 17,
+      "profit_factor": 0.593,
+      "no_effect": false
+    },
+    {
+      "param": "news_minutes",
+      "value": 9,
+      "profit_factor": 0.581,
+      "no_effect": true
+    },
+    {
+      "param": "news_minutes",
+      "value": 11,
+      "profit_factor": 0.581,
+      "no_effect": true
+    },
+    {
+      "param": "assumed_spread",
+      "value": 0.28,
+      "profit_factor": 0.558,
+      "no_effect": false
+    },
+    {
+      "param": "assumed_spread",
+      "value": 0.42,
+      "profit_factor": 0.578,
+      "no_effect": false
+    },
+    {
+      "param": "max_cost_r",
+      "value": 0.12,
+      "profit_factor": 0.62,
+      "no_effect": false
+    },
+    {
+      "param": "max_cost_r",
+      "value": 0.18,
+      "profit_factor": 0.554,
+      "no_effect": false
+    }
+  ],
+  "plateau_share": 0.0,
+  "double_costs": {
+    "trades": 346,
+    "net_profit": -1989.37,
+    "return_pct": -19.89,
+    "profit_factor": 0.349,
+    "win_rate": 0.335,
+    "avg_r": -0.28,
+    "max_drawdown_pct": 20.19
+  },
+  "monte_carlo": {
+    "runs": 2000,
+    "max_drawdown_p50": 12.39,
+    "max_drawdown_p95": 17.19,
+    "return_p05": -16.87,
+    "return_p50": -11.91,
+    "probability_of_loss": 1.0
+  },
+  "random_direction": {
+    "runs": 100,
+    "random_net_p50": -836.0,
+    "random_net_p95": -396.12,
+    "p_value": 0.99
+  },
+  "checks": {
+    "enough_trades": true,
+    "positive_years": false,
+    "parameter_plateau": false,
+    "double_costs": false,
+    "monte_carlo_drawdown": true,
+    "beats_random_direction": false
+  },
+  "robust": false
+}

@@ -1,0 +1,17 @@
+{
+  "risk_percent": 0.5,
+  "daily_loss_limit_percent": 3,
+  "weekly_loss_limit_percent": 6,
+  "max_open_trades": 2,
+  "min_risk_reward": 1.5,
+  "news_filter_minutes": 30,
+  "min_confidence": 0.6,
+  "account_balance": 10000,
+  "allowed_sessions": ["asia", "london", "new_york"],
+  "execution_mode": "signals_only",
+  "language": "ar",
+  "theme": "system",
+  "timezone": "Asia/Riyadh",
+  "max_risk_percent": 2,
+  "can_edit_risk": true
+}

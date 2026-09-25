@@ -1,0 +1,269 @@
+{
+  "strategy": "structure_bounce",
+  "params": {
+    "rr1": 1.5,
+    "rr2": 3.0,
+    "swing_atr": 1.5,
+    "zone_atr": 0.3,
+    "max_age": 500,
+    "min_touches": 2,
+    "pierce_atr": 0.3,
+    "close_pos_min": 0.6,
+    "allow_sideways": true,
+    "sl_buffer_atr": 0.2,
+    "check_room": true,
+    "assumed_spread": 0.35,
+    "max_cost_r": 0.1
+  },
+  "development_period": [
+    "2021-10-01",
+    "2026-03-25"
+  ],
+  "holdout_period": [
+    "2026-03-25",
+    "2026-09-25"
+  ],
+  "criteria": {
+    "min_trades": 30,
+    "min_positive_years": 0.6,
+    "min_plateau": 0.7,
+    "min_pf_double_costs": 1.0,
+    "max_mc_drawdown_p95": 25.0,
+    "max_random_p_value": 0.05
+  },
+  "summary": {
+    "trades": 927,
+    "net_profit": -5148.99,
+    "return_pct": -51.49,
+    "profit_factor": 0.858,
+    "win_rate": 0.38,
+    "avg_r": -0.078,
+    "max_drawdown_pct": 52.48
+  },
+  "capital": {
+    "median_stop": 10.49,
+    "p90_stop": 28.83,
+    "min_balance_median": 1049.0,
+    "min_balance_p90": 2883.0,
+    "skipped_min_lot": 72,
+    "skipped_share": 0.072
+  },
+  "by_year": [
+    {
+      "year": 2021,
+      "trades": 55,
+      "net": -1303.48,
+      "profit_factor": 0.604,
+      "win_rate": 0.309,
+      "max_drawdown_pct": 17.29
+    },
+    {
+      "year": 2022,
+      "trades": 197,
+      "net": -1384.46,
+      "profit_factor": 0.852,
+      "win_rate": 0.386,
+      "max_drawdown_pct": 22.45
+    },
+    {
+      "year": 2023,
+      "trades": 190,
+      "net": -327.72,
+      "profit_factor": 0.959,
+      "win_rate": 0.405,
+      "max_drawdown_pct": 11.54
+    },
+    {
+      "year": 2024,
+      "trades": 199,
+      "net": -943.18,
+      "profit_factor": 0.874,
+      "win_rate": 0.382,
+      "max_drawdown_pct": 13.08
+    },
+    {
+      "year": 2025,
+      "trades": 233,
+      "net": -653.66,
+      "profit_factor": 0.903,
+      "win_rate": 0.378,
+      "max_drawdown_pct": 12.8
+    },
+    {
+      "year": 2026,
+      "trades": 53,
+      "net": -536.48,
+      "profit_factor": 0.635,
+      "win_rate": 0.34,
+      "max_drawdown_pct": 6.66
+    }
+  ],
+  "positive_year_share": 0.0,
+  "plateau": [
+    {
+      "param": "rr1",
+      "value": 1.2,
+      "profit_factor": 0.86,
+      "no_effect": false
+    },
+    {
+      "param": "rr1",
+      "value": 1.8,
+      "profit_factor": 0.883,
+      "no_effect": false
+    },
+    {
+      "param": "rr2",
+      "value": 2.4,
+      "profit_factor": 0.867,
+      "no_effect": false
+    },
+    {
+      "param": "rr2",
+      "value": 3.6,
+      "profit_factor": 0.875,
+      "no_effect": false
+    },
+    {
+      "param": "swing_atr",
+      "value": 1.2,
+      "profit_factor": 0.93,
+      "no_effect": false
+    },
+    {
+      "param": "swing_atr",
+      "value": 1.8,
+      "profit_factor": 0.906,
+      "no_effect": false
+    },
+    {
+      "param": "zone_atr",
+      "value": 0.24,
+      "profit_factor": 0.8,
+      "no_effect": false
+    },
+    {
+      "param": "zone_atr",
+      "value": 0.36,
+      "profit_factor": 0.901,
+      "no_effect": false
+    },
+    {
+      "param": "max_age",
+      "value": 499,
+      "profit_factor": 0.858,
+      "no_effect": false
+    },
+    {
+      "param": "max_age",
+      "value": 501,
+      "profit_factor": 0.857,
+      "no_effect": false
+    },
+    {
+      "param": "min_touches",
+      "value": 1,
+      "profit_factor": 0.897,
+      "no_effect": false
+    },
+    {
+      "param": "min_touches",
+      "value": 3,
+      "profit_factor": 1.03,
+      "no_effect": false
+    },
+    {
+      "param": "pierce_atr",
+      "value": 0.24,
+      "profit_factor": 0.872,
+      "no_effect": false
+    },
+    {
+      "param": "pierce_atr",
+      "value": 0.36,
+      "profit_factor": 0.847,
+      "no_effect": false
+    },
+    {
+      "param": "close_pos_min",
+      "value": 0.48,
+      "profit_factor": 0.867,
+      "no_effect": false
+    },
+    {
+      "param": "close_pos_min",
+      "value": 0.72,
+      "profit_factor": 0.82,
+      "no_effect": false
+    },
+    {
+      "param": "sl_buffer_atr",
+      "value": 0.16,
+      "profit_factor": 0.867,
+      "no_effect": false
+    },
+    {
+      "param": "sl_buffer_atr",
+      "value": 0.24,
+      "profit_factor": 0.895,
+      "no_effect": false
+    },
+    {
+      "param": "assumed_spread",
+      "value": 0.28,
+      "profit_factor": 0.886,
+      "no_effect": false
+    },
+    {
+      "param": "assumed_spread",
+      "value": 0.42,
+      "profit_factor": 0.879,
+      "no_effect": false
+    },
+    {
+      "param": "max_cost_r",
+      "value": 0.08,
+      "profit_factor": 0.853,
+      "no_effect": false
+    },
+    {
+      "param": "max_cost_r",
+      "value": 0.12,
+      "profit_factor": 0.886,
+      "no_effect": false
+    }
+  ],
+  "plateau_share": 0.045,
+  "double_costs": {
+    "trades": 993,
+    "net_profit": -7037.6,
+    "return_pct": -70.38,
+    "profit_factor": 0.763,
+    "win_rate": 0.372,
+    "avg_r": -0.133,
+    "max_drawdown_pct": 70.78
+  },
+  "monte_carlo": {
+    "runs": 2000,
+    "max_drawdown_p50": 57.92,
+    "max_drawdown_p95": 95.31,
+    "return_p05": -92.58,
+    "return_p50": -51.0,
+    "probability_of_loss": 0.975
+  },
+  "random_direction": {
+    "runs": 100,
+    "random_net_p50": -2461.37,
+    "random_net_p95": 3614.94,
+    "p_value": 0.92
+  },
+  "checks": {
+    "enough_trades": true,
+    "positive_years": false,
+    "parameter_plateau": false,
+    "double_costs": false,
+    "monte_carlo_drawdown": false,
+    "beats_random_direction": false
+  },
+  "robust": false
+}

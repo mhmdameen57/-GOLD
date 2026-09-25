@@ -1,0 +1,111 @@
+"""London breakout of the Asian range (P2-T08).
+
+Asian range = high/low of M15 bars from asia_start to asia_end (UTC). During the breakout window
+(window_start..window_end UTC), the first M15 close outside the range gives the direction —
+one trade per day at most. Skipped when the range is below min_range_atr or above
+max_range_atr × the previous completed D1 ATR(14), or when the Asian session is incomplete.
+Stop: the range midpoint. Targets: rr1 R and rr2 R.
+
+Times are fixed UTC hours per the plan (London opens 07:00 UTC in winter, 08:00 in summer);
+the window is a parameter so walk-forward can test both.
+"""
+
+from typing import Any, ClassVar
+
+import numpy as np
+import pandas as pd
+
+from app.analysis.context import attach_higher
+from app.analysis.indicators import atr
+from app.data.types import Timeframe
+from app.strategies.base import BarContext, Direction, Reason, Strategy, Vote, register
+
+
+def with_asian_range(m15: pd.DataFrame, asia_start: int, asia_end: int) -> pd.DataFrame:
+    """M15 OHLC plus asia_high / asia_low / asia_bars of the same UTC day, known only from
+    `asia_end` on (before that the session is still forming: NaN, so nothing looks ahead)."""
+    out = m15[["open", "high", "low", "close"]].copy()
+    hours = out.index.hour
+    day = out.index.normalize()
+    in_asia = (hours >= asia_start) & (hours < asia_end)
+    out["asia_high"] = out["high"].where(in_asia).groupby(day).transform("max")
+    out["asia_low"] = out["low"].where(in_asia).groupby(day).transform("min")
+    out["asia_bars"] = pd.Series(in_asia, index=out.index).groupby(day).transform("sum")
+    known = hours >= asia_end
+    for col in ("asia_high", "asia_low", "asia_bars"):
+        out[col] = out[col].where(known)
+    return out
+
+
+@register
+class LondonBreakout(Strategy):
+    name = "london_breakout"
+    timeframe: ClassVar[Timeframe] = "M15"
+    higher_timeframes: ClassVar[tuple[Timeframe, ...]] = ("D1",)
+    warmup = 96  # one day of M15 bars
+
+    class Params(Strategy.Params):
+        asia_start: int = 0
+        asia_end: int = 6
+        window_start: int = 7
+        window_end: int = 10
+        min_range_atr: float = 0.3
+        max_range_atr: float = 1.5
+        min_asia_bars: int = 16  # of 24 possible M15 bars
+        rr1: float = 1.5
+        rr2: float = 3.0
+
+    params: "LondonBreakout.Params"
+
+    def prepare(self, frames: dict[Timeframe, pd.DataFrame]) -> pd.DataFrame:
+        p = self.params
+        m15 = with_asian_range(frames["M15"], p.asia_start, p.asia_end)
+        hours = m15.index.hour
+        day = m15.index.normalize()
+
+        in_window = (hours >= p.window_start) & (hours < p.window_end)
+        breaks = in_window & ((m15["close"] > m15["asia_high"]) | (m15["close"] < m15["asia_low"]))
+        m15["first_break"] = breaks & (
+            pd.Series(breaks, index=m15.index).groupby(day).cumsum() == 1
+        )
+
+        d1 = frames["D1"][["open", "high", "low", "close"]].copy()
+        d1["atr"] = atr(d1, 14)
+        return attach_higher(m15, "M15", d1, "D1", ["atr"], "d1_")
+
+    def candidates(self, features: pd.DataFrame) -> "np.ndarray[Any, np.dtype[np.bool_]]":
+        mask = np.array(features["first_break"].fillna(False).to_numpy(dtype=bool))
+        mask[: self.warmup] = False
+        return mask
+
+    def evaluate(self, ctx: BarContext) -> Vote | None:
+        p = self.params
+        if not ctx.get("first_break"):
+            return None
+        hi, lo, d1_atr = ctx.get("asia_high"), ctx.get("asia_low"), ctx.get("d1_atr")
+        if (
+            np.isnan(hi)
+            or np.isnan(lo)
+            or np.isnan(d1_atr)
+            or ctx.get("asia_bars") < p.min_asia_bars
+        ):
+            return None
+        width = hi - lo
+        if not p.min_range_atr * d1_atr <= width <= p.max_range_atr * d1_atr:
+            return None
+        close = float(ctx.get("close"))
+        mid = round(float((hi + lo) / 2), 3)
+        direction: Direction = "BUY" if close > hi else "SELL"
+        side = "high" if direction == "BUY" else "low"
+        confidence = 0.62 + (0.05 if 0.5 * d1_atr <= width <= 1.0 * d1_atr else 0.0)
+        return Vote(
+            direction=direction,
+            entry=close,
+            stop_loss=mid,
+            take_profits=tuple(round(t, 3) for t in self.targets(direction, close, mid)),
+            confidence=round(confidence, 3),
+            reasons=(
+                Reason("asian_range_break", {"side": side}),
+                Reason("session_open", {"session": "london"}),
+            ),
+        )

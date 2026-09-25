@@ -1,0 +1,68 @@
+/* <app-drawer>: side sheet on a native dialog, anchored to the inline-end edge. */
+
+.drawer {
+  margin: 0;
+  margin-inline-start: auto;
+  inline-size: min(100%, 560px);
+  max-inline-size: 100%;
+  block-size: 100%;
+  max-block-size: 100%;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+}
+
+.drawer::backdrop {
+  background: var(--color-overlay);
+}
+
+.drawer[open] {
+  display: flex;
+  flex-direction: column;
+  animation: drawer-in var(--duration-base) var(--ease);
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.drawer-title {
+  font-size: var(--fs-lg);
+}
+
+.drawer-body {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  overflow-y: auto;
+}
+
+.drawer-section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.drawer-section h3 {
+  font-size: var(--fs-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer[open] {
+    animation: none;
+  }
+}

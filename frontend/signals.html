@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>الإشارات — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/lists.css" />
+    <script type="module" src="/assets/js/pages/signals.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="signals.title"></h1>
+          <p class="muted" data-i18n="signals.subtitle"></p>
+        </div>
+      </header>
+
+      <section class="card" aria-labelledby="signals-filters">
+        <h2 class="visually-hidden" id="signals-filters" data-i18n="signals.filters"></h2>
+        <form class="filters" data-filters>
+          <div class="field">
+            <label for="f-status" data-i18n="signals.f_status"></label>
+            <select id="f-status" class="select" name="status"></select>
+          </div>
+          <div class="field">
+            <label for="f-strategy" data-i18n="signals.f_strategy"></label>
+            <select id="f-strategy" class="select" name="strategy"></select>
+          </div>
+          <div class="field">
+            <label for="f-direction" data-i18n="signals.f_direction"></label>
+            <select id="f-direction" class="select" name="direction"></select>
+          </div>
+          <div class="field">
+            <label for="f-from" data-i18n="signals.f_from"></label>
+            <input id="f-from" class="input" type="date" name="from" />
+          </div>
+          <div class="field">
+            <label for="f-to" data-i18n="signals.f_to"></label>
+            <input id="f-to" class="input" type="date" name="to" />
+          </div>
+          <div class="filters-actions">
+            <button type="reset" class="btn btn-secondary" data-i18n="common.reset"></button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card list-card" aria-labelledby="signals-list">
+        <div class="card-header">
+          <h2 class="card-title" id="signals-list" data-i18n="signals.title"></h2>
+          <span class="muted text-sm" data-count aria-live="polite"></span>
+        </div>
+        <data-table page-size="15" row-clickable caption-key="signals.title" data-table></data-table>
+      </section>
+
+      <app-drawer data-drawer></app-drawer>
+      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

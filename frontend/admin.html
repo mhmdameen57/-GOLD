@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>لوحة المشرف — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/admin.css" />
+    <script type="module" src="/assets/js/pages/admin.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="admin.title"></h1>
+          <p class="muted" data-i18n="admin.subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-refresh data-i18n="common.retry"></button>
+      </header>
+
+      <p class="banner banner-danger" role="alert" data-forbidden hidden></p>
+
+      <div data-content>
+        <section class="admin-tiles">
+          <stat-tile data-tile="signals" label-key="admin.signals_24h"></stat-tile>
+          <stat-tile data-tile="users" label-key="admin.users"></stat-tile>
+          <stat-tile data-tile="ai" label-key="admin.ai"></stat-tile>
+        </section>
+
+        <div class="page-grid admin-section">
+          <section class="card span-6" aria-labelledby="admin-services">
+            <h2 class="card-title" id="admin-services" data-i18n="admin.services"></h2>
+            <data-table page-size="10" caption-key="admin.services" data-services></data-table>
+          </section>
+          <section class="card span-6" aria-labelledby="admin-data">
+            <h2 class="card-title" id="admin-data" data-i18n="admin.data"></h2>
+            <data-table page-size="10" caption-key="admin.data" data-sources></data-table>
+          </section>
+        </div>
+
+        <section class="card admin-section" aria-labelledby="admin-users">
+          <h2 class="card-title" id="admin-users" data-i18n="admin.users"></h2>
+          <data-table page-size="20" caption-key="admin.users" data-users></data-table>
+        </section>
+      </div>
+    </app-shell>
+  </body>
+</html>

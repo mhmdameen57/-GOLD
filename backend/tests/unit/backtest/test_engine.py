@@ -1,0 +1,197 @@
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from app.backtest.costs import CostModel
+from app.backtest.engine import EngineConfig, run_backtest
+from app.backtest.metrics import compute_metrics
+from app.data.resample import resample
+from app.data.types import Timeframe
+from app.strategies.base import BarContext, Reason, Strategy, Vote
+from app.strategies.trend_pullback import TrendPullback
+from tests.unit.analysis.helpers import random_walk
+
+FREE = CostModel(spread_normal=0, spread_wide=0, commission_per_lot=0, max_slippage=0)
+
+
+class Scripted(Strategy):
+    """Emits the given votes at the given bar indices."""
+
+    name = "scripted"
+    timeframe: Timeframe = "H1"
+    warmup = 0
+
+    def __init__(self, votes: dict[int, Vote]) -> None:
+        super().__init__()
+        self.votes = votes
+
+    def prepare(self, frames: dict[Timeframe, pd.DataFrame]) -> pd.DataFrame:
+        return frames["H1"]
+
+    def candidates(self, features: pd.DataFrame) -> Any:
+        mask = np.zeros(len(features), dtype=bool)
+        mask[list(self.votes)] = True
+        return mask
+
+    def evaluate(self, ctx: BarContext) -> Vote | None:
+        return self.votes.get(ctx.i)
+
+
+def bars(rows: list[tuple[float, float, float, float]]) -> pd.DataFrame:
+    idx = pd.date_range("2024-01-02 10:00", periods=len(rows), freq="1h", tz="UTC", name="time")
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+
+
+def buy(entry: float = 100, sl: float = 99, tps: tuple[float, ...] = (101.5, 103)) -> Vote:
+    return Vote("BUY", entry, sl, tps, 0.7, (Reason("test"),))
+
+
+def sell(entry: float = 100, sl: float = 101, tps: tuple[float, ...] = (98.5, 97)) -> Vote:
+    return Vote("SELL", entry, sl, tps, 0.7, (Reason("test"),))
+
+
+def run(rows, votes, costs=FREE, risk_percent=1.0, **cfg):  # type: ignore[no-untyped-def]
+    df = bars(rows)
+    config = EngineConfig(initial_balance=10_000, risk_percent=risk_percent, **cfg)
+    return run_backtest(Scripted(votes), df, costs, config)
+
+
+FLAT = (100, 100.2, 99.8, 100)
+
+
+def test_stop_loss_costs_one_r() -> None:
+    res = run([FLAT, (100, 100.2, 98.5, 98.8)], {0: buy()})
+    [t] = res.trades
+    assert t.entry_time == bars([FLAT, FLAT]).index[1]  # next bar's open
+    assert t.entry_price == 100 and t.lots == 1.0  # $100 risk / ($1 × 100 oz)
+    assert t.exit_reason == "sl" and t.exits[0].price == 99
+    assert t.pnl == pytest.approx(-100) and t.r_multiple == pytest.approx(-1)
+    assert res.equity.iloc[-1] == pytest.approx(9_900)
+
+
+def test_partial_tp1_then_breakeven() -> None:
+    rows = [FLAT, (100, 101.6, 99.9, 101.4), (101.4, 101.5, 99.9, 100.1)]
+    [t] = run(rows, {0: buy()}).trades
+    assert t.exit_reason == "tp1+be"
+    assert [e.lots for e in t.exits] == [0.5, 0.5]
+    assert t.pnl == pytest.approx(0.5 * 1.5 * 100)  # half at +1.5R, half at break-even
+    assert t.r_multiple == pytest.approx(0.75)
+
+
+def test_tp1_and_tp2_in_the_same_bar() -> None:
+    [t] = run([FLAT, (100, 103.5, 99.9, 103.2)], {0: buy()}).trades
+    assert t.exit_reason == "tp1+tp2"
+    assert t.r_multiple == pytest.approx(0.5 * 1.5 + 0.5 * 3)
+
+
+def test_stop_wins_when_bar_hits_both() -> None:
+    [t] = run([FLAT, (100, 103.5, 98.5, 101)], {0: buy()}).trades
+    assert t.exit_reason == "sl" and t.r_multiple == pytest.approx(-1)
+
+
+def test_gapped_stop_fills_at_the_worse_open() -> None:
+    [t] = run([FLAT, FLAT, (98.0, 98.3, 97.5, 98.1)], {0: buy()}).trades
+    assert t.exits[0].price == 98.0 and t.r_multiple == pytest.approx(-2)
+
+
+def test_entry_gapping_through_stop_is_skipped() -> None:
+    res = run([FLAT, (98.5, 99, 98, 98.8)], {0: buy()})
+    assert res.trades == [] and res.skipped == {"gap_through_stop": 1} and res.signals == 1
+
+
+def test_exit_modes() -> None:
+    rows = [FLAT, (100, 101.6, 99.9, 101.4), (101.4, 103.1, 101, 103)]
+    assert run(rows, {0: buy()}, exit_mode="tp1").trades[0].exit_reason == "tp1"
+    t2 = run(rows, {0: buy()}, exit_mode="tp2").trades[0]
+    assert t2.exit_reason == "tp2" and t2.r_multiple == pytest.approx(3)
+
+
+def test_short_uses_ask_prices_and_costs_apply() -> None:
+    costs = CostModel(spread_normal=0.2, spread_wide=0.2, commission_per_lot=7, max_slippage=0)
+    # Bid high 100.85 + spread 0.2 = ask 101.05 ≥ stop 101 → stopped out on the ask.
+    [t] = run([FLAT, (100, 100.85, 99.9, 100.5)], {0: sell()}, costs=costs).trades
+    assert t.entry_price == 100  # sells fill at bid
+    assert t.exit_reason == "sl" and t.exits[0].price == 101
+    assert t.commission == pytest.approx(7 * t.lots)
+    assert t.pnl == pytest.approx(-(1 * 100 * t.lots) - 7 * t.lots)
+
+
+def test_buy_pays_the_spread_on_entry() -> None:
+    costs = CostModel(spread_normal=0.3, spread_wide=0.3, commission_per_lot=0, max_slippage=0)
+    [t] = run([FLAT, (100, 100.2, 99.9, 100.1)], {0: buy()}, costs=costs).trades
+    assert t.entry_price == pytest.approx(100.3)
+    assert t.exit_reason == "end"
+
+
+def test_minimum_lot_skip_and_compounding() -> None:
+    tiny = run(
+        [FLAT, FLAT], {0: buy(sl=99.0)}, risk_percent=0.01
+    )  # $1 budget → 0.01 lot × $1 = $1 ok
+    assert tiny.trades[0].lots == 0.01
+    none = run([FLAT, FLAT], {0: buy(entry=100, sl=50, tps=(175, 250))}, risk_percent=0.01)
+    assert none.skipped == {"below_min_lot": 1}
+
+    # Win then a second trade: size grows with equity.
+    rows = [
+        FLAT,
+        (100, 101.6, 99.9, 101.5),
+        (101.5, 103.2, 101.4, 103),
+        FLAT,
+        (100, 100.2, 98.5, 98.9),
+    ]
+    res = run(rows, {0: buy(), 3: buy()})
+    assert len(res.trades) == 2
+    assert res.trades[1].lots > res.trades[0].lots
+
+
+def test_signal_on_the_exit_bar_is_allowed_but_not_overlapping() -> None:
+    rows = [FLAT, (100, 100.2, 98.5, 98.8), FLAT, FLAT]
+    res = run(rows, {0: buy(), 1: buy(entry=98.8, sl=97.8, tps=(100.3, 101.8))})
+    assert [t.signal_time for t in res.trades] == [res.trades[0].signal_time, bars(rows).index[1]]
+
+
+def test_max_hold_time_exit() -> None:
+    [t] = run([FLAT, FLAT, FLAT, FLAT], {0: buy()}, max_hold_bars=2).trades
+    assert t.exit_reason == "time" and t.exit_time == bars([FLAT] * 4).index[2]
+
+
+def test_slippage_is_reproducible() -> None:
+    costs = CostModel(max_slippage=0.1)
+    a = run([FLAT, (100, 100.2, 98.5, 98.8)], {0: buy()}, costs=costs).trades[0]
+    b = run([FLAT, (100, 100.2, 98.5, 98.8)], {0: buy()}, costs=costs).trades[0]
+    assert a.pnl == b.pnl and a.entry_price > 100.3
+
+
+def test_metrics_on_known_trades() -> None:
+    rows = [FLAT, (100, 100.2, 98.5, 98.8), FLAT, (100, 103.5, 99.9, 103.2), FLAT]
+    res = run(rows, {0: buy(), 2: buy()})
+    m = compute_metrics(res.trades, res.equity, 10_000)
+    assert m.trades == 2 and m.win_rate == 0.5
+    assert m.gross_loss == pytest.approx(100)
+    assert m.profit_factor == pytest.approx(m.gross_profit / 100)
+    assert m.max_drawdown_pct == pytest.approx(1.0)  # 10,000 → 9,900
+    assert m.longest_losing_streak == 1
+    # After the loss equity is 9,900 → 0.99 lots, split 0.49 at TP1 (+1.5R) / 0.50 at TP2 (+3R).
+    assert m.avg_r == pytest.approx((-1 + (0.49 * 1.5 + 0.50 * 3) / 0.99) / 2)
+
+
+def test_no_lookahead_with_a_real_strategy() -> None:
+    """Changing future prices must not change any decision made before them (P2-T09 DoD)."""
+    h1 = random_walk(6000, seed=3)
+    frames = {"H1": h1, "H4": resample(h1, "H4")}
+    cut = h1.index[4000]
+    strat = TrendPullback()
+    base = run_backtest(strat, strat.prepare(frames), FREE, EngineConfig())
+    assert len(base.trades) > 5, "scenario should produce trades"
+
+    changed_h1 = h1.copy()
+    changed_h1.loc[cut:, ["open", "high", "low", "close"]] *= 1.07
+    frames2 = {"H1": changed_h1, "H4": resample(changed_h1, "H4")}
+    other = run_backtest(strat, strat.prepare(frames2), FREE, EngineConfig())
+
+    def before(res):  # type: ignore[no-untyped-def]
+        return [t.to_dict() for t in res.trades if t.exit_time < cut]
+
+    assert before(base) == before(other)

@@ -1,0 +1,9 @@
+.gallery-section {
+  margin-block-start: var(--space-4);
+}
+
+.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-4);
+}

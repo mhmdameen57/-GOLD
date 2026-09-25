@@ -1,0 +1,124 @@
+"""Walk-forward optimisation (P2-T11).
+
+Rolling windows: optimise on `train_months`, then trade the next `test_months` with the chosen
+parameters, and slide forward by `test_months`. Only the out-of-sample (OOS) trades count toward
+the verdict. The grid is capped at MAX_GRID combinations to limit overfitting.
+"""
+
+import itertools
+from dataclasses import dataclass, field
+from typing import Any
+
+import pandas as pd
+
+from app.backtest.costs import CostModel
+from app.backtest.engine import EngineConfig, Trade, run_backtest
+from app.backtest.metrics import Metrics, compute_metrics, equity_from_trades
+from app.data.types import Timeframe
+from app.strategies.base import Strategy
+
+MAX_GRID = 50
+
+
+@dataclass
+class WindowResult:
+    train_start: str
+    train_end: str
+    test_start: str
+    test_end: str
+    params: dict[str, Any]
+    train_metrics: dict[str, Any]
+    test_metrics: dict[str, Any]
+
+
+@dataclass
+class WalkForwardResult:
+    strategy: str
+    windows: list[WindowResult]
+    oos_trades: list[Trade] = field(repr=False)
+    oos_metrics: Metrics
+
+
+def expand_grid(grid: dict[str, list[Any]]) -> list[dict[str, Any]]:
+    keys = list(grid)
+    combos = [dict(zip(keys, values, strict=True)) for values in itertools.product(*grid.values())]
+    if len(combos) > MAX_GRID:
+        raise ValueError(f"{len(combos)} parameter combinations > {MAX_GRID} (overfitting guard)")
+    return combos or [{}]
+
+
+def _score(m: Metrics, min_trades: int) -> tuple[float, int]:
+    """Objective: profit factor with enough trades; ties broken by trade count."""
+    if m.trades < min_trades:
+        return (-1.0, m.trades)
+    pf = m.profit_factor if m.profit_factor is not None else 10.0
+    return (pf, m.trades)
+
+
+def walk_forward(
+    strategy_cls: type[Strategy],
+    frames: dict[Timeframe, pd.DataFrame],
+    grid: dict[str, list[Any]],
+    *,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    train_months: int = 12,
+    test_months: int = 3,
+    min_trades: int = 20,
+    costs: CostModel | None = None,
+    config: EngineConfig | None = None,
+    base_params: dict[str, Any] | None = None,
+) -> WalkForwardResult:
+    """ase_params are fixed for every combination; grid values override them."""
+    costs = costs or CostModel()
+    config = config or EngineConfig()
+    combos = [{**(base_params or {}), **combo} for combo in expand_grid(grid)]
+    # Features are causal, so each parameter set is prepared once over the whole history.
+    prepared = []
+    for params in combos:
+        strat = strategy_cls(params)
+        prepared.append((params, strat, strat.prepare(frames)))
+
+    windows: list[WindowResult] = []
+    oos: list[Trade] = []
+    t0 = start
+    while True:
+        train_end = t0 + pd.DateOffset(months=train_months)
+        test_end = train_end + pd.DateOffset(months=test_months)
+        if test_end > end:
+            break
+        best: tuple[tuple[float, int], dict[str, Any], Strategy, pd.DataFrame, Metrics] | None = (
+            None
+        )
+        for params, strat, feats in prepared:
+            res = run_backtest(strat, feats, costs, config, start=t0, end=train_end)
+            m = compute_metrics(res.trades, res.equity, res.initial_balance)
+            score = _score(m, min_trades)
+            if best is None or score > best[0]:
+                best = (score, params, strat, feats, m)
+        assert best is not None  # noqa: S101 - combos is never empty
+        _, params, strat, feats, train_m = best
+        test = run_backtest(strat, feats, costs, config, start=train_end, end=test_end)
+        test_m = compute_metrics(test.trades, test.equity, test.initial_balance)
+        oos.extend(test.trades)
+        windows.append(
+            WindowResult(
+                train_start=t0.date().isoformat(),
+                train_end=train_end.date().isoformat(),
+                test_start=train_end.date().isoformat(),
+                test_end=test_end.date().isoformat(),
+                params=params,
+                train_metrics=train_m.to_dict(),
+                test_metrics=test_m.to_dict(),
+            )
+        )
+        t0 = t0 + pd.DateOffset(months=test_months)
+
+    first_test = pd.Timestamp(windows[0].test_start, tz="UTC") if windows else start
+    equity = equity_from_trades(oos, config.initial_balance, first_test)
+    return WalkForwardResult(
+        strategy=strategy_cls.name,
+        windows=windows,
+        oos_trades=oos,
+        oos_metrics=compute_metrics(oos, equity, config.initial_balance),
+    )

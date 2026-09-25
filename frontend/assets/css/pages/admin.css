@@ -1,0 +1,18 @@
+/* Admin (P4-T20). */
+
+.admin-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-block-end: var(--space-4);
+}
+
+.admin-section {
+  margin-block-end: var(--space-4);
+}
+
+@media (width <= 640px) {
+  .admin-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

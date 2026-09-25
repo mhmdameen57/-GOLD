@@ -1,0 +1,83 @@
+/* <status-badge> and direction pills. Colour is never the only signal: each has text too. */
+
+status-badge {
+  --tone: var(--color-text-muted);
+  --tone-bg: var(--color-surface-2);
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: 2px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--tone-bg);
+  color: var(--tone);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+status-badge::before {
+  content: '';
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+status-badge[tone='success'] {
+  --tone: var(--color-success);
+  --tone-bg: var(--color-success-bg);
+}
+
+status-badge[tone='danger'] {
+  --tone: var(--color-danger);
+  --tone-bg: var(--color-danger-bg);
+}
+
+status-badge[tone='warning'] {
+  --tone: var(--color-warning);
+  --tone-bg: var(--color-warning-bg);
+}
+
+status-badge[tone='info'] {
+  --tone: var(--color-info);
+  --tone-bg: var(--color-info-bg);
+}
+
+status-badge[pulse]::before {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.direction {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-block: 2px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.direction .icon {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.direction[data-dir='BUY'] {
+  background: var(--color-buy-bg);
+  color: var(--color-buy);
+}
+
+.direction[data-dir='SELL'] {
+  background: var(--color-sell-bg);
+  color: var(--color-sell);
+}

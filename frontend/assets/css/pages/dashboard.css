@@ -1,0 +1,39 @@
+/* Dashboard (P4-T14). */
+
+.dash-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-block-end: var(--space-4);
+}
+
+.dash-chart {
+  padding: var(--space-3);
+}
+
+.dash-market dd .direction-label {
+  justify-content: flex-end;
+}
+
+.dash-signals-empty {
+  padding-block: var(--space-6);
+}
+
+@media (width <= 1280px) {
+  .dash-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width <= 640px) {
+  .dash-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Daily report (P6-T04): the text keeps its line breaks. */
+.report-text {
+  margin: 0;
+  white-space: pre-line;
+  line-height: 1.8;
+}

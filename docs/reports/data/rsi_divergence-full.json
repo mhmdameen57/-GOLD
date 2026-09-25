@@ -1,0 +1,95 @@
+{
+  "strategy": "rsi_divergence",
+  "from": "2022-01-01",
+  "to": "2026-09-19",
+  "mode": "single",
+  "costs": {
+    "spread_normal": 0.3,
+    "spread_wide": 0.6,
+    "wide_hours_utc": [
+      21,
+      22,
+      23,
+      0
+    ],
+    "commission_per_lot": 7.0,
+    "max_slippage": 0.1,
+    "seed": 42
+  },
+  "config": {
+    "initial_balance": 10000.0,
+    "risk_percent": 1.0,
+    "exit_mode": "partial",
+    "partial_fraction": 0.5,
+    "max_hold_bars": null
+  },
+  "seconds": {
+    "load": 0.1,
+    "run": 0.0
+  },
+  "metrics": {
+    "trades": 42,
+    "net_profit": -806.5595,
+    "return_pct": -8.0656,
+    "win_rate": 0.3333,
+    "profit_factor": 0.655,
+    "avg_r": -0.1743,
+    "expectancy": -19.2038,
+    "max_drawdown_pct": 10.7992,
+    "max_drawdown_days": 1703.2917,
+    "sharpe": -0.5492,
+    "longest_losing_streak": 6,
+    "gross_profit": 1531.2291,
+    "gross_loss": 2337.7886,
+    "avg_win": 109.3735,
+    "avg_loss": -83.4924,
+    "long_trades": 13,
+    "short_trades": 29
+  },
+  "signals": 44,
+  "skipped": {
+    "below_min_lot": 2
+  },
+  "by_year": {
+    "2022": {
+      "trades": 12,
+      "net": -191.48
+    },
+    "2023": {
+      "trades": 10,
+      "net": -305.88
+    },
+    "2024": {
+      "trades": 9,
+      "net": -343.1
+    },
+    "2025": {
+      "trades": 7,
+      "net": -143.12
+    },
+    "2026": {
+      "trades": 4,
+      "net": 177.03
+    }
+  },
+  "gate": {
+    "passed": false,
+    "checks": {
+      "profit_factor": {
+        "value": 0.655,
+        "min": 1.3,
+        "ok": false
+      },
+      "max_drawdown_pct": {
+        "value": 10.7992,
+        "max": 15.0,
+        "ok": true
+      },
+      "trades": {
+        "value": 42,
+        "min": 30,
+        "ok": true
+      }
+    }
+  }
+}

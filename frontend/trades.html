@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>الصفقات — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/lists.css" />
+    <script type="module" src="/assets/js/pages/trades.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="trades.title"></h1>
+          <p class="muted" data-i18n="trades.subtitle"></p>
+        </div>
+      </header>
+
+      <p class="banner banner-info" data-i18n="common.paper_mode"></p>
+      <p class="banner banner-warning" role="status" data-no-price hidden></p>
+
+      <section class="card list-card" aria-labelledby="trades-title">
+        <h2 class="visually-hidden" id="trades-title" data-i18n="trades.title"></h2>
+        <div class="tabs" role="tablist" data-tabs>
+          <button
+            type="button"
+            class="tab"
+            role="tab"
+            id="tab-open"
+            aria-controls="panel-open"
+            aria-selected="true"
+            data-tab="open"
+          ></button>
+          <button
+            type="button"
+            class="tab"
+            role="tab"
+            id="tab-closed"
+            aria-controls="panel-closed"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="closed"
+          ></button>
+        </div>
+        <div role="tabpanel" id="panel-open" aria-labelledby="tab-open" tabindex="0">
+          <data-table
+            page-size="15"
+            caption-key="dashboard.open_trades"
+            empty-key="trades.no_open"
+            data-open
+          ></data-table>
+        </div>
+        <div role="tabpanel" id="panel-closed" aria-labelledby="tab-closed" tabindex="0" hidden>
+          <data-table page-size="15" caption-key="trades.title" empty-key="trades.no_closed" data-closed></data-table>
+        </div>
+      </section>
+
+      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

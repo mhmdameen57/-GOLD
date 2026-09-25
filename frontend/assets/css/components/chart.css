@@ -1,0 +1,156 @@
+price-chart {
+  --chart-height: 420px;
+
+  display: grid;
+  gap: var(--space-3);
+}
+
+.chart-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.chart-price {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.chart-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Market structure: toggle and trend badge (price-chart[structure]). */
+.chart-toggle {
+  min-block-size: 32px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+.chart-toggle[aria-pressed='true'] {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+.chart-trend {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--color-text-muted);
+}
+
+.chart-trend[data-trend='up'] {
+  color: var(--color-buy);
+}
+
+.chart-trend[data-trend='down'] {
+  color: var(--color-sell);
+}
+
+.chart-last {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+}
+
+/* The canvas is always LTR: time flows left → right in both languages. */
+.chart-canvas {
+  position: relative;
+  block-size: var(--chart-height);
+  direction: ltr;
+}
+
+.chart-legend {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-start: var(--space-2);
+  z-index: 2;
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.chart-legend i {
+  inline-size: 10px;
+  block-size: 2px;
+  background: var(--swatch);
+}
+
+.chart-status {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--color-surface) 70%, transparent);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+@media (width <= 640px) {
+  price-chart {
+    --chart-height: 320px;
+  }
+}
+
+.chart-attribution {
+  position: absolute;
+  inset-block-end: 30px;
+  left: 8px; /* stylelint-disable-line property-disallowed-list -- canvas is always LTR */
+  z-index: 2;
+  color: var(--chart-text);
+  font-size: 10px;
+  text-decoration: none;
+  opacity: 0.7;
+}
+
+.chart-attribution:hover {
+  opacity: 1;
+}
+
+equity-chart {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.equity-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: var(--fs-xs);
+}
+
+.equity-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.equity-legend i {
+  inline-size: 12px;
+  block-size: 3px;
+  border-radius: 2px;
+  background: var(--swatch);
+}
+
+.equity-canvas {
+  block-size: 280px;
+  direction: ltr;
+}

@@ -1,0 +1,210 @@
+[
+  {
+    "strategy": "london_breakout",
+    "params": {
+      "window_start": 8,
+      "rr1": 1.5,
+      "max_range_atr": 1.5
+    },
+    "samples": 420,
+    "tp1_rate": 0.457,
+    "oos_trades": 350,
+    "auc": 0.552,
+    "pf_all": 1.387,
+    "pf_kept": 1.548,
+    "pf_gain": 0.161,
+    "kept_share": 0.809,
+    "beats_random_drop": 0.976,
+    "adopt": true,
+    "folds": [
+      {
+        "test_from": "2022-08-25 08:00:00+00:00",
+        "trades": 70,
+        "pf_all": 0.642,
+        "pf_kept": 0.846,
+        "kept": 0.7
+      },
+      {
+        "test_from": "2023-05-12 08:00:00+00:00",
+        "trades": 70,
+        "pf_all": 1.44,
+        "pf_kept": 1.313,
+        "kept": 0.757
+      },
+      {
+        "test_from": "2024-05-23 08:00:00+00:00",
+        "trades": 70,
+        "pf_all": 1.402,
+        "pf_kept": 1.551,
+        "kept": 0.886
+      },
+      {
+        "test_from": "2025-03-27 09:45:00+00:00",
+        "trades": 70,
+        "pf_all": 1.519,
+        "pf_kept": 1.638,
+        "kept": 0.871
+      },
+      {
+        "test_from": "2025-12-02 09:15:00+00:00",
+        "trades": 70,
+        "pf_all": 1.941,
+        "pf_kept": 2.232,
+        "kept": 0.829
+      }
+    ]
+  },
+  {
+    "strategy": "structure_bounce",
+    "params": {},
+    "samples": 1080,
+    "tp1_rate": 0.383,
+    "oos_trades": 900,
+    "auc": 0.539,
+    "pf_all": 0.924,
+    "pf_kept": 0.952,
+    "pf_gain": 0.028,
+    "kept_share": 0.802,
+    "beats_random_drop": 0.795,
+    "adopt": false,
+    "folds": [
+      {
+        "test_from": "2022-08-05 12:00:00+00:00",
+        "trades": 180,
+        "pf_all": 0.961,
+        "pf_kept": 1.026,
+        "kept": 0.828
+      },
+      {
+        "test_from": "2023-06-14 19:00:00+00:00",
+        "trades": 180,
+        "pf_all": 0.981,
+        "pf_kept": 0.896,
+        "kept": 0.822
+      },
+      {
+        "test_from": "2024-07-05 13:00:00+00:00",
+        "trades": 180,
+        "pf_all": 0.737,
+        "pf_kept": 0.72,
+        "kept": 0.783
+      },
+      {
+        "test_from": "2025-05-12 14:00:00+00:00",
+        "trades": 180,
+        "pf_all": 0.937,
+        "pf_kept": 1.096,
+        "kept": 0.761
+      },
+      {
+        "test_from": "2026-03-03 04:00:00+00:00",
+        "trades": 180,
+        "pf_all": 1.045,
+        "pf_kept": 1.139,
+        "kept": 0.817
+      }
+    ]
+  },
+  {
+    "strategy": "ict_sweep_ifvg",
+    "params": {},
+    "samples": 1404,
+    "tp1_rate": 0.389,
+    "oos_trades": 1170,
+    "auc": 0.477,
+    "pf_all": 0.802,
+    "pf_kept": 0.777,
+    "pf_gain": -0.025,
+    "kept_share": 0.818,
+    "beats_random_drop": 0.176,
+    "adopt": false,
+    "folds": [
+      {
+        "test_from": "2022-08-04 13:45:00+00:00",
+        "trades": 234,
+        "pf_all": 0.72,
+        "pf_kept": 0.722,
+        "kept": 0.872
+      },
+      {
+        "test_from": "2023-06-07 07:30:00+00:00",
+        "trades": 234,
+        "pf_all": 0.806,
+        "pf_kept": 0.702,
+        "kept": 0.765
+      },
+      {
+        "test_from": "2024-03-19 13:30:00+00:00",
+        "trades": 234,
+        "pf_all": 0.957,
+        "pf_kept": 0.986,
+        "kept": 0.859
+      },
+      {
+        "test_from": "2025-01-14 09:25:00+00:00",
+        "trades": 234,
+        "pf_all": 0.785,
+        "pf_kept": 0.783,
+        "kept": 0.816
+      },
+      {
+        "test_from": "2025-11-17 08:45:00+00:00",
+        "trades": 234,
+        "pf_all": 0.828,
+        "pf_kept": 0.783,
+        "kept": 0.778
+      }
+    ]
+  },
+  {
+    "strategy": "trend_pullback",
+    "params": {},
+    "samples": 272,
+    "tp1_rate": 0.423,
+    "oos_trades": 225,
+    "auc": 0.482,
+    "pf_all": 1.088,
+    "pf_kept": 1.055,
+    "pf_gain": -0.033,
+    "kept_share": 0.822,
+    "beats_random_drop": 0.313,
+    "adopt": false,
+    "folds": [
+      {
+        "test_from": "2022-08-10 08:00:00+00:00",
+        "trades": 45,
+        "pf_all": 0.981,
+        "pf_kept": 0.869,
+        "kept": 0.778
+      },
+      {
+        "test_from": "2023-06-26 06:00:00+00:00",
+        "trades": 45,
+        "pf_all": 0.963,
+        "pf_kept": 0.822,
+        "kept": 0.756
+      },
+      {
+        "test_from": "2024-02-28 01:00:00+00:00",
+        "trades": 45,
+        "pf_all": 1.015,
+        "pf_kept": 0.862,
+        "kept": 0.911
+      },
+      {
+        "test_from": "2025-01-23 14:00:00+00:00",
+        "trades": 45,
+        "pf_all": 1.228,
+        "pf_kept": 1.505,
+        "kept": 0.822
+      },
+      {
+        "test_from": "2025-10-31 04:00:00+00:00",
+        "trades": 45,
+        "pf_all": 1.28,
+        "pf_kept": 1.327,
+        "kept": 0.844
+      }
+    ]
+  }
+]

@@ -1,0 +1,156 @@
+signal-card {
+  display: block;
+}
+
+.signal {
+  position: relative;
+  display: grid;
+  gap: var(--space-3);
+  inline-size: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: start;
+}
+
+.signal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.signal-meta {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.signal-head status-badge {
+  margin-inline-start: auto;
+}
+
+.signal-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: var(--space-2);
+}
+
+.level {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.level dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.level dd {
+  font-weight: var(--fw-semibold);
+}
+
+.level[data-kind='sl'] dd {
+  color: var(--color-sell);
+}
+
+.level[data-kind='tp'] dd {
+  color: var(--color-buy);
+}
+
+.signal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.confidence {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.confidence-bar {
+  inline-size: 72px;
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-3);
+}
+
+.confidence-bar > span {
+  display: block;
+  block-size: 100%;
+  inline-size: var(--value, 0%);
+  border-radius: inherit;
+  background: var(--color-primary);
+}
+
+/* Stretched button: the whole card is the click target, but only one focusable element. */
+.signal-open {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.signal-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: var(--radius-lg);
+}
+
+.signal-open:focus-visible {
+  outline: none;
+}
+
+.signal-open:focus-visible::after {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.signal:has(.signal-open):hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.signal-reasons {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+}
+
+.signal-reasons li {
+  position: relative;
+  padding-inline-start: var(--space-4);
+}
+
+.signal-reasons li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: var(--space-1);
+  inset-block-start: 0.65em;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+.signal-reject {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}

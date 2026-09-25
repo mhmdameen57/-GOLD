@@ -1,0 +1,382 @@
+[
+  {
+    "strategy": "london_breakout",
+    "params": {
+      "window_start": 8,
+      "rr1": 1.5,
+      "max_range_atr": 1.5
+    },
+    "baseline": {
+      "trades": 420,
+      "net": 3564.78,
+      "profit_factor": 1.189,
+      "win_rate": 0.457,
+      "avg_r": 0.108
+    },
+    "filtered": {
+      "trades": 313,
+      "net": 4893.68,
+      "profit_factor": 1.3,
+      "win_rate": 0.47,
+      "avg_r": 0.15
+    },
+    "baseline_by_year": {
+      "2021": 0.151,
+      "2022": 0.657,
+      "2023": 1.255,
+      "2024": 1.413,
+      "2025": 1.395,
+      "2026": 1.962
+    },
+    "filtered_by_year": {
+      "2021": 0.0,
+      "2022": 0.895,
+      "2023": 1.322,
+      "2024": 1.718,
+      "2025": 1.485,
+      "2026": 1.533
+    },
+    "holdout_baseline": {
+      "trades": 51,
+      "net": 2659.36,
+      "profit_factor": 2.269,
+      "win_rate": 0.627,
+      "avg_r": 0.545
+    },
+    "holdout_filtered": {
+      "trades": 39,
+      "net": 1971.17,
+      "profit_factor": 1.966,
+      "win_rate": 0.59,
+      "avg_r": 0.408
+    },
+    "macro_aligned": {
+      "trades": 168,
+      "net": 1577.81,
+      "profit_factor": 1.207,
+      "win_rate": 0.458,
+      "avg_r": 0.13
+    },
+    "macro_against": {
+      "trades": 151,
+      "net": 1043.54,
+      "profit_factor": 1.158,
+      "win_rate": 0.457,
+      "avg_r": 0.09
+    },
+    "votes_removed": 115
+  },
+  {
+    "strategy": "trend_pullback",
+    "params": {},
+    "baseline": {
+      "trades": 272,
+      "net": 847.92,
+      "profit_factor": 1.057,
+      "win_rate": 0.423,
+      "avg_r": 0.038
+    },
+    "filtered": {
+      "trades": 265,
+      "net": 964.71,
+      "profit_factor": 1.065,
+      "win_rate": 0.423,
+      "avg_r": 0.044
+    },
+    "baseline_by_year": {
+      "2021": 0.374,
+      "2022": 0.963,
+      "2023": 1.138,
+      "2024": 0.996,
+      "2025": 1.381,
+      "2026": 0.904
+    },
+    "filtered_by_year": {
+      "2021": 0.418,
+      "2022": 1.005,
+      "2023": 1.177,
+      "2024": 0.859,
+      "2025": 1.379,
+      "2026": 0.987
+    },
+    "holdout_baseline": {
+      "trades": 17,
+      "net": 382.21,
+      "profit_factor": 1.46,
+      "win_rate": 0.471,
+      "avg_r": 0.22
+    },
+    "holdout_filtered": {
+      "trades": 17,
+      "net": 533.38,
+      "profit_factor": 1.642,
+      "win_rate": 0.471,
+      "avg_r": 0.307
+    },
+    "macro_aligned": {
+      "trades": 142,
+      "net": -998.95,
+      "profit_factor": 0.879,
+      "win_rate": 0.394,
+      "avg_r": -0.072
+    },
+    "macro_against": {
+      "trades": 60,
+      "net": 1885.81,
+      "profit_factor": 1.704,
+      "win_rate": 0.533,
+      "avg_r": 0.343
+    },
+    "votes_removed": 12
+  },
+  {
+    "strategy": "daily_trend",
+    "params": {},
+    "baseline": {
+      "trades": 36,
+      "net": 1086.93,
+      "profit_factor": 1.694,
+      "win_rate": 0.472,
+      "avg_r": 0.463
+    },
+    "filtered": {
+      "trades": 35,
+      "net": 965.52,
+      "profit_factor": 1.643,
+      "win_rate": 0.486,
+      "avg_r": 0.444
+    },
+    "baseline_by_year": {
+      "2021": 0.0,
+      "2022": 1.795,
+      "2023": 0.98,
+      "2024": 1.466,
+      "2025": 5.638
+    },
+    "filtered_by_year": {
+      "2021": 0.0,
+      "2022": 1.795,
+      "2023": 0.607,
+      "2024": 1.668,
+      "2025": 5.627
+    },
+    "holdout_baseline": {
+      "trades": 0,
+      "net": 0.0,
+      "profit_factor": null,
+      "win_rate": null,
+      "avg_r": null
+    },
+    "holdout_filtered": {
+      "trades": 0,
+      "net": 0.0,
+      "profit_factor": null,
+      "win_rate": null,
+      "avg_r": null
+    },
+    "macro_aligned": {
+      "trades": 14,
+      "net": -281.54,
+      "profit_factor": 0.654,
+      "win_rate": 0.286,
+      "avg_r": -0.156
+    },
+    "macro_against": {
+      "trades": 11,
+      "net": 901.19,
+      "profit_factor": 4.154,
+      "win_rate": 0.636,
+      "avg_r": 1.077
+    },
+    "votes_removed": 7
+  },
+  {
+    "strategy": "structure_bounce",
+    "params": {},
+    "baseline": {
+      "trades": 1080,
+      "net": -4675.7,
+      "profit_factor": 0.884,
+      "win_rate": 0.383,
+      "avg_r": -0.058
+    },
+    "filtered": {
+      "trades": 726,
+      "net": -2154.87,
+      "profit_factor": 0.935,
+      "win_rate": 0.393,
+      "avg_r": -0.033
+    },
+    "baseline_by_year": {
+      "2021": 0.604,
+      "2022": 0.865,
+      "2023": 0.935,
+      "2024": 0.886,
+      "2025": 0.899,
+      "2026": 0.988
+    },
+    "filtered_by_year": {
+      "2021": 0.814,
+      "2022": 0.86,
+      "2023": 0.893,
+      "2024": 0.944,
+      "2025": 0.986,
+      "2026": 1.072
+    },
+    "holdout_baseline": {
+      "trades": 153,
+      "net": 473.29,
+      "profit_factor": 1.123,
+      "win_rate": 0.405,
+      "avg_r": 0.066
+    },
+    "holdout_filtered": {
+      "trades": 89,
+      "net": -182.33,
+      "profit_factor": 0.952,
+      "win_rate": 0.371,
+      "avg_r": -0.041
+    },
+    "macro_aligned": {
+      "trades": 400,
+      "net": -977.28,
+      "profit_factor": 0.932,
+      "win_rate": 0.4,
+      "avg_r": -0.019
+    },
+    "macro_against": {
+      "trades": 433,
+      "net": -2556.31,
+      "profit_factor": 0.845,
+      "win_rate": 0.376,
+      "avg_r": -0.088
+    },
+    "votes_removed": 1316
+  },
+  {
+    "strategy": "sweep_reversal",
+    "params": {},
+    "baseline": {
+      "trades": 191,
+      "net": -3267.2,
+      "profit_factor": 0.69,
+      "win_rate": 0.335,
+      "avg_r": -0.216
+    },
+    "filtered": {
+      "trades": 115,
+      "net": -2126.69,
+      "profit_factor": 0.684,
+      "win_rate": 0.33,
+      "avg_r": -0.203
+    },
+    "baseline_by_year": {
+      "2021": 0.94,
+      "2022": 0.856,
+      "2023": 0.852,
+      "2024": 0.479,
+      "2025": 0.903,
+      "2026": 0.361
+    },
+    "filtered_by_year": {
+      "2021": 1.099,
+      "2022": 0.942,
+      "2023": 0.469,
+      "2024": 0.618,
+      "2025": 0.919,
+      "2026": 0.367
+    },
+    "holdout_baseline": {
+      "trades": 30,
+      "net": -1188.71,
+      "profit_factor": 0.269,
+      "win_rate": 0.167,
+      "avg_r": -0.626
+    },
+    "holdout_filtered": {
+      "trades": 18,
+      "net": -852.73,
+      "profit_factor": 0.235,
+      "win_rate": 0.167,
+      "avg_r": -0.64
+    },
+    "macro_aligned": {
+      "trades": 64,
+      "net": -1141.77,
+      "profit_factor": 0.7,
+      "win_rate": 0.281,
+      "avg_r": -0.247
+    },
+    "macro_against": {
+      "trades": 76,
+      "net": -1306.28,
+      "profit_factor": 0.686,
+      "win_rate": 0.342,
+      "avg_r": -0.233
+    },
+    "votes_removed": 76
+  },
+  {
+    "strategy": "ict_sweep_ifvg",
+    "params": {},
+    "baseline": {
+      "trades": 1404,
+      "net": -7510.81,
+      "profit_factor": 0.819,
+      "win_rate": 0.389,
+      "avg_r": -0.098
+    },
+    "filtered": {
+      "trades": 1030,
+      "net": -6683.63,
+      "profit_factor": 0.793,
+      "win_rate": 0.383,
+      "avg_r": -0.108
+    },
+    "baseline_by_year": {
+      "2021": 0.579,
+      "2022": 0.861,
+      "2023": 0.808,
+      "2024": 0.915,
+      "2025": 0.752,
+      "2026": 0.93
+    },
+    "filtered_by_year": {
+      "2021": 0.587,
+      "2022": 0.799,
+      "2023": 0.743,
+      "2024": 0.997,
+      "2025": 0.767,
+      "2026": 0.949
+    },
+    "holdout_baseline": {
+      "trades": 143,
+      "net": -94.79,
+      "profit_factor": 0.947,
+      "win_rate": 0.413,
+      "avg_r": -0.018
+    },
+    "holdout_filtered": {
+      "trades": 84,
+      "net": -26.0,
+      "profit_factor": 0.981,
+      "win_rate": 0.393,
+      "avg_r": 0.017
+    },
+    "macro_aligned": {
+      "trades": 514,
+      "net": -4390.02,
+      "profit_factor": 0.731,
+      "win_rate": 0.364,
+      "avg_r": -0.158
+    },
+    "macro_against": {
+      "trades": 532,
+      "net": -1698.5,
+      "profit_factor": 0.889,
+      "win_rate": 0.402,
+      "avg_r": -0.057
+    },
+    "votes_removed": 614
+  }
+]

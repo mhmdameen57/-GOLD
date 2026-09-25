@@ -1,0 +1,71 @@
+/* minmax(0, 1fr): wide children (tables, charts) scroll inside instead of widening the page. */
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.stack-sm {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.text-sm {
+  font-size: var(--fs-sm);
+}
+
+.text-xs {
+  font-size: var(--fs-xs);
+}
+
+.text-buy {
+  color: var(--color-buy);
+}
+
+.text-sell {
+  color: var(--color-sell);
+}
+
+.text-end {
+  text-align: end;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* Key/value list: broker panel (settings) and execution details (signals drawer), P5. */
+.broker-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.broker-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.broker-row dt {
+  color: var(--color-text-muted);
+}
+
+.broker-row dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}

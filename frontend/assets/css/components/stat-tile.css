@@ -1,0 +1,41 @@
+stat-tile {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.stat-label {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.stat-value {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.stat-delta {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+stat-tile[tone='positive'] .stat-delta {
+  color: var(--color-success);
+}
+
+stat-tile[tone='negative'] .stat-delta {
+  color: var(--color-danger);
+}
+
+stat-tile[tone='neutral'] .stat-delta {
+  color: var(--color-text-muted);
+}
+
+.stat-hint {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}

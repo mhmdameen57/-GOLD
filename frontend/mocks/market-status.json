@@ -1,0 +1,77 @@
+{
+  "watch": {
+    "levels": [
+      {
+        "strategy": "london_breakout",
+        "kind": "asia_high",
+        "price": "@+6"
+      },
+      {
+        "strategy": "london_breakout",
+        "kind": "asia_low",
+        "price": "@-9"
+      }
+    ],
+    "window": {
+      "strategy": "london_breakout",
+      "from": "-1h",
+      "to": "+2h"
+    }
+  },
+  "symbol": "XAUUSD",
+  "market_open": true,
+  "session": "london",
+  "last_price": "@+0",
+  "last_candle_at": "-20m",
+  "trend": {
+    "D1": "up",
+    "H4": "up",
+    "H1": "range"
+  },
+  "volatility": {
+    "atr_h1": 6.8,
+    "level": "normal"
+  },
+  "spread": 0.3,
+  "next_event": {
+    "title": "US CPI (YoY)",
+    "country": "USD",
+    "impact": "high",
+    "time": "+2h"
+  },
+  "sentiment": {
+    "score": 0.42,
+    "count": 34,
+    "label": "bullish",
+    "headlines": [
+      {
+        "title": "Gold firms as dollar slips ahead of US data",
+        "source": "FXStreet",
+        "sentiment": 0.6,
+        "published_at": "-2h"
+      },
+      {
+        "title": "Central banks keep adding to gold reserves",
+        "source": "Reuters",
+        "sentiment": 0.7,
+        "published_at": "-5h"
+      },
+      {
+        "title": "Treasury yields edge higher, capping bullion",
+        "source": "FXEmpire",
+        "sentiment": -0.4,
+        "published_at": "-7h"
+      }
+    ]
+  },
+  "macro_score": 0.18,
+  "data_stale": false,
+  "broker_connected": false,
+  "macro": {
+    "score": 0.18,
+    "dollar": 0.31,
+    "real_yield": -0.12,
+    "news": 0.42,
+    "applied": false
+  }
+}

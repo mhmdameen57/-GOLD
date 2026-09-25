@@ -1,0 +1,93 @@
+data-table {
+  display: block;
+}
+
+.table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  inline-size: 100%;
+  font-size: var(--fs-sm);
+}
+
+.table th,
+.table td {
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  text-align: start;
+  white-space: nowrap;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.table th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-weight: var(--fw-semibold);
+}
+
+.table th[data-align='end'],
+.table td[data-align='end'] {
+  text-align: end;
+}
+
+.table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.table tbody tr[data-clickable] {
+  cursor: pointer;
+}
+
+.table tbody tr[data-clickable]:hover {
+  background: var(--color-surface-2);
+}
+
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.sort-btn .icon {
+  inline-size: 14px;
+  block-size: 14px;
+  opacity: 0.4;
+}
+
+th[aria-sort='ascending'] .sort-btn .icon,
+th[aria-sort='descending'] .sort-btn .icon {
+  opacity: 1;
+}
+
+th[aria-sort='descending'] .sort-btn .icon {
+  rotate: 180deg;
+}
+
+.table-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}

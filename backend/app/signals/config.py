@@ -1,0 +1,94 @@
+"""Strategy configs + engine settings, with safe defaults from the P2 decision report.
+
+docs/reports/backtest-phase2.md: only london_breakout showed an edge out of sample, with the
+walk-forward's latest parameters. trend_pullback failed the gate, the other two are not
+validated yet — they are registered but disabled until a report says otherwise.
+"""
+
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.signals import EngineSettings, StrategyConfig
+from app.risk.limits import RiskSettings
+from app.strategies import REGISTRY
+
+DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
+    "london_breakout": {
+        "enabled": True,
+        "params": {"window_start": 8, "rr1": 1.5, "max_range_atr": 1.5},
+    },
+    "trend_pullback": {"enabled": False, "disabled_reason": "NO_EDGE_P2"},
+    # P3-T16 walk-forward: OOS PF 0.79 / 0.92 — see docs/reports/backtest-phase2.md §8.
+    "sr_bounce": {"enabled": False, "disabled_reason": "NO_EDGE_P3"},
+    "rsi_divergence": {"enabled": False, "disabled_reason": "NO_EDGE_P3"},
+    # Research step 2 (docs/research/trading-schools.md §5): fails robustness in 2 trials.
+    "daily_trend": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # Research: PF 0.77, 0/16 neighbouring settings profitable (docs/research §5).
+    "sweep_reversal": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # PF 1.12 but random direction p=0.56, 3/6 years: docs/research/trading-schools.md §5
+    "news_momentum": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # PF 0.58 (0.88 even without costs), 0/29 neighbours: docs/research/sweep-bos.md
+    "sweep_bos": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # Research round 3: PF 0.89 / 0.84, 0 profitable neighbours (docs/research/round3-m5-m15.md)
+    "ny_open_breakout": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    "squeeze_breakout": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # PF 0.81, 0/22 neighbours, ~1.0 even without costs: docs/research/ict-sweep-ifvg.md
+    "ict_sweep_ifvg": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # PF 0.86, random direction p=0.92; uptrend buys no better than random uptrend buys:
+    # docs/research/structure-bounce.md
+    "structure_bounce": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # Forward test on Demo (docs/research/ai-scalper.md); never trades without an AI provider.
+    "ai_scalper": {"enabled": True},
+}
+
+
+async def ensure_defaults(session: AsyncSession) -> None:
+    """Create the settings row and a config row for every registered strategy (idempotent)."""
+    changed = False
+    if await session.get(EngineSettings, 1) is None:
+        session.add(EngineSettings(id=1))
+        changed = True
+    existing = set((await session.scalars(select(StrategyConfig.name))).all())
+    for name in REGISTRY:
+        if name in existing:
+            continue
+        spec = DEFAULT_CONFIGS.get(name, {"enabled": False, "disabled_reason": "NOT_VALIDATED"})
+        session.add(
+            StrategyConfig(
+                name=name,
+                enabled=spec["enabled"],
+                execution_enabled=False,  # auto-execution arrives with P5
+                weight=1.0,
+                params=spec.get("params", {}),
+                disabled_reason=spec.get("disabled_reason"),
+            )
+        )
+        changed = True
+    if changed:
+        await session.commit()
+
+
+async def load_settings(session: AsyncSession) -> EngineSettings:
+    await ensure_defaults(session)
+    settings = await session.get(EngineSettings, 1)
+    assert settings is not None  # noqa: S101
+    return settings
+
+
+async def load_configs(session: AsyncSession) -> dict[str, StrategyConfig]:
+    await ensure_defaults(session)
+    rows = await session.scalars(select(StrategyConfig))
+    return {r.name: r for r in rows if r.name in REGISTRY}
+
+
+def risk_settings(s: EngineSettings) -> RiskSettings:
+    return RiskSettings(
+        risk_percent=Decimal(str(s.risk_percent)),
+        daily_loss_limit_percent=Decimal(str(s.daily_loss_limit_percent)),
+        weekly_loss_limit_percent=Decimal(str(s.weekly_loss_limit_percent)),
+        max_open_trades=s.max_open_trades,
+        min_risk_reward=Decimal(str(s.min_risk_reward)),
+    )

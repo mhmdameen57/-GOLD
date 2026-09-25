@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <title>Component gallery — Gold Platform</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/dev/components.css" />
+    <script type="module" src="/dev/components.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="gallery.title"></h1>
+          <p class="muted" data-i18n="gallery.subtitle"></p>
+        </div>
+      </header>
+
+      <div class="stack">
+        <section class="card" aria-labelledby="g-stats">
+          <h2 class="card-title" id="g-stats" data-i18n="gallery.stats"></h2>
+          <div class="page-grid gallery-section">
+            <stat-tile
+              class="span-3"
+              label-key="gallery.balance"
+              value="$10,250.00"
+              delta="+$120.50"
+              tone="positive"
+            ></stat-tile>
+            <stat-tile
+              class="span-3"
+              label-key="gallery.today_pnl"
+              value="-$42.10"
+              delta="-0.41%"
+              tone="negative"
+            ></stat-tile>
+            <stat-tile
+              class="span-3"
+              label-key="gallery.daily_limit_left"
+              value="$265.40"
+              hint-key="gallery.last_30d"
+            ></stat-tile>
+            <stat-tile
+              class="span-3"
+              label-key="gallery.win_rate"
+              value="54.2%"
+              delta="+2.1%"
+              tone="positive"
+              hint-key="gallery.last_30d"
+            ></stat-tile>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="g-badges">
+          <h2 class="card-title" id="g-badges" data-i18n="gallery.badges"></h2>
+          <div class="row gallery-section" data-badges></div>
+        </section>
+
+        <section class="card" aria-labelledby="g-buttons">
+          <h2 class="card-title" id="g-buttons" data-i18n="gallery.buttons"></h2>
+          <div class="row gallery-section">
+            <button type="button" class="btn" data-i18n="common.confirm"></button>
+            <button type="button" class="btn btn-secondary" data-i18n="common.cancel"></button>
+            <button type="button" class="btn btn-ghost" data-i18n="common.retry"></button>
+            <button type="button" class="btn btn-danger" data-i18n="kill.activate"></button>
+            <button type="button" class="btn" disabled data-i18n="common.loading"></button>
+            <kill-switch></kill-switch>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="g-signals">
+          <h2 class="card-title" id="g-signals" data-i18n="gallery.signals"></h2>
+          <div class="signal-grid gallery-section" data-signals></div>
+        </section>
+
+        <section class="card" aria-labelledby="g-chart">
+          <h2 class="card-title" id="g-chart" data-i18n="gallery.chart"></h2>
+          <price-chart class="gallery-section" timeframe="H1" timeframes="M15,H1,H4,D1"></price-chart>
+        </section>
+
+        <section class="card" aria-labelledby="g-table">
+          <div class="card-header">
+            <h2 class="card-title" id="g-table" data-i18n="gallery.table"></h2>
+            <div class="segmented" role="group" data-table-states>
+              <button type="button" data-state="ready" aria-pressed="true" data-i18n="gallery.table_data"></button>
+              <button
+                type="button"
+                data-state="loading"
+                aria-pressed="false"
+                data-i18n="gallery.table_loading"
+              ></button>
+              <button type="button" data-state="empty" aria-pressed="false" data-i18n="gallery.table_empty"></button>
+              <button type="button" data-state="error" aria-pressed="false" data-i18n="table.error"></button>
+            </div>
+          </div>
+          <data-table page-size="4" searchable row-clickable caption-key="gallery.table"></data-table>
+        </section>
+
+        <section class="card" aria-labelledby="g-feedback">
+          <h2 class="card-title" id="g-feedback" data-i18n="gallery.feedback"></h2>
+          <div class="row gallery-section">
+            <button type="button" class="btn btn-secondary" data-action="toast" data-i18n="gallery.show_toast"></button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              data-action="toast-error"
+              data-i18n="gallery.show_error_toast"
+            ></button>
+            <button type="button" class="btn btn-secondary" data-action="modal" data-i18n="gallery.open_modal"></button>
+          </div>
+        </section>
+
+        <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+      </div>
+    </app-shell>
+  </body>
+</html>

@@ -1,0 +1,267 @@
+{
+  "oos_pf": 1.3895501990357289,
+  "oos_pf_without_best_window": {
+    "window": "2026-04-01",
+    "pf": 1.271,
+    "trades": 261,
+    "net": 3597.81
+  },
+  "oos_by_year": {
+    "2023": {
+      "trades": 70,
+      "pf": 1.201,
+      "net": 603.26
+    },
+    "2024": {
+      "trades": 79,
+      "pf": 1.454,
+      "net": 1811.49
+    },
+    "2025": {
+      "trades": 97,
+      "pf": 1.194,
+      "net": 1073.44
+    },
+    "2026": {
+      "trades": 39,
+      "pf": 2.489,
+      "net": 1881.51
+    }
+  },
+  "oos_by_direction": {
+    "BUY": {
+      "trades": 163,
+      "pf": 1.39
+    },
+    "SELL": {
+      "trades": 122,
+      "pf": 1.389
+    }
+  },
+  "cost_stress": {
+    "x1.5": {
+      "pf": 1.3117868381512297,
+      "max_dd": 9.81,
+      "net": 4407.88,
+      "trades": 288
+    },
+    "x2": {
+      "pf": 1.302967209436662,
+      "max_dd": 7.12,
+      "net": 4207.69,
+      "trades": 285
+    }
+  },
+  "fixed_params_by_year": {
+    "{\"window_start\": 8, \"rr1\": 1.5, \"max_range_atr\": 1.0}": {
+      "all": {
+        "trades": 395,
+        "pf": 1.2907577773679901,
+        "max_dd": 24.53
+      },
+      "2022": {
+        "trades": 91,
+        "pf": 0.663,
+        "net": -1745.75
+      },
+      "2023": {
+        "trades": 68,
+        "pf": 1.232,
+        "net": 657.5
+      },
+      "2024": {
+        "trades": 80,
+        "pf": 1.444,
+        "net": 1645.26
+      },
+      "2025": {
+        "trades": 95,
+        "pf": 1.399,
+        "net": 2090.02
+      },
+      "2026": {
+        "trades": 61,
+        "pf": 1.977,
+        "net": 3250.99
+      }
+    },
+    "{\"window_start\": 7}": {
+      "all": {
+        "trades": 433,
+        "pf": 1.1819411548735508,
+        "max_dd": 28.58
+      },
+      "2022": {
+        "trades": 97,
+        "pf": 0.631,
+        "net": -1975.68
+      },
+      "2023": {
+        "trades": 78,
+        "pf": 0.998,
+        "net": -6.78
+      },
+      "2024": {
+        "trades": 85,
+        "pf": 1.174,
+        "net": 632.9
+      },
+      "2025": {
+        "trades": 110,
+        "pf": 1.438,
+        "net": 2117.4
+      },
+      "2026": {
+        "trades": 63,
+        "pf": 2.101,
+        "net": 2813.96
+      }
+    }
+  },
+  "neighbourhood": [
+    {
+      "window_start": 8,
+      "rr1": 1.25,
+      "max_range_atr": 0.8,
+      "trades": 394,
+      "pf": 1.209084514597608,
+      "max_dd": 21.49
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.25,
+      "max_range_atr": 1.0,
+      "trades": 400,
+      "pf": 1.245631045310834,
+      "max_dd": 21.49
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.25,
+      "max_range_atr": 1.2,
+      "trades": 403,
+      "pf": 1.2662976897739964,
+      "max_dd": 21.49
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.5,
+      "max_range_atr": 0.8,
+      "trades": 389,
+      "pf": 1.2565243543451987,
+      "max_dd": 24.53
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.5,
+      "max_range_atr": 1.0,
+      "trades": 395,
+      "pf": 1.2907577773679901,
+      "max_dd": 24.53
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.5,
+      "max_range_atr": 1.2,
+      "trades": 398,
+      "pf": 1.3086589589912194,
+      "max_dd": 24.53
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.75,
+      "max_range_atr": 0.8,
+      "trades": 382,
+      "pf": 1.197663789168054,
+      "max_dd": 23.12
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.75,
+      "max_range_atr": 1.0,
+      "trades": 387,
+      "pf": 1.2693125578177347,
+      "max_dd": 23.12
+    },
+    {
+      "window_start": 8,
+      "rr1": 1.75,
+      "max_range_atr": 1.2,
+      "trades": 390,
+      "pf": 1.2672449404424397,
+      "max_dd": 23.12
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.25,
+      "max_range_atr": 0.8,
+      "trades": 341,
+      "pf": 1.163650644825625,
+      "max_dd": 15.71
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.25,
+      "max_range_atr": 1.0,
+      "trades": 346,
+      "pf": 1.1832147822071266,
+      "max_dd": 15.71
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.25,
+      "max_range_atr": 1.2,
+      "trades": 351,
+      "pf": 1.1846148706927184,
+      "max_dd": 15.71
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.5,
+      "max_range_atr": 0.8,
+      "trades": 331,
+      "pf": 1.1655558563314772,
+      "max_dd": 15.75
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.5,
+      "max_range_atr": 1.0,
+      "trades": 336,
+      "pf": 1.175198142371464,
+      "max_dd": 15.75
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.5,
+      "max_range_atr": 1.2,
+      "trades": 341,
+      "pf": 1.1705334566789354,
+      "max_dd": 15.75
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.75,
+      "max_range_atr": 0.8,
+      "trades": 324,
+      "pf": 1.1106378497698408,
+      "max_dd": 18.61
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.75,
+      "max_range_atr": 1.0,
+      "trades": 327,
+      "pf": 1.1061397184590334,
+      "max_dd": 18.61
+    },
+    {
+      "window_start": 9,
+      "rr1": 1.75,
+      "max_range_atr": 1.2,
+      "trades": 332,
+      "pf": 1.1154644748814615,
+      "max_dd": 18.61
+    }
+  ]
+}

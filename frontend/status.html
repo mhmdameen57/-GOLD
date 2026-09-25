@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>منصة الذهب — حالة النظام</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/tokens.css" />
+    <link rel="stylesheet" href="/assets/css/base.css" />
+    <link rel="stylesheet" href="/assets/css/pages/status.css" />
+    <script type="module" src="/assets/js/pages/status.js"></script>
+  </head>
+  <body>
+    <main class="status-page">
+      <section class="status-card" aria-labelledby="title">
+        <h1 id="title">منصة تحليل الذهب <span class="num">XAU/USD</span></h1>
+        <p class="subtitle">
+          الحالة العامة:
+          <span class="badge" data-overall data-state="pending" aria-live="polite">جارٍ الفحص…</span>
+        </p>
+
+        <ul class="checks" data-checks aria-label="حالة الخدمات"></ul>
+
+        <div class="status-footer">
+          <p>
+            الإصدار <span class="num" data-version>—</span> · آخر فحص
+            <span class="num" data-checked-at>—</span>
+          </p>
+          <button type="button" class="btn" data-refresh>إعادة الفحص</button>
+        </div>
+
+        <p class="disclaimer">
+          تنبيه: تداول الذهب بالرافعة المالية عالي المخاطر. المنصة أداة مساعدة لاتخاذ القرار ولا تضمن الربح.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

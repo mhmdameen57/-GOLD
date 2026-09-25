@@ -1,0 +1,7 @@
+{
+  "id": "5b1f0c9e-7c1a-4b53-9d2e-2f6c9d7b1a01",
+  "email": "demo@example.com",
+  "role": "admin",
+  "two_factor_enabled": true,
+  "disclaimer_accepted": true
+}

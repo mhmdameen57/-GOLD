@@ -1,0 +1,154 @@
+"""Strategy interface (P2-T06).
+
+A strategy is one module: a Params model, `prepare()` that builds causal features from candle
+frames, and `evaluate()` that looks at one closed bar and may return a Vote. The backtest engine
+and the live signal engine call exactly the same code (FR-BT-07).
+
+Adding a strategy = new file + `@register` (NFR-15).
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any, ClassVar, Literal
+
+import numpy as np
+import pandas as pd
+from pydantic import BaseModel, ConfigDict
+
+from app.data.types import Timeframe
+
+Direction = Literal["BUY", "SELL"]
+EntryType = Literal["MARKET", "LIMIT", "STOP"]
+
+
+@dataclass(frozen=True)
+class Reason:
+    """A translatable reason: the frontend renders `reason.<code>` with `params`."""
+
+    code: str
+    params: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Vote:
+    direction: Direction
+    entry: float  # reference price (signal bar close for MARKET entries)
+    stop_loss: float
+    take_profits: tuple[float, ...]
+    confidence: float
+    reasons: tuple[Reason, ...]
+    entry_type: EntryType = "MARKET"
+
+    def __post_init__(self) -> None:
+        risk = (
+            self.entry - self.stop_loss if self.direction == "BUY" else self.stop_loss - self.entry
+        )
+        if risk <= 0:
+            raise ValueError("stop loss must be on the losing side of the entry")
+        if not 0 <= self.confidence <= 1:
+            raise ValueError("confidence must be within [0, 1]")
+
+    @property
+    def risk(self) -> float:
+        return abs(self.entry - self.stop_loss)
+
+    @property
+    def risk_reward(self) -> float:
+        return abs(self.take_profits[0] - self.entry) / self.risk if self.take_profits else 0.0
+
+
+class FeatureView:
+    """Column arrays of a feature frame, for fast per-bar access in loops."""
+
+    def __init__(self, features: pd.DataFrame) -> None:
+        self.frame = features
+        self.index = features.index
+        self.cols: dict[str, np.ndarray[Any, Any]] = {
+            c: features[c].to_numpy() for c in features.columns
+        }
+
+    def __len__(self) -> int:
+        return len(self.index)
+
+
+class BarContext:
+    """What a strategy may see at bar i: this bar and earlier ones — never later bars."""
+
+    __slots__ = ("i", "view")
+
+    def __init__(self, view: FeatureView, i: int) -> None:
+        self.view = view
+        self.i = i
+
+    def get(self, column: str, back: int = 0) -> Any:
+        if back < 0:
+            raise ValueError("cannot look ahead")
+        j = self.i - back
+        return self.view.cols[column][j] if j >= 0 else np.nan
+
+    @property
+    def time(self) -> pd.Timestamp:
+        return self.view.index[self.i]
+
+
+class Strategy(ABC):
+    name: ClassVar[str]
+    timeframe: ClassVar[Timeframe]  # entry timeframe
+    higher_timeframes: ClassVar[tuple[Timeframe, ...]] = ()
+    warmup: ClassVar[int] = 200  # entry bars before the first evaluation
+    # EngineConfig fields the strategy's rules require (time stop, daily guards…), applied by
+    # every backtest entry point so the test always runs the strategy as specified.
+    engine_overrides: ClassVar[dict[str, Any]] = {}
+    needs_events: ClassVar[bool] = False  # receives frames[EVENTS_KEY] (app.data.events)
+    needs_ai: ClassVar[bool] = False  # votes are proposals for app.ai.trader.review_vote
+    ttl_bars: ClassVar[int] = 4  # a live signal stays actionable for this many entry bars
+
+    class Params(BaseModel):
+        model_config = ConfigDict(extra="forbid", frozen=True)
+        rr1: float = 1.5
+        rr2: float = 3.0
+
+    def __init__(self, params: "Strategy.Params | dict[str, Any] | None" = None) -> None:
+        if isinstance(params, BaseModel):
+            self.params = params
+        else:
+            self.params = self.Params(**(params or {}))
+
+    @property
+    def required_timeframes(self) -> tuple[Timeframe, ...]:
+        return (self.timeframe, *self.higher_timeframes)
+
+    @abstractmethod
+    def prepare(self, frames: dict[Timeframe, pd.DataFrame]) -> pd.DataFrame:
+        """Causal feature frame on the entry timeframe (computed once for the whole history)."""
+
+    def candidates(self, features: pd.DataFrame) -> "np.ndarray[Any, np.dtype[np.bool_]]":
+        """Bars worth evaluating (a vectorised pre-filter; default: all after warm-up)."""
+        mask = np.ones(len(features), dtype=bool)
+        mask[: self.warmup] = False
+        return mask
+
+    @abstractmethod
+    def evaluate(self, ctx: BarContext) -> Vote | None:
+        """Decide on the bar at ctx.i, which has just closed."""
+
+    def targets(self, direction: Direction, entry: float, stop: float) -> tuple[float, ...]:
+        risk = abs(entry - stop)
+        sign = 1 if direction == "BUY" else -1
+        p = self.params
+        return (entry + sign * p.rr1 * risk, entry + sign * p.rr2 * risk)
+
+
+REGISTRY: dict[str, type[Strategy]] = {}
+
+
+def register[S: type[Strategy]](cls: S) -> S:
+    REGISTRY[cls.name] = cls
+    return cls
+
+
+def get_strategy(name: str, params: dict[str, Any] | None = None) -> Strategy:
+    try:
+        return REGISTRY[name](params)
+    except KeyError:
+        raise KeyError(f"Unknown strategy {name!r}; available: {sorted(REGISTRY)}") from None

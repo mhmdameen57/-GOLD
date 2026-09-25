@@ -1,0 +1,425 @@
+"""AI client (P6-T01): any provider, one place for timeouts, retries, cost logging and budgets.
+
+Providers
+  anthropic          the official SDK (ANTHROPIC_API_KEY)
+  openai-compatible  any server speaking the OpenAI chat API (AI_BASE_URL + AI_API_KEY):
+                     Groq, OpenRouter, Google Gemini, Together, Mistral, DeepSeek, or a local
+                     Ollama / LM Studio (no key). Free tiers work; prices default to 0.
+Two tiers, mapped to concrete models by configuration: "fast" (classification, trade review)
+and "smart" (Arabic writing).
+
+Every call — successful or not — writes an `ai_usage` row (feature, model, tokens, cost).
+Non-essential calls are refused (AIUnavailableError) when this month's cost reaches
+AI_MONTHLY_BUDGET_USD or today's calls reach AI_MAX_CALLS_PER_DAY (free tiers are rate limited);
+one `ai.budget_exceeded` alert is published per month. Every AI feature has a non-AI fallback,
+so a refusal degrades the output, never breaks it.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Literal, Protocol
+
+import httpx
+import structlog
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import case, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.events import publish
+from app.models.ai import AiUsage
+
+log = structlog.get_logger()
+
+Tier = Literal["fast", "smart"]
+HAIKU = "claude-haiku-4-5-20251001"  # Anthropic defaults per tier
+SONNET = "claude-sonnet-5"
+# USD per million tokens (input, output) for known models; anything else uses the configured
+# AI_PRICE_IN_USD / AI_PRICE_OUT_USD (0 for free tiers). Sonnet 5 priced like Sonnet 4.x until
+# confirmed: the budget errs on the safe side if the real price is lower.
+PRICES: dict[str, tuple[Decimal, Decimal]] = {
+    HAIKU: (Decimal("1"), Decimal("5")),
+    SONNET: (Decimal("3"), Decimal("15")),
+}
+BUDGET_ALERT_KEY = "ai:budget_alert:{month}"
+
+
+class AIUnavailableError(Exception):
+    """No provider, feature off, budget reached, or the API failed: use the fallback."""
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        super().__init__(f"{reason}: {message}" if message else reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Completion:
+    text: str
+    data: dict[str, Any] | None  # structured answer, when a schema was given
+    input_tokens: int
+    output_tokens: int
+
+
+class Backend(Protocol):
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_tokens: int,
+        schema: dict[str, Any] | None,
+    ) -> Completion: ...
+
+
+class MessagesAPI(Protocol):
+    async def create(self, **kwargs: Any) -> Any: ...
+
+
+class AnthropicLike(Protocol):
+    @property
+    def messages(self) -> MessagesAPI: ...
+
+
+class AnthropicBackend:
+    """Structured output through a forced tool call: the answer must match the schema."""
+
+    def __init__(self, api: AnthropicLike) -> None:
+        self.api = api
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_tokens: int,
+        schema: dict[str, Any] | None,
+    ) -> Completion:
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if schema is not None:
+            kwargs["tools"] = [
+                {"name": "answer", "description": "Return the answer.", "input_schema": schema}
+            ]
+            kwargs["tool_choice"] = {"type": "tool", "name": "answer"}
+        response = await self.api.messages.create(**kwargs)
+        data = None
+        text = ""
+        for block in response.content:
+            kind = getattr(block, "type", None)
+            if kind == "tool_use" and data is None:
+                data = dict(block.input)
+            elif kind == "text":
+                text += getattr(block, "text", "")
+        usage = getattr(response, "usage", None)
+        return Completion(
+            text.strip(),
+            data,
+            int(getattr(usage, "input_tokens", 0) or 0),
+            int(getattr(usage, "output_tokens", 0) or 0),
+        )
+
+
+class OpenAICompatibleBackend:
+    """POST {base_url}/chat/completions. JSON mode when the server supports it; the schema is
+    also given in the system prompt and the reply is parsed leniently (fenced JSON is fine)."""
+
+    def __init__(self, http: httpx.AsyncClient, base_url: str, api_key: str = "") -> None:
+        self.http, self.base_url, self.api_key = http, base_url.rstrip("/"), api_key
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_tokens: int,
+        schema: dict[str, Any] | None,
+    ) -> Completion:
+        if schema is not None:
+            system = (
+                f"{system}\n\nAnswer with a single JSON object only, no prose, matching this "
+                f"JSON schema:\n{json.dumps(schema)}"
+            )
+        body: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+        }
+        if schema is not None:
+            body["response_format"] = {"type": "json_object"}
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        r = await self.http.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+        if r.status_code == 400 and schema is not None and "response_format" in r.text:
+            body.pop("response_format")  # server without JSON mode: rely on the prompt
+            r = await self.http.post(
+                f"{self.base_url}/chat/completions", json=body, headers=headers
+            )
+        r.raise_for_status()
+        payload = r.json()
+        text = str(payload["choices"][0]["message"].get("content") or "").strip()
+        usage = payload.get("usage") or {}
+        data = _parse_json(text) if schema is not None else None
+        return Completion(
+            text,
+            data,
+            int(usage.get("prompt_tokens") or 0),
+            int(usage.get("completion_tokens") or 0),
+        )
+
+
+def _parse_json(text: str) -> dict[str, Any] | None:
+    candidates = [text]
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    if fenced:
+        candidates.insert(0, fenced.group(1))
+    brace = re.search(r"\{.*\}", text, re.S)
+    if brace:
+        candidates.append(brace.group(0))
+    for c in candidates:
+        try:
+            value = json.loads(c)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def resolve_provider(s: Any) -> str:
+    """ "auto" → anthropic when its key is set, else an OpenAI-compatible server when
+    AI_BASE_URL is set, else none."""
+    if s.ai_provider != "auto":
+        return str(s.ai_provider)
+    return "anthropic" if s.anthropic_api_key else "openai" if s.ai_base_url else "none"
+
+
+def cost_of(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    prices: tuple[Decimal, Decimal] | None = None,
+) -> Decimal:
+    price_in, price_out = PRICES.get(model) or prices or (Decimal(0), Decimal(0))
+    return (price_in * input_tokens + price_out * output_tokens) / Decimal(1_000_000)
+
+
+def month_start(now: datetime) -> datetime:
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+async def month_cost(session: AsyncSession, now: datetime) -> Decimal:
+    total = await session.scalar(
+        select(func.coalesce(func.sum(AiUsage.cost_usd), 0)).where(
+            AiUsage.created_at >= month_start(now)
+        )
+    )
+    return Decimal(str(total or 0))
+
+
+async def calls_today(session: AsyncSession, now: datetime) -> int:
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(await session.scalar(select(func.count()).where(AiUsage.created_at >= day)) or 0)
+
+
+@dataclass
+class AIClient:
+    sessions: async_sessionmaker[AsyncSession]
+    redis: Redis
+    api: Any  # AnthropicLike | Backend | None (None = no provider configured)
+    monthly_budget_usd: float = 10.0
+    models: dict[str, str] = field(default_factory=lambda: {"fast": HAIKU, "smart": SONNET})
+    prices: tuple[Decimal, Decimal] = (Decimal(0), Decimal(0))
+    max_calls_per_day: int = 2000
+    provider: str = "anthropic"
+
+    @classmethod
+    def from_settings(cls, sessions: async_sessionmaker[AsyncSession], redis: Redis) -> "AIClient":
+        from app.config import get_settings
+
+        s = get_settings()
+        provider = resolve_provider(s)
+        api: Any = None
+        models = {"fast": HAIKU, "smart": SONNET}
+        if provider == "anthropic" and s.anthropic_api_key:
+            from anthropic import AsyncAnthropic
+
+            api = AsyncAnthropic(
+                api_key=s.anthropic_api_key, timeout=s.ai_timeout_seconds, max_retries=2
+            )
+            models = {"fast": s.ai_model_fast or HAIKU, "smart": s.ai_model_smart or SONNET}
+        elif provider == "openai" and s.ai_base_url:
+            api = OpenAICompatibleBackend(
+                httpx.AsyncClient(timeout=s.ai_timeout_seconds), s.ai_base_url, s.ai_api_key
+            )
+            fast = s.ai_model_fast or "llama-3.1-8b-instant"
+            models = {"fast": fast, "smart": s.ai_model_smart or fast}
+        else:
+            provider = "none"
+        return cls(
+            sessions,
+            redis,
+            api,
+            s.ai_monthly_budget_usd,
+            models,
+            (Decimal(str(s.ai_price_in_usd)), Decimal(str(s.ai_price_out_usd))),
+            s.ai_max_calls_per_day,
+            provider,
+        )
+
+    @property
+    def available(self) -> bool:
+        return self.api is not None
+
+    def model_for(self, tier: str) -> str:
+        return self.models.get(tier, self.models["fast"])
+
+    def _backend(self) -> Backend:
+        if hasattr(self.api, "complete"):
+            return self.api  # type: ignore[no-any-return]
+        return AnthropicBackend(self.api)
+
+    async def _check_budget(self, essential: bool) -> None:
+        if self.api is None:
+            raise AIUnavailableError("no_key", "no AI provider configured")
+        if essential:
+            return
+        now = datetime.now(UTC)
+        async with self.sessions() as s:
+            spent = await month_cost(s, now)
+            calls = await calls_today(s, now)
+        if calls >= self.max_calls_per_day:
+            raise AIUnavailableError("daily_cap", f"{calls} calls today")
+        if spent >= Decimal(str(self.monthly_budget_usd)):
+            key = BUDGET_ALERT_KEY.format(month=now.strftime("%Y-%m"))
+            try:
+                first = await self.redis.set(key, "1", nx=True, ex=40 * 86400)
+                if first:
+                    await publish(
+                        self.redis,
+                        "system",
+                        "ai.budget_exceeded",
+                        {"spent": float(spent), "budget": self.monthly_budget_usd},
+                    )
+            except RedisError:
+                pass
+            raise AIUnavailableError("budget", f"${spent:.2f} of ${self.monthly_budget_usd}")
+
+    async def _log(
+        self, feature: str, model: str, tokens: tuple[int, int], ok: bool, error: str | None
+    ) -> None:
+        async with self.sessions() as s:
+            s.add(
+                AiUsage(
+                    feature=feature,
+                    model=model,
+                    input_tokens=tokens[0],
+                    output_tokens=tokens[1],
+                    cost_usd=cost_of(model, tokens[0], tokens[1], self.prices),
+                    ok=ok,
+                    error=error,
+                )
+            )
+            await s.commit()
+
+    async def _complete(
+        self,
+        feature: str,
+        tier: str,
+        system: str,
+        prompt: str,
+        max_tokens: int,
+        schema: dict[str, Any] | None,
+        essential: bool,
+    ) -> Completion:
+        await self._check_budget(essential)
+        model = self.model_for(tier)
+        try:
+            out = await self._backend().complete(
+                model=model, system=system, prompt=prompt, max_tokens=max_tokens, schema=schema
+            )
+        except Exception as exc:  # SDK/HTTP errors after their own retries, timeouts, network
+            await self._log(feature, model, (0, 0), False, f"{type(exc).__name__}: {exc}")
+            log.warning("ai_call_failed", feature=feature, model=model, error=str(exc))
+            raise AIUnavailableError("api_error", str(exc)) from exc
+        await self._log(feature, model, (out.input_tokens, out.output_tokens), True, None)
+        return out
+
+    async def structured(
+        self,
+        *,
+        feature: str,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+        tier: str = "fast",
+        max_tokens: int = 2000,
+        essential: bool = False,
+    ) -> dict[str, Any]:
+        """JSON matching `schema` (the model is asked for it; callers still validate values)."""
+        out = await self._complete(feature, tier, system, prompt, max_tokens, schema, essential)
+        if out.data is None:
+            raise AIUnavailableError("bad_output", "no JSON in the answer")
+        return out.data
+
+    async def text(
+        self,
+        *,
+        feature: str,
+        system: str,
+        prompt: str,
+        tier: str = "smart",
+        max_tokens: int = 800,
+        essential: bool = False,
+    ) -> str:
+        out = await self._complete(feature, tier, system, prompt, max_tokens, None, essential)
+        if not out.text:
+            raise AIUnavailableError("bad_output", "empty text")
+        return out.text
+
+
+ClaudeClient = AIClient  # the P6-T01 name; kept for callers written against it
+
+
+async def usage_summary(session: AsyncSession, now: datetime, budget: float) -> dict[str, Any]:
+    """This month's AI cost for the admin page."""
+    start = month_start(now)
+    rows = (
+        await session.execute(
+            select(
+                AiUsage.feature,
+                func.count(),
+                func.coalesce(func.sum(AiUsage.cost_usd), 0),
+                func.sum(case((AiUsage.ok.is_(False), 1), else_=0)),
+            )
+            .where(AiUsage.created_at >= start)
+            .group_by(AiUsage.feature)
+        )
+    ).all()
+    by_feature = {
+        f: {"calls": int(n), "cost": round(float(c), 4), "failed": int(e or 0)}
+        for f, n, c, e in rows
+    }
+    total = sum(v["cost"] for v in by_feature.values())
+    return {
+        "month": start.strftime("%Y-%m"),
+        "monthly_cost": round(total, 4),
+        "budget": budget,
+        "calls_today": await calls_today(session, now),
+        "by_feature": by_feature,
+        "since": (now - timedelta(days=0)).isoformat(),
+    }

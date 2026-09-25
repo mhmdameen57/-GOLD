@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>تسجيل الدخول — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/auth.css" />
+    <script type="module" src="/assets/js/pages/login.js"></script>
+  </head>
+  <body>
+    <main class="auth-page" id="main">
+      <div class="auth-tools">
+        <button type="button" class="btn btn-ghost btn-sm" data-lang data-i18n="prefs.language"></button>
+      </div>
+      <section class="card auth-card" aria-labelledby="auth-title">
+        <div class="auth-brand">
+          <span class="brand-mark" aria-hidden="true">Au</span>
+          <span data-i18n="app.name"></span>
+        </div>
+
+        <p class="auth-notice" role="status" data-notice hidden></p>
+
+        <form class="stack" method="post" data-login-form novalidate>
+          <div>
+            <h1 id="auth-title" data-i18n="auth.login_title"></h1>
+            <p class="muted" data-i18n="auth.login_subtitle"></p>
+          </div>
+          <div class="field">
+            <label for="login-email" data-i18n="auth.email"></label>
+            <input
+              id="login-email"
+              class="input"
+              type="email"
+              name="email"
+              autocomplete="username"
+              dir="ltr"
+              required
+              aria-describedby="login-email-error"
+            />
+            <p class="field-error" id="login-email-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="login-password" data-i18n="auth.password"></label>
+            <div class="password-field">
+              <input
+                id="login-password"
+                class="input"
+                type="password"
+                name="password"
+                autocomplete="current-password"
+                dir="ltr"
+                required
+                aria-describedby="login-password-error"
+              />
+              <button
+                type="button"
+                class="icon-btn"
+                data-reveal="login-password"
+                aria-pressed="false"
+                data-i18n-attr="aria-label:auth.show_password"
+              ></button>
+            </div>
+            <p class="field-error" id="login-password-error" hidden></p>
+          </div>
+          <p class="form-error" role="alert" data-form-error hidden></p>
+          <button type="submit" class="btn" data-submit disabled data-i18n="auth.submit_login"></button>
+          <p class="text-sm">
+            <span data-i18n="auth.no_account"></span>
+            <a href="/register.html" data-i18n="auth.register_link"></a>
+          </p>
+        </form>
+
+        <form class="stack" method="post" data-code-form novalidate hidden>
+          <div>
+            <h1 data-i18n="auth.two_factor_title"></h1>
+            <p class="muted" data-i18n="auth.two_factor_hint"></p>
+          </div>
+          <div class="field">
+            <label for="login-code" data-i18n="auth.code"></label>
+            <input
+              id="login-code"
+              class="input num code-input"
+              type="text"
+              name="code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="16"
+              dir="ltr"
+              required
+            />
+          </div>
+          <p class="form-error" role="alert" data-code-error hidden></p>
+          <button type="submit" class="btn" data-code-submit disabled data-i18n="auth.submit_code"></button>
+          <button type="button" class="btn btn-ghost" data-back data-i18n="auth.back"></button>
+        </form>
+      </section>
+      <p class="muted text-xs auth-disclaimer" data-i18n="app.disclaimer"></p>
+    </main>
+  </body>
+</html>

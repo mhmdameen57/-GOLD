@@ -1,0 +1,108 @@
+.status-page {
+  display: grid;
+  place-items: center;
+  min-block-size: 100vh;
+  padding-inline: var(--space-4);
+  padding-block: var(--space-8);
+}
+
+.status-card {
+  inline-size: min(100%, 480px);
+  padding: var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.status-card h1 {
+  font-size: var(--fs-xl);
+  line-height: 1.3;
+}
+
+.status-card .subtitle {
+  margin-block-start: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.checks {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-6);
+  padding: 0;
+  list-style: none;
+}
+
+.checks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-md);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.badge::before {
+  content: '';
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.badge[data-state='up'] {
+  color: var(--color-success);
+}
+
+.badge[data-state='down'] {
+  color: var(--color-danger);
+}
+
+.badge[data-state='pending'] {
+  color: var(--color-text-muted);
+}
+
+.status-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.btn {
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
+  min-block-size: 44px;
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.disclaimer {
+  margin-block-start: var(--space-6);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}

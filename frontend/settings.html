@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>الإعدادات — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/settings.css" />
+    <script type="module" src="/assets/js/pages/settings.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="settings.title"></h1>
+          <p class="muted" data-i18n="settings.subtitle"></p>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <nav class="settings-nav" data-i18n-attr="aria-label:settings.sections">
+          <ul role="list">
+            <li><a href="#risk" data-i18n="settings.risk"></a></li>
+            <li><a href="#hours" data-i18n="settings.hours"></a></li>
+            <li><a href="#strategies" data-i18n="settings.strategies"></a></li>
+            <li><a href="#notifications" data-i18n="settings.notifications"></a></li>
+            <li><a href="#execution" data-i18n="settings.execution"></a></li>
+            <li><a href="#security" data-i18n="settings.security"></a></li>
+            <li><a href="#prefs" data-i18n="settings.prefs"></a></li>
+          </ul>
+        </nav>
+
+        <div class="stack">
+          <section class="card" id="risk" aria-labelledby="risk-title">
+            <h2 class="card-title" id="risk-title" data-i18n="settings.risk"></h2>
+            <p class="muted text-sm" data-i18n="settings.risk_hint"></p>
+            <p class="banner banner-warning" role="status" data-locked hidden></p>
+            <form class="settings-form" data-risk-form novalidate>
+              <div class="settings-grid" data-risk-fields></div>
+              <p class="form-error" role="alert" data-error hidden></p>
+              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+            </form>
+          </section>
+
+          <section class="card" id="hours" aria-labelledby="hours-title">
+            <h2 class="card-title" id="hours-title" data-i18n="settings.hours"></h2>
+            <form class="settings-form" data-hours-form novalidate>
+              <fieldset class="stack-sm" aria-describedby="hours-hint">
+                <legend class="visually-hidden" data-i18n="settings.hours"></legend>
+                <p class="muted text-sm" id="hours-hint" data-i18n="settings.hours_hint"></p>
+                <label class="checkbox"
+                  ><input type="checkbox" name="sessions" value="asia" /><span data-i18n="settings.session_asia"></span
+                ></label>
+                <label class="checkbox"
+                  ><input type="checkbox" name="sessions" value="london" /><span
+                    data-i18n="settings.session_london"
+                  ></span
+                ></label>
+                <label class="checkbox"
+                  ><input type="checkbox" name="sessions" value="new_york" /><span
+                    data-i18n="settings.session_new_york"
+                  ></span
+                ></label>
+              </fieldset>
+              <p class="form-error" role="alert" data-error hidden></p>
+              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+            </form>
+          </section>
+
+          <section class="card" id="strategies" aria-labelledby="strategies-title">
+            <h2 class="card-title" id="strategies-title" data-i18n="settings.strategies"></h2>
+            <p class="muted text-sm" data-i18n="settings.strategies_hint"></p>
+            <div class="stack" data-strategies aria-busy="true"></div>
+          </section>
+
+          <section class="card" id="notifications" aria-labelledby="notifications-title">
+            <h2 class="card-title" id="notifications-title" data-i18n="settings.notifications"></h2>
+            <p class="muted text-sm" data-i18n="settings.telegram_hint"></p>
+            <div class="stack-sm">
+              <div>
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  data-telegram-generate
+                  data-i18n="settings.telegram_generate"
+                ></button>
+              </div>
+              <div class="telegram-code" data-telegram-code aria-live="polite" hidden></div>
+              <h3 class="text-sm" data-i18n="settings.telegram_linked"></h3>
+              <ul class="stack-sm text-sm" role="list" data-telegram-links></ul>
+            </div>
+          </section>
+
+          <section class="card" id="execution" aria-labelledby="execution-title">
+            <h2 class="card-title" id="execution-title" data-i18n="settings.execution"></h2>
+            <div class="broker-panel" data-broker aria-live="polite"></div>
+            <form class="settings-form" data-execution-form novalidate>
+              <fieldset class="stack-sm">
+                <legend class="visually-hidden" data-i18n="settings.execution"></legend>
+                <label class="checkbox"
+                  ><input type="radio" name="execution_mode" value="signals_only" /><span
+                    data-i18n="settings.mode_signals_only"
+                  ></span
+                ></label>
+                <label class="checkbox"
+                  ><input type="radio" name="execution_mode" value="semi_auto" aria-describedby="mode-hint" /><span
+                    data-i18n="settings.mode_semi_auto"
+                  ></span
+                ></label>
+                <label class="checkbox"
+                  ><input type="radio" name="execution_mode" value="auto" aria-describedby="mode-hint" /><span
+                    data-i18n="settings.mode_auto"
+                  ></span
+                ></label>
+                <p class="muted text-xs" id="mode-hint" data-mode-hint></p>
+              </fieldset>
+              <p class="form-error" role="alert" hidden data-error></p>
+            </form>
+          </section>
+
+          <section class="card" id="security" aria-labelledby="security-title">
+            <h2 class="card-title" id="security-title" data-i18n="settings.security"></h2>
+            <div class="stack" data-twofa></div>
+          </section>
+
+          <section class="card" id="prefs" aria-labelledby="prefs-title">
+            <h2 class="card-title" id="prefs-title" data-i18n="settings.prefs"></h2>
+            <form class="settings-form" data-prefs-form novalidate>
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="pref-language" data-i18n="settings.language"></label>
+                  <select id="pref-language" class="select" name="language">
+                    <option value="ar">العربية</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pref-theme" data-i18n="settings.theme"></label>
+                  <select id="pref-theme" class="select" name="theme">
+                    <option value="system" data-i18n="settings.theme_system"></option>
+                    <option value="light" data-i18n="settings.theme_light"></option>
+                    <option value="dark" data-i18n="settings.theme_dark"></option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pref-timezone" data-i18n="settings.timezone"></label>
+                  <select id="pref-timezone" class="select" name="timezone"></select>
+                </div>
+              </div>
+              <p class="form-error" role="alert" data-error hidden></p>
+              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+            </form>
+          </section>
+        </div>
+      </div>
+    </app-shell>
+  </body>
+</html>
