@@ -341,6 +341,7 @@ async def run_mt5(symbol: str) -> None:
         server=settings.mt5_server,
         symbol=settings.mt5_symbol,
         path=settings.mt5_path,
+        auto_launch=settings.mt5_auto_launch,
     )
     sessions, redis = get_sessionmaker(), get_redis()
     delay = 5.0

@@ -45,6 +45,28 @@ class MT5Config:
     server: str
     symbol: str = "XAUUSD"
     path: str = ""
+    auto_launch: bool = False  # False: never start the terminal, only attach to an open one
+
+
+def terminal_running(image: str = "terminal64.exe") -> bool:
+    """Is an MT5 terminal process running? (Windows `tasklist`; True elsewhere / on error, so a
+    failed check never blocks a connection.)"""
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return True
+    try:
+        out = subprocess.run(  # noqa: S603 — fixed arguments, no user input
+            ["tasklist", "/FI", f"IMAGENAME eq {image}", "/NH"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return image.lower() in out.lower()
 
 
 def server_ms_to_utc(ms: int) -> datetime:
@@ -101,6 +123,9 @@ class MT5Source(LivePriceSource, PriceSource):
     async def connect(self) -> dict[str, Any]:
         """Log in, select the symbol and verify the broker clock. Returns the symbol spec."""
         c, mt5 = self.config, self.mt5
+        if not c.auto_launch and not await self._call(terminal_running):
+            # initialize() would start the terminal the user just closed: wait instead.
+            raise MT5Error("MT5 terminal is closed; waiting for it to be opened")
         kwargs: dict[str, Any] = {"login": c.login, "password": c.password, "server": c.server}
         if c.path:
             kwargs["path"] = c.path

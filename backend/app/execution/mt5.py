@@ -72,9 +72,11 @@ class MT5Broker(BrokerExecution):
         server: str,
         *,
         path: str = "",
+        auto_launch: bool = False,
         mt5_module: Any = None,
     ) -> None:
         self.login, self.password, self.server, self.path = login, password, server, path
+        self.auto_launch = auto_launch
         self._mt5 = mt5_module
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mt5-exec")
 
@@ -96,6 +98,11 @@ class MT5Broker(BrokerExecution):
     # --- Connection / account -----------------------------------------------------------------
 
     async def connect(self) -> BrokerAccount:
+        from app.data.sources.mt5 import terminal_running
+
+        if not self.auto_launch and not await self._call(terminal_running):
+            # Never start a terminal the user closed: wait for it to be reopened.
+            raise BrokerError("BROKER_DISCONNECTED", "MT5 terminal is closed")
         kwargs: dict[str, Any] = {
             "login": self.login,
             "password": self.password,

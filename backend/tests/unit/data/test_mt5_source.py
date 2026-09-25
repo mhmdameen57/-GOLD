@@ -50,8 +50,10 @@ class FakeMT5:
         self.rates: list[tuple[int, float, float, float, float, int]] = []
         self.login_ok = True
         self.shutdowns = 0
+        self.initialized = 0
 
     def initialize(self, **_: object) -> bool:
+        self.initialized += 1
         return self.login_ok
 
     def last_error(self) -> tuple[int, str]:
@@ -87,7 +89,8 @@ class FakeMT5:
 
 def source(fake: FakeMT5) -> MT5Source:
     return MT5Source(
-        MT5Config(login=1, password="x", server="Demo"),
+        # auto_launch: skip the "is the terminal open?" check, there is no terminal in tests
+        MT5Config(login=1, password="x", server="Demo", auto_launch=True),
         poll_interval=0.01,
         mt5_module=fake,
         now=lambda: NOW,
@@ -232,3 +235,18 @@ async def test_stream_detects_a_pause_and_asks_for_a_resync(monkeypatch) -> None
     clock[0] += 3600  # the machine slept for an hour
     with pytest.raises(MT5Error, match="paused"):
         await asyncio.wait_for(task, 1)
+
+
+async def test_closed_terminal_is_never_started(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import app.data.sources.mt5 as mt5_source
+
+    fake = FakeMT5()
+    src = MT5Source(
+        MT5Config(login=1, password="x", server="Demo"), mt5_module=fake, now=lambda: NOW
+    )
+    monkeypatch.setattr(mt5_source, "terminal_running", lambda: False)
+    with pytest.raises(MT5Error, match="closed"):
+        await src.connect()
+    assert fake.initialized == 0  # initialize() would have launched the terminal
+    monkeypatch.setattr(mt5_source, "terminal_running", lambda: True)
+    assert (await src.connect())["symbol"] == "XAUUSD"  # attaches once it is open again

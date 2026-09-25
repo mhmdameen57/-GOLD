@@ -189,7 +189,13 @@ async def _main() -> int:
             "Set MT5_LOGIN, MT5_SERVER and MT5_TRADING_PASSWORD (the MASTER password — the "
             "investor password cannot trade) in backend/.env"
         )
-    broker = MT5Broker(s.mt5_login, s.mt5_trading_password, s.mt5_server, path=s.mt5_path)
+    broker = MT5Broker(
+        s.mt5_login,
+        s.mt5_trading_password,
+        s.mt5_server,
+        path=s.mt5_path,
+        auto_launch=s.mt5_auto_launch,
+    )
     config = ExecutionConfig(
         symbol=s.mt5_symbol,
         max_deviation_r=s.execution_max_deviation_r,

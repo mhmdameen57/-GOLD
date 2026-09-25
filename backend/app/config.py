@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     mt5_server: str = ""
     mt5_path: str = ""  # terminal64.exe; empty = let the package find the running terminal
     mt5_symbol: str = "XAUUSD"  # the broker's name for gold (XAUUSD, GOLD, XAUUSD.m, …)
+    # False: attach only to a terminal the user has open, never start one (closing MT5 then
+    # pauses prices/execution until it is reopened). True: start the terminal when it is closed.
+    mt5_auto_launch: bool = False
     # P5 execution: the MASTER password (orders); the investor password above is read-only.
     mt5_trading_password: str = ""
     execution_max_deviation_r: float = 0.3  # max entry drift, as a share of the stop distance
