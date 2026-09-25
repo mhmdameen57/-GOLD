@@ -3,8 +3,8 @@
 The deterministic part finds candidate scalps in the London / New York kill zones:
   BUY   a bar that touches a support zone (>= 2 swings, not pierced by more than pierce_atr x
         ATR) and closes back above it, or sweeps the lowest low of the last swing_lookback bars
-        and closes back above it — while the H1 structure is not a downtrend
-  SELL  the mirror at resistance / above the last swing high, while H1 is not an uptrend
+        and closes back above it — while neither the H1 nor the H4 structure is a downtrend
+  SELL  the mirror at resistance / above the last swing high, while neither H1 nor H4 is up
 Stop: the touched edge (or sweep low) - sl_buffer_atr x ATR. Targets 1 R and 2.5 R.
 
 The vote's confidence is 0.5 — below the engine's 0.6 threshold — and its reasons include
@@ -40,6 +40,8 @@ class AIScalper(Strategy):
     timeframe: ClassVar[Timeframe] = "M5"
     higher_timeframes: ClassVar[tuple[Timeframe, ...]] = ("H1", "H4")
     needs_ai = True
+    demo_forward_test = True
+    trail_after_tp1 = True
     warmup = 300
     ttl_bars = 1
     engine_overrides: ClassVar[dict[str, Any]] = {
@@ -75,6 +77,9 @@ class AIScalper(Strategy):
         h1 = frames["H1"][["open", "high", "low", "close"]].copy()
         h1["h1_trend"] = analyze_structure(h1, swing_atr=p.swing_atr)["trend"].astype(float)
         f = attach_higher(f, self.timeframe, h1, "H1", ["h1_trend"], "")
+        h4 = frames["H4"][["open", "high", "low", "close"]].copy()
+        h4["h4_trend"] = analyze_structure(h4, swing_atr=p.swing_atr)["trend"].astype(float)
+        f = attach_higher(f, self.timeframe, h4, "H4", ["h4_trend"], "")
         h, lo, c, a = (f[k] for k in ("high", "low", "close", "atr"))
         sup_top, sup_bot = f["sup_top"].shift(1), f["sup_bottom"].shift(1)
         res_top, res_bot = f["res_top"].shift(1), f["res_bottom"].shift(1)
@@ -84,8 +89,9 @@ class AIScalper(Strategy):
         buy_sweep = (lo < swing_low) & (c > swing_low)
         sell_touch = (h >= res_bot) & (h <= res_top + p.pierce_atr * a) & (c < res_bot)
         sell_sweep = (h > swing_high) & (c < swing_high)
-        buy = (buy_touch | buy_sweep) & (f["h1_trend"] != DOWN)
-        sell = (sell_touch | sell_sweep) & (f["h1_trend"] != UP)
+        # Never against the H1 or H4 structure (the reviewer rejected those anyway).
+        buy = (buy_touch | buy_sweep) & (f["h1_trend"] != DOWN) & (f["h4_trend"] != DOWN)
+        sell = (sell_touch | sell_sweep) & (f["h1_trend"] != UP) & (f["h4_trend"] != UP)
         f["sig_dir"] = np.where(buy & ~sell, 1, np.where(sell & ~buy, -1, 0)).astype(np.int8)
         f["setup"] = np.where(
             buy_touch, "support_touch", np.where(sell_touch, "resistance_touch", "sweep")

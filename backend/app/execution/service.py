@@ -36,6 +36,7 @@ from app.risk.limits import AccountSnapshot, check_signal, trading_day_start, tr
 from app.signals.config import load_configs, load_settings, risk_settings
 from app.signals.lifecycle import check_transition
 from app.signals.serialize import signal_to_dict
+from app.strategies import REGISTRY
 
 log = structlog.get_logger()
 
@@ -168,6 +169,7 @@ class ExecutionService:
             signal = await s.get(Signal, _uuid(signal_id))
             if signal is None:
                 raise await self._refuse(s, signal_id, actor, "NOT_FOUND", "unknown signal")
+            demo_only = False
             if actor == "auto":
                 cfg = (await load_configs(s)).get(signal.strategy)
                 elig = await strategy_eligibility(s, self.redis, cfg) if cfg else None
@@ -180,6 +182,7 @@ class ExecutionService:
                     raise await self._refuse(
                         s, signal_id, actor, "NOT_ELIGIBLE", "strategy not eligible for auto"
                     )
+                demo_only = bool(elig.get("demo_only"))
             if signal.status != "active":
                 raise await self._refuse(
                     s, signal_id, actor, "SIGNAL_NOT_ACTIVE", f"signal is {signal.status}"
@@ -192,6 +195,14 @@ class ExecutionService:
                 quote = await self.broker.quote(signal.symbol)
             except BrokerError as exc:
                 raise await self._refuse(s, signal_id, actor, exc.code, exc.message) from exc
+            if demo_only and not account.demo:
+                raise await self._refuse(
+                    s,
+                    signal_id,
+                    actor,
+                    "NOT_ELIGIBLE",
+                    "forward test: automatic execution on demo accounts only",
+                )
             if not account.demo and not self.config.allow_live:
                 raise await self._refuse(
                     s, signal_id, actor, "LIVE_NOT_ALLOWED", "only demo accounts in this phase"
@@ -239,6 +250,8 @@ class ExecutionService:
                     s, signal_id, actor, decision.reason or "RISK", "risk check on the live account"
                 )
 
+            strategy_cls = REGISTRY.get(signal.strategy)
+            trails = bool(strategy_cls and strategy_cls.trail_after_tp1)
             execution = Execution(
                 signal_id=signal.id,
                 actor=actor,
@@ -252,8 +265,10 @@ class ExecutionService:
                 risk_amount=decision.risk_amount,
                 requested_price=price,
                 stop_loss=stop,
-                take_profit=tps[-1] if tps else None,
-                tp1=tps[0] if len(tps) > 1 else None,
+                # Trailing strategies: no fixed final target at the broker; the stop (always
+                # attached) trails after TP1 (app.execution.monitor).
+                take_profit=None if trails else (tps[-1] if tps else None),
+                tp1=tps[0] if (len(tps) > 1 or trails) and tps else None,
             )
             s.add(execution)
             try:
@@ -299,7 +314,11 @@ class ExecutionService:
             execution.fill_price = result.price
             execution.lots = execution.remaining_lots = result.lots
             execution.opened_at = datetime.now(UTC)
-            execution.details = {"order": _jsonable(result.details)}
+            execution.details = {
+                "order": _jsonable(result.details),
+                "risk": float(stop_distance),  # the trailing distance after TP1
+                "trail": trails,
+            }
             check_transition(signal.status, "open")
             signal.status = "open"
             await audit(

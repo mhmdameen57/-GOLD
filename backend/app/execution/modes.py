@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.backtest.metrics import eligibility as backtest_eligibility
 from app.models.backtest import BacktestRun
 from app.models.signals import Signal, StrategyConfig
+from app.strategies import REGISTRY
 
 MODES = ("signals_only", "semi_auto", "auto")
 TRACK_RECORD_MIN_TRADES = 100
@@ -67,6 +68,10 @@ async def strategy_eligibility(
     )
     gate = backtest_eligibility(run.metrics) if run is not None and run.metrics else None
     record = await track_record(session, config.name)
+    proven = bool(gate and gate.get("passed")) or record["passed"]
+    cls = REGISTRY.get(config.name)
+    # Not proven yet, but allowed to run its forward test with real orders on a demo account.
+    demo_only = not proven and bool(cls and cls.demo_forward_test)
     try:
         unhealthy = bool(await redis.exists(f"health:unhealthy:{config.name}"))
     except RedisError:
@@ -79,8 +84,8 @@ async def strategy_eligibility(
             "value": config.disabled_reason,
         },
         {
-            "key": "proven",  # a passing backtest OR a live track record (forward test)
-            "ok": bool(gate and gate.get("passed")) or record["passed"],
+            "key": "proven",  # a passing backtest OR a live track record OR a demo forward test
+            "ok": proven or demo_only,
             "value": {
                 "backtest": {"run_id": str(run.id), "gate": gate} if run is not None else None,
                 "track_record": record,
@@ -91,5 +96,6 @@ async def strategy_eligibility(
     return {
         "strategy": config.name,
         "eligible": all(c["ok"] for c in criteria),
+        "demo_only": demo_only,  # eligible for auto execution on demo accounts only
         "criteria": criteria,
     }

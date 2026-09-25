@@ -101,6 +101,12 @@ class Strategy(ABC):
     engine_overrides: ClassVar[dict[str, Any]] = {}
     needs_events: ClassVar[bool] = False  # receives frames[EVENTS_KEY] (app.data.events)
     needs_ai: ClassVar[bool] = False  # votes are proposals for app.ai.trader.review_vote
+    # May execute automatically on a DEMO account before it has a track record: the demo run is
+    # its forward test (app.execution.modes). Real accounts still need the proof.
+    demo_forward_test: ClassVar[bool] = False
+    # Live execution: after TP1 the stop trails the price by the initial risk instead of waiting
+    # for a fixed TP2 only (app.execution.monitor).
+    trail_after_tp1: ClassVar[bool] = False
     ttl_bars: ClassVar[int] = 4  # a live signal stays actionable for this many entry bars
 
     class Params(BaseModel):

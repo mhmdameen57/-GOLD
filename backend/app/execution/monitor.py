@@ -6,6 +6,8 @@ For every execution we manage:
                                   UNKNOWN_GRACE with no position → failed (it never existed)
   open, stage 0                   price reached TP1 → close `partial_fraction` of the lots and
                                   move the stop to the fill price (break-even); like the backtest
+  partial, trailing strategy      the stop follows the price at the initial risk distance (only
+                                  tightening) — the rest runs with no fixed exit
   open/partial, position gone     the broker closed it (SL, TP, stop-out or by hand) → record
                                   the realized P/L from the deal history
 Positions carrying our tag that no execution knows about are reported (alert), never touched.
@@ -100,6 +102,10 @@ class Monitor:
                     await self._log(
                         s, e, "execution.partial", {"remaining": float(e.remaining_lots or 0)}
                     )
+                elif e.stage == 1 and (e.details or {}).get("trail"):
+                    moved = await self._trail(e, pos, quote.bid, quote.ask)
+                    if moved:
+                        changed[str(e.id)] = e
             orphans = [p for t, p in positions.items() if t not in known]
             if orphans:
                 counts["orphans"] = len(orphans)
@@ -147,6 +153,24 @@ class Monitor:
         e.stage, e.status = 1, "partial"
         if can_transition(signal.status, "partially_closed"):
             signal.status = "partially_closed"
+
+    async def _trail(self, e: Execution, pos: BrokerPosition, bid: float, ask: float) -> bool:
+        """After TP1: the stop follows the price at the initial risk distance, only tightening,
+        never below break-even — the rest of the position has no fixed exit."""
+        risk = Decimal(str((e.details or {}).get("risk") or 0))
+        if risk <= 0:
+            return False
+        buy = e.side == "BUY"
+        price = Decimal(str(bid if buy else ask))
+        target = (price - risk if buy else price + risk).quantize(Decimal("0.01"))
+        current = e.stop_loss
+        better = target > current if buy else target < current
+        # Move in steps of at least 10 % of the risk: fewer broker modifications.
+        if not better or abs(target - current) < risk * Decimal("0.1"):
+            return False
+        await self.broker.modify(pos.ticket, target, e.take_profit)
+        e.stop_loss = target
+        return True
 
     async def _closed_by_broker(self, e: Execution, signal: Signal, now: datetime) -> None:
         pnl = await self.broker.realized_pnl(e.ticket or "")

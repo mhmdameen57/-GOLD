@@ -119,6 +119,9 @@ class ScriptedBackend:
 
         self.calls += 1
         assert kwargs["schema"] is not None and "setup" in kwargs["prompt"]
+        if '"setup"' in kwargs["prompt"]:  # a real trade packet
+            assert "placeholder_targets" in kwargs["prompt"]
+            assert "risk_reward" not in kwargs["prompt"]
         return Completion(json.dumps(self.answer), self.answer, 500, 60)
 
 
@@ -267,3 +270,52 @@ async def test_track_record_needs_100_trades_with_pf_1_3(sessions) -> None:  # t
         r = await track_record(s, "ai_scalper")
         assert r["trades"] == 100 and r["profit_factor"] == 4.0 and r["passed"] is True
         assert (await track_record(s, "london_breakout"))["passed"] is False
+
+
+async def test_openai_backend_retries_when_a_thinking_model_returns_no_text() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body["max_tokens"])
+        if len(calls) == 1:  # the whole budget went to reasoning
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 60},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "الذهب معدن نفيس"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 30},
+            },
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(
+        http, "http://localhost:11434/v1", extra={"reasoning_effort": "low"}
+    )
+    out = await backend.complete(model="m", system="s", prompt="p", max_tokens=60, schema=None)
+    assert out.text == "الذهب معدن نفيس" and calls == [60, 240]
+    assert (out.input_tokens, out.output_tokens) == (20, 90)  # both attempts are paid for
+
+
+async def test_openai_backend_retries_503_then_succeeds(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import app.ai.client as client_module
+
+    monkeypatch.setattr(client_module, "RETRY_DELAY", 0.0)
+    attempts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(1)
+        if len(attempts) < 3:
+            return httpx.Response(503, json={"error": {"message": "high demand"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(http, "https://x/v1")
+    out = await backend.complete(model="m", system="s", prompt="p", max_tokens=10, schema=None)
+    assert out.text == "ok" and len(attempts) == 3

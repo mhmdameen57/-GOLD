@@ -338,3 +338,68 @@ def _uuid(value: str):  # type: ignore[no-untyped-def]
     import uuid
 
     return uuid.UUID(value)
+
+
+# --- AI scalper: demo forward test, no fixed final target, trailing after TP1 ---------------------
+
+
+async def _enable_auto(sessions, name: str) -> None:  # type: ignore[no-untyped-def]
+    from app.models.signals import StrategyConfig
+    from app.signals.config import ensure_defaults
+
+    async with sessions() as s:
+        await ensure_defaults(s)
+        cfg = await s.get(StrategyConfig, name)
+        cfg.enabled, cfg.execution_enabled = True, True
+        await s.commit()
+    await set_mode(sessions, "auto")
+
+
+async def test_ai_scalper_auto_executes_on_demo_without_track_record(
+    service, sessions, broker
+) -> None:  # type: ignore[no-untyped-def]
+    await _enable_auto(sessions, "ai_scalper")
+    sid = await add_signal(sessions, strategy="ai_scalper")
+    e = await service.execute(sid, "auto")
+    assert e.status == "open"
+    assert broker.orders[0].take_profit is None  # no fixed final target at the broker
+    assert broker.orders[0].stop_loss == Decimal("1995.0")  # the stop is always attached
+    assert e.tp1 == Decimal("2010.0") and e.details["trail"] is True
+
+
+async def test_ai_scalper_auto_refused_on_a_real_account(sessions, redis, broker) -> None:  # type: ignore[no-untyped-def]
+    from app.execution.service import ExecutionConfig
+
+    await _enable_auto(sessions, "ai_scalper")
+    broker.demo = False
+    live = ExecutionService(sessions, redis, broker, ExecutionConfig(allow_live=True))
+    assert await refused(live, await add_signal(sessions, strategy="ai_scalper"), "auto") == (
+        "NOT_ELIGIBLE"
+    )
+    assert broker.orders == []
+
+
+async def test_other_strategies_still_need_proof_for_auto(service, sessions) -> None:  # type: ignore[no-untyped-def]
+    await _enable_auto(sessions, "london_breakout")
+    assert await refused(service, await add_signal(sessions), "auto") == "NOT_ELIGIBLE"
+
+
+async def test_stop_trails_after_tp1_and_never_loosens(service, sessions, broker) -> None:  # type: ignore[no-untyped-def]
+    await _enable_auto(sessions, "ai_scalper")
+    e = await service.execute(await add_signal(sessions, strategy="ai_scalper"), "auto")
+    risk = Decimal(str(e.details["risk"]))  # 5.30
+    monitor = Monitor(service)
+    broker.set_price(2010.5)  # TP1: half closed, stop to break-even
+    assert (await monitor.run_once())["partial"] == 1
+    broker.set_price(2020.0)  # +: the stop follows at 1 R behind the bid
+    await monitor.run_once()
+    row = await get(sessions, Execution, e.signal_id)
+    assert row.stop_loss == Decimal("2020.0") - risk
+    assert broker.open[row.ticket].sl == row.stop_loss
+    broker.set_price(2016.0)  # pull-back above the stop: the stop does not move back
+    await monitor.run_once()
+    assert (await get(sessions, Execution, e.signal_id)).stop_loss == Decimal("2020.0") - risk
+    broker.set_price(2013.0)  # through the trailed stop: closed in profit
+    assert (await monitor.run_once())["closed"] == 1
+    row = await get(sessions, Execution, e.signal_id)
+    assert row.status == "closed" and row.pnl > 0

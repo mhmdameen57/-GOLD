@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     ai_price_in_usd: float = 0.0  # per million tokens, for the budget (0 on free tiers)
     ai_price_out_usd: float = 0.0
     ai_max_calls_per_day: int = 2000  # free tiers are rate limited; stops non-essential calls
+    # Thinking models spend the token budget on reasoning and may return empty text; "none" or
+    # "low" keeps answers fast and cheap (sent as OpenAI `reasoning_effort` when set).
+    ai_reasoning_effort: str = ""
     ai_monthly_budget_usd: float = 10.0  # non-essential calls stop when this month's cost hits it
     ai_timeout_seconds: float = 30.0
     ai_sentiment_enabled: bool = True

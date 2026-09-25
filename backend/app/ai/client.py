@@ -15,6 +15,7 @@ one `ai.budget_exceeded` alert is published per month. Every AI feature has a no
 so a refusal degrades the output, never breaks it.
 """
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
@@ -45,6 +46,9 @@ PRICES: dict[str, tuple[Decimal, Decimal]] = {
     SONNET: (Decimal("3"), Decimal("15")),
 }
 BUDGET_ALERT_KEY = "ai:budget_alert:{month}"
+RETRIES = 3
+RETRY_DELAY = 2.0  # seconds, grows per attempt
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504})  # free tiers answer these under load
 
 
 class AIUnavailableError(Exception):
@@ -132,8 +136,29 @@ class OpenAICompatibleBackend:
     """POST {base_url}/chat/completions. JSON mode when the server supports it; the schema is
     also given in the system prompt and the reply is parsed leniently (fenced JSON is fine)."""
 
-    def __init__(self, http: httpx.AsyncClient, base_url: str, api_key: str = "") -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        base_url: str,
+        api_key: str = "",
+        extra: dict[str, Any] | None = None,
+    ) -> None:
         self.http, self.base_url, self.api_key = http, base_url.rstrip("/"), api_key
+        self.extra = extra or {}  # e.g. {"reasoning_effort": "low"} for thinking models
+
+    async def _post(self, body: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
+        """429/503 and dropped connections are retried with backoff, then given up on."""
+        url = f"{self.base_url}/chat/completions"
+        for attempt in range(RETRIES):
+            try:
+                r = await self.http.post(url, json=body, headers=headers)
+            except httpx.TransportError:
+                await asyncio.sleep(RETRY_DELAY * (attempt + 1))
+                continue
+            if r.status_code not in RETRY_STATUS:
+                return r
+            await asyncio.sleep(RETRY_DELAY * (attempt + 1))
+        return await self.http.post(url, json=body, headers=headers)
 
     async def complete(
         self,
@@ -157,22 +182,32 @@ class OpenAICompatibleBackend:
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
             ],
+            **self.extra,
         }
         if schema is not None:
             body["response_format"] = {"type": "json_object"}
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        r = await self.http.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+        r = await self._post(body, headers)
         if r.status_code == 400 and schema is not None and "response_format" in r.text:
             body.pop("response_format")  # server without JSON mode: rely on the prompt
-            r = await self.http.post(
-                f"{self.base_url}/chat/completions", json=body, headers=headers
-            )
+            r = await self._post(body, headers)
         r.raise_for_status()
         payload = r.json()
-        text = str(payload["choices"][0]["message"].get("content") or "").strip()
+        choice = payload["choices"][0]
+        text = str(choice["message"].get("content") or "").strip()
         usage = payload.get("usage") or {}
+        if not text and choice.get("finish_reason") == "length":
+            # A thinking model used the whole budget on reasoning: once more with room to answer.
+            body["max_tokens"] = max_tokens * 4
+            r = await self._post(body, headers)
+            r.raise_for_status()
+            payload = r.json()
+            choice = payload["choices"][0]
+            text = str(choice["message"].get("content") or "").strip()
+            for k in ("prompt_tokens", "completion_tokens"):
+                usage[k] = int(usage.get(k) or 0) + int((payload.get("usage") or {}).get(k) or 0)
         data = _parse_json(text) if schema is not None else None
         return Completion(
             text,
@@ -264,7 +299,10 @@ class AIClient:
             models = {"fast": s.ai_model_fast or HAIKU, "smart": s.ai_model_smart or SONNET}
         elif provider == "openai" and s.ai_base_url:
             api = OpenAICompatibleBackend(
-                httpx.AsyncClient(timeout=s.ai_timeout_seconds), s.ai_base_url, s.ai_api_key
+                httpx.AsyncClient(timeout=s.ai_timeout_seconds),
+                s.ai_base_url,
+                s.ai_api_key,
+                {"reasoning_effort": s.ai_reasoning_effort} if s.ai_reasoning_effort else None,
             )
             fast = s.ai_model_fast or "llama-3.1-8b-instant"
             models = {"fast": fast, "smart": s.ai_model_smart or fast}

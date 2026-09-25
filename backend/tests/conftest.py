@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 os.environ.setdefault("APP_ENV", "test")
+# Tests never call a real AI provider, whatever backend/.env configures.
+os.environ["AI_PROVIDER"] = "none"
 
 import uuid
 

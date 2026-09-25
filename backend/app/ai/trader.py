@@ -45,9 +45,13 @@ SYSTEM = (
     "M5/H1/H4, volatility, session, spread, macro, news, upcoming events). Enter only when the "
     "odds are clearly favourable; skipping is free, a bad trade is not. Never trade into a "
     "high-impact event within 30 minutes or against a strong higher-timeframe trend. Keep the "
-    "stop behind the structure that invalidates the idea (0.5–3 ATR). Target 1 is small "
-    "(0.8–2 R), target 2 further. Answer with JSON only. `reasoning`: at most 3 short lines in "
-    "Arabic, facts-based, no promises."
+    "stop behind the structure that invalidates the idea (0.5–3 ATR). The setup's stop and "
+    "targets are only placeholders from a rule: judge the ENTRY (location, structure, "
+    "momentum, context), then set your own stop and targets — target 1 small (0.8–2 R, it "
+    "closes half the position and moves the stop to break-even), target 2 at the next "
+    "liquidity or zone. Do not reject a good entry because of the placeholder targets. "
+    "Answer with JSON only. `reasoning`: at most 3 short lines in Arabic, facts-based, no "
+    "promises."
 )
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -105,8 +109,7 @@ async def build_packet(
             "direction": vote.direction,
             "entry": round(vote.entry, 2),
             "stop_loss": round(vote.stop_loss, 2),
-            "take_profits": [round(t, 2) for t in vote.take_profits],
-            "risk_reward": round(vote.risk_reward, 2),
+            "placeholder_targets": [round(t, 2) for t in vote.take_profits],
             "reasons": [r.code for r in vote.reasons if r.code != "ai_pending"],
         },
     }
