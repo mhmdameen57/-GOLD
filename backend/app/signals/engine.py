@@ -268,7 +268,7 @@ class SignalEngine:
             entry=Decimal(str(round(v.entry, 3))),
             stop_loss=Decimal(str(round(v.stop_loss, 3))),
             take_profits={"values": [round(t, 3) for t in v.take_profits]},
-            risk_reward=Decimal(str(round(v.risk_reward, 2))),
+            risk_reward=Decimal(str(round(REGISTRY[d.primary.strategy].signal_risk_reward(v), 2))),
             confidence=Decimal(str(d.confidence)),
             strategy=d.primary.strategy,
             votes={

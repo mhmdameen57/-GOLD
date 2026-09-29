@@ -114,6 +114,21 @@ class Strategy(ABC):
         rr1: float = 1.5
         rr2: float = 3.0
 
+    @classmethod
+    def signal_risk_reward(cls, vote: Vote) -> float:
+        """The reward/risk the risk check compares with min_risk_reward.
+
+        A strategy that closes part of the position at TP1 (exit_mode "partial") earns the
+        weighted average of its two targets, not TP1 alone: half at 1 R + half at 2.5 R is
+        1.75 R. Judging it on TP1 only rejected every small-TP1 scalp. Other strategies keep
+        TP1."""
+        o = cls.engine_overrides
+        if o.get("exit_mode") != "partial" or len(vote.take_profits) < 2:
+            return vote.risk_reward
+        f = float(o.get("partial_fraction", 0.5))
+        r1, r2 = (abs(t - vote.entry) / vote.risk for t in vote.take_profits[:2])
+        return f * r1 + (1 - f) * r2
+
     def __init__(self, params: "Strategy.Params | dict[str, Any] | None" = None) -> None:
         if isinstance(params, BaseModel):
             self.params = params

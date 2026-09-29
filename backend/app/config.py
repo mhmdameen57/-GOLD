@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     ai_api_key: str = ""  # the OpenAI-compatible provider's key (empty for a local server)
     ai_model_fast: str = ""  # classification, trade review (e.g. llama-3.1-8b-instant)
     ai_model_smart: str = ""  # Arabic writing (e.g. llama-3.3-70b-versatile); defaults to fast
+    # Comma-separated models tried in order when the tier's model fails (503 overload, timeout):
+    # free tiers overload one model at a time, so a second model often still answers.
+    ai_model_fallback: str = ""
     ai_price_in_usd: float = 0.0  # per million tokens, for the budget (0 on free tiers)
     ai_price_out_usd: float = 0.0
     ai_max_calls_per_day: int = 2000  # free tiers are rate limited; stops non-essential calls

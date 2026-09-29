@@ -281,6 +281,7 @@ class AIClient:
     prices: tuple[Decimal, Decimal] = (Decimal(0), Decimal(0))
     max_calls_per_day: int = 2000
     provider: str = "anthropic"
+    fallbacks: tuple[str, ...] = ()  # models tried in order when the tier's model fails
 
     @classmethod
     def from_settings(cls, sessions: async_sessionmaker[AsyncSession], redis: Redis) -> "AIClient":
@@ -317,6 +318,7 @@ class AIClient:
             (Decimal(str(s.ai_price_in_usd)), Decimal(str(s.ai_price_out_usd))),
             s.ai_max_calls_per_day,
             provider,
+            tuple(m.strip() for m in s.ai_model_fallback.split(",") if m.strip()),
         )
 
     @property
@@ -385,17 +387,22 @@ class AIClient:
         essential: bool,
     ) -> Completion:
         await self._check_budget(essential)
-        model = self.model_for(tier)
-        try:
-            out = await self._backend().complete(
-                model=model, system=system, prompt=prompt, max_tokens=max_tokens, schema=schema
-            )
-        except Exception as exc:  # SDK/HTTP errors after their own retries, timeouts, network
-            await self._log(feature, model, (0, 0), False, f"{type(exc).__name__}: {exc}")
-            log.warning("ai_call_failed", feature=feature, model=model, error=str(exc))
-            raise AIUnavailableError("api_error", str(exc)) from exc
-        await self._log(feature, model, (out.input_tokens, out.output_tokens), True, None)
-        return out
+        primary = self.model_for(tier)
+        models = [primary, *(m for m in self.fallbacks if m != primary)]
+        for i, model in enumerate(models):
+            try:
+                out = await self._backend().complete(
+                    model=model, system=system, prompt=prompt, max_tokens=max_tokens, schema=schema
+                )
+            except Exception as exc:  # SDK/HTTP errors after their own retries, timeouts, network
+                await self._log(feature, model, (0, 0), False, f"{type(exc).__name__}: {exc}")
+                log.warning("ai_call_failed", feature=feature, model=model, error=str(exc))
+                if i == len(models) - 1:
+                    raise AIUnavailableError("api_error", str(exc)) from exc
+                continue
+            await self._log(feature, model, (out.input_tokens, out.output_tokens), True, None)
+            return out
+        raise AssertionError("unreachable: models is never empty")  # pragma: no cover
 
     async def structured(
         self,

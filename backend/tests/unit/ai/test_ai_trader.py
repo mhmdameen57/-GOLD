@@ -417,3 +417,51 @@ async def test_openai_backend_retries_503_then_succeeds(monkeypatch) -> None:  #
     backend = OpenAICompatibleBackend(http, "https://x/v1")
     out = await backend.complete(model="m", system="s", prompt="p", max_tokens=10, schema=None)
     assert out.text == "ok" and len(attempts) == 3
+
+
+# --- scalper R:R and provider fallback ---------------------------------------------------------
+
+
+def test_partial_exit_strategies_are_judged_on_both_targets() -> None:
+    from app.strategies import LondonBreakout
+
+    v = Vote(
+        direction="BUY",
+        entry=2000.0,
+        stop_loss=1996.0,
+        take_profits=(2004.0, 2010.0),  # 1 R and 2.5 R
+        confidence=0.7,
+        reasons=(),
+    )
+    assert AIScalper.signal_risk_reward(v) == pytest.approx(1.75)  # half at 1 R, half at 2.5 R
+    assert LondonBreakout.signal_risk_reward(v) == pytest.approx(1.0)  # no partial override: TP1
+
+
+async def test_a_failing_model_falls_back_to_the_next_one(sessions) -> None:  # type: ignore[no-untyped-def]
+    from app.ai.client import AIUnavailableError, Completion
+    from app.models.ai import AiUsage
+
+    class Overloaded:
+        def __init__(self, down: set[str]) -> None:
+            self.down, self.seen = down, []
+
+        async def complete(self, *, model: str, **_: Any) -> Any:
+            self.seen.append(model)
+            if model in self.down:
+                raise httpx.HTTPStatusError("503", request=None, response=None)  # type: ignore[arg-type]
+            return Completion("{}", {"ok": True}, 10, 5)
+
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    backend = Overloaded({"lite-latest"})
+    client = AIClient(
+        sessions, redis, backend, models={"fast": "lite-latest"}, fallbacks=("lite-3.5", "flash")
+    )
+    assert await client.structured(feature="x", system="s", prompt="p", schema={}) == {"ok": True}
+    assert backend.seen == ["lite-latest", "lite-3.5"]
+    async with sessions() as s:
+        rows = (await s.scalars(select(AiUsage).order_by(AiUsage.id))).all()
+    assert [(r.model, r.ok) for r in rows] == [("lite-latest", False), ("lite-3.5", True)]
+
+    backend.down = {"lite-latest", "lite-3.5", "flash"}
+    with pytest.raises(AIUnavailableError):
+        await client.structured(feature="x", system="s", prompt="p", schema={})
