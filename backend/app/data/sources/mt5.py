@@ -126,11 +126,23 @@ class MT5Source(LivePriceSource, PriceSource):
         if not c.auto_launch and not await self._call(terminal_running):
             # initialize() would start the terminal the user just closed: wait instead.
             raise MT5Error("MT5 terminal is closed; waiting for it to be opened")
-        kwargs: dict[str, Any] = {"login": c.login, "password": c.password, "server": c.server}
+        # Without a password, attach to the account the user logged in to and never switch it:
+        # a login from here would pull the terminal away from the account in use.
+        kwargs: dict[str, Any] = (
+            {"login": c.login, "password": c.password, "server": c.server} if c.password else {}
+        )
         if c.path:
             kwargs["path"] = c.path
         if not await self._call(mt5.initialize, **kwargs):
             raise self._error("MT5 initialize failed")
+        if not c.password:
+            acc = await self._call(mt5.account_info)
+            if acc is None or acc.login != c.login or (c.server and acc.server != c.server):
+                found = f"{acc.login}@{acc.server}" if acc is not None else "no account"
+                raise MT5Error(
+                    f"terminal is logged in to {found}, expected {c.login}@{c.server}: "
+                    "log in to that account in MT5"
+                )
         if not await self._call(mt5.symbol_select, c.symbol, True):
             raise self._error(f"symbol {c.symbol!r} not available")
         info = await self._call(mt5.symbol_info, c.symbol)

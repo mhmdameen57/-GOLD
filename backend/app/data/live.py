@@ -333,8 +333,9 @@ async def run_mt5(symbol: str) -> None:
     from app.redis_client import get_redis
 
     settings = get_settings()
-    if not settings.mt5_login or not settings.mt5_password or not settings.mt5_server:
-        raise SystemExit("Set MT5_LOGIN, MT5_PASSWORD and MT5_SERVER in backend/.env")
+    if not settings.mt5_login or not settings.mt5_server:
+        # MT5_PASSWORD is optional: without it the feed attaches to the logged-in account.
+        raise SystemExit("Set MT5_LOGIN and MT5_SERVER in backend/.env")
     config = MT5Config(
         login=settings.mt5_login,
         password=settings.mt5_password,

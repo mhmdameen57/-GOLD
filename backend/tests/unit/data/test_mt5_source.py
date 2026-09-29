@@ -52,9 +52,15 @@ class FakeMT5:
         self.shutdowns = 0
         self.initialized = 0
 
-    def initialize(self, **_: object) -> bool:
+    def initialize(self, **kwargs: object) -> bool:
         self.initialized += 1
+        self.init_kwargs = kwargs
         return self.login_ok
+
+    def account_info(self) -> SimpleNamespace:
+        return SimpleNamespace(login=self.account[0], server=self.account[1])
+
+    account = (1, "Demo")
 
     def last_error(self) -> tuple[int, str]:
         return (-6, "Authorization failed")
@@ -118,6 +124,25 @@ async def test_connect_returns_spec_and_rejects_bad_login_or_clock() -> None:
     utc_broker = FakeMT5(clock_offset_ms=0)  # a broker on plain UTC would shift every candle
     with pytest.raises(MT5Error, match="NY\\+7"):
         await source(utc_broker).connect()
+
+
+async def test_without_a_password_it_attaches_and_never_switches_the_account() -> None:
+    def attach(fake: FakeMT5) -> MT5Source:
+        config = MT5Config(login=1, password="", server="Demo", auto_launch=True)
+        return MT5Source(config, poll_interval=0.01, mt5_module=fake, now=lambda: NOW)
+
+    fake = FakeMT5()
+    assert (await attach(fake).connect())["symbol"] == "XAUUSD"
+    assert "login" not in fake.init_kwargs  # no login from here: the terminal keeps its account
+
+    other = FakeMT5()
+    other.account = (2, "Other-Real")
+    with pytest.raises(MT5Error, match="logged in to 2@Other-Real"):
+        await attach(other).connect()
+
+    with_password = FakeMT5()
+    await source(with_password).connect()
+    assert with_password.init_kwargs["login"] == 1  # an explicit password still logs in
 
 
 async def test_history_converts_times_and_keeps_only_closed_bars() -> None:
