@@ -27,3 +27,6 @@ Thumbs.db
 
 # Local market data (SQLite, development)
 backend/.data/
+
+# graphify knowledge graph (local, regenerated with /graphify)
+graphify-out/

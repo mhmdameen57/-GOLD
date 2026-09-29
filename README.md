@@ -62,6 +62,7 @@ npm run serve                             # http://localhost:5173
 | الأداء (منحنى رأس المال، شهري، مقارنة بالاختبار الخلفي) | `/performance.html` |
 | الاختبار الخلفي | `/backtest.html` |
 | الإعدادات (المخاطرة، أوقات التداول، الاستراتيجيات، تيليجرام، التحقق بخطوتين، اللغة) | `/settings.html` |
+| دليل الاستخدام (مع حاسبة حجم الصفقة) | `/guide.html` |
 | لوحة المشرف | `/admin.html` |
 | الدخول / التسجيل | `/login.html`, `/register.html` |
 | فحص صحة الخدمات (بدون دخول) | `/status.html` |
@@ -71,7 +72,9 @@ npm run serve                             # http://localhost:5173
 
 ## الأسعار الحقيقية من MetaTrader 5 (Windows)
 
-المتطلبات: طرفية MT5 مفتوحة ومسجّلة الدخول، والإعدادات في `backend/.env` (`MT5_LOGIN`، `MT5_PASSWORD` بكلمة مرور المستثمر، `MT5_SERVER`، `MT5_SYMBOL`، `MT5_PATH`). التفاصيل في [ADR 001](docs/adr/001-broker.md).
+المتطلبات: طرفية MT5 مفتوحة ومسجّلة الدخول، والإعدادات في `backend/.env` (`MT5_LOGIN`، `MT5_SERVER`، `MT5_SYMBOL`، `MT5_PATH`). التفاصيل في [ADR 001](docs/adr/001-broker.md).
+
+`MT5_PASSWORD` اختياري: **بدونه** تتصل خدمة الأسعار بالحساب المفتوح في الطرفية ولا تبدّله أبداً، وتتوقف برسالة واضحة إذا كان الحساب المفتوح غير `MT5_LOGIN`. **معه** (كلمة مرور المستثمر) تسجّل الدخول بنفسها، أي تُرجع الطرفية إلى هذا الحساب بعد كل انقطاع.
 
 كل أمر يُشغَّل في طرفية مستقلة من داخل `backend/`:
 
@@ -95,6 +98,14 @@ uv run --extra mt5 python -m app.users reset-password owner@example.com   # أض
 ثم من جذر المشروع: `npm run serve` وافتح http://localhost:5173. للتحقق من الاتصال بالطرفية وحده: `uv run --extra mt5 python scripts/check_mt5.py`.
 
 > `--extra mt5` ضروري في كل أمر. `uv run` بدونه يُزيل مكتبة MetaTrader5 من البيئة.
+
+## التحليل من Claude عبر MCP
+
+خادم MCP للقراءة فقط ([app/mcp_server.py](backend/app/mcp_server.py)) يعطي Claude تحليل السوق من بيانات المنصة نفسها: `gold_overview` (صورة كاملة متعددة الأطر في استدعاء واحد)، و`market_status`، و`market_structure`، و`levels`، و`indicators`، و`candles`، و`economic_events`، و`signals`، و`signal_detail`، و`performance`، و`strategies`. لا توجد فيه أي أداة تفتح صفقة أو تغلقها أو تعدّل إعداداً.
+
+```bash
+claude mcp add gold-platform --scope local -- uv run --directory "<مسار المشروع>/backend" --extra mt5 python -m app.mcp_server
+```
 
 ## بيانات السوق (P1)
 
