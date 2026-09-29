@@ -14,8 +14,10 @@ from sqlalchemy import select
 from app.ai.client import AIClient, OpenAICompatibleBackend
 from app.ai.trader import apply_review
 from app.data.resample import resample
-from app.execution.modes import track_record
-from app.models.signals import Signal
+from app.execution.modes import strategy_eligibility, track_record
+from app.models.backtest import BacktestRun
+from app.models.signals import Signal, StrategyConfig
+from app.signals.config import ensure_defaults
 from app.signals.engine import SignalEngine
 from app.strategies import AIScalper
 from app.strategies.base import Reason, Vote
@@ -179,6 +181,32 @@ async def test_engine_issues_ai_signals_only_when_the_model_approves(sessions) -
     assert result.signal["stop_loss"] != result.signal["entry"]  # a stop is always attached
 
 
+async def test_engine_reviews_with_the_configured_params(sessions, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import app.ai.trader as trader
+
+    seen: dict[str, Any] = {}
+
+    async def spy(*args: Any, **kwargs: Any) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(trader, "review_vote", spy)
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    m5 = random_walk(288 * 60, seed=43, freq="5min")
+    await _store(sessions, m5)
+    await configure(sessions, ai_scalper=True)
+    async with sessions() as db:
+        cfg = await db.get(StrategyConfig, "ai_scalper")
+        cfg.params = {"max_cost_r": 0.3, "assumed_spread": 0.3}
+        await db.commit()
+    s = AIScalper({"max_cost_r": 0.3, "assumed_spread": 0.3})
+    frames = {"M5": m5, "H1": resample(m5, "H1"), "H4": resample(m5, "H4")}
+    feats = s.prepare(frames)
+    mask = s.candidates(feats)
+    bar = feats.index[[i for i in range(len(feats)) if mask[i]][-1]]
+    await SignalEngine(sessions, redis, "XAUUSD").on_candle_closed("M5", bar.to_pydatetime())
+    assert seen["max_cost_r"] == 0.3 and seen["assumed_spread"] == 0.3
+
+
 # --- OpenAI-compatible backend -------------------------------------------------------------------
 
 
@@ -270,6 +298,76 @@ async def test_track_record_needs_100_trades_with_pf_1_3(sessions) -> None:  # t
         r = await track_record(s, "ai_scalper")
         assert r["trades"] == 100 and r["profit_factor"] == 4.0 and r["passed"] is True
         assert (await track_record(s, "london_breakout"))["passed"] is False
+
+
+async def _add_results(sessions, results: list[float], strategy: str = "ai_scalper") -> None:  # type: ignore[no-untyped-def]
+    """Closed paper signals in chronological order (the first result is the oldest)."""
+    now = datetime.now(UTC)
+    n = len(results)
+    async with sessions() as s:
+        for i, r in enumerate(results):
+            age = timedelta(minutes=5 * (n - i))
+            s.add(
+                Signal(
+                    timeframe="M5",
+                    candle_time=now - age - timedelta(minutes=5),
+                    direction="BUY",
+                    entry=Decimal("2000"),
+                    stop_loss=Decimal("1995"),
+                    take_profits={"values": [2005.0]},
+                    risk_reward=Decimal("1"),
+                    confidence=Decimal("0.7"),
+                    strategy=strategy,
+                    votes={"items": []},
+                    reasons={"items": []},
+                    status="closed",
+                    valid_until=now,
+                    outcome="tp1" if r > 0 else "sl",
+                    result_r=r,
+                    outcome_at=now - age,
+                )
+            )
+        await s.commit()
+
+
+async def test_track_record_fails_on_a_deep_drawdown_despite_the_pf(sessions) -> None:  # type: ignore[no-untyped-def]
+    # 20 losses in a row, then 80 wins: PF 4, but -18.2 % at 1 % risk per trade.
+    await _add_results(sessions, [-1.0] * 20 + [1.0] * 80)
+    async with sessions() as s:
+        r = await track_record(s, "ai_scalper", risk_percent=1.0)
+        assert r["profit_factor"] == 4.0 and r["max_drawdown_pct"] == 18.21
+        assert r["passed"] is False
+        # The same record at 0.5 % risk stays under the 15 % gate.
+        assert (await track_record(s, "ai_scalper", risk_percent=0.5))["passed"] is True
+
+
+async def test_ai_strategy_is_not_proven_by_its_rules_only_backtest(sessions) -> None:  # type: ignore[no-untyped-def]
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    now = datetime.now(UTC)
+    passing = {"trades": 200, "profit_factor": 1.8, "max_drawdown_pct": 8.0}
+    async with sessions() as s:
+        await ensure_defaults(s)
+        for name in ("ai_scalper", "london_breakout"):
+            s.add(
+                BacktestRun(
+                    strategy=name,
+                    status="done",
+                    start=now,
+                    end=now,
+                    params={},
+                    costs={},
+                    config={},
+                    metrics=passing,
+                    finished_at=now,
+                )
+            )
+        await s.commit()
+    async with sessions() as s:
+        ai = await strategy_eligibility(s, redis, await s.get(StrategyConfig, "ai_scalper"))
+        lb = await strategy_eligibility(s, redis, await s.get(StrategyConfig, "london_breakout"))
+    assert ai["demo_only"] is True  # still only its demo forward test
+    assert lb["demo_only"] is False
+    assert next(c for c in lb["criteria"] if c["key"] == "proven")["ok"] is True
 
 
 async def test_openai_backend_retries_when_a_thinking_model_returns_no_text() -> None:

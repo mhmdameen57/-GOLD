@@ -132,7 +132,9 @@ class SignalEngine:
                 if (v := _vote_on_bar(s, frames, bar)) is not None
             ]
             evaluated = [s.name for s, _ in strategies]
-            votes = await self._ai_review(session, votes, frames, timeframe, close_time)
+            votes = await self._ai_review(
+                session, votes, frames, timeframe, close_time, {s.name: s for s, _ in strategies}
+            )
             # Always recorded on the signal; it moves confidence only when enabled (P6-T05).
             macro = await macro_score(session, close_time)
             applied = macro if get_settings().macro_filter_enabled else 0.0
@@ -225,6 +227,7 @@ class SignalEngine:
         frames: dict[Timeframe, pd.DataFrame],
         timeframe: Timeframe,
         at: datetime,
+        instances: dict[str, Strategy],
     ) -> list[WeightedVote]:
         """Proposals from `needs_ai` strategies become votes only when the model approves."""
         out: list[WeightedVote] = []
@@ -235,7 +238,7 @@ class SignalEngine:
                 continue
             from app.ai.trader import review_vote
 
-            p = cls.Params(**({}))
+            p = instances[wv.strategy].params  # the configured params, not the defaults
             reviewed = await review_vote(
                 self.ai,
                 session,

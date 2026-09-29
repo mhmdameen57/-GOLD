@@ -14,8 +14,10 @@ an AI provider the strategy therefore never trades. A backtest of this strategy 
 setups *without* the AI decision (the baseline the model has to beat; see
 docs/research/ai-scalper.md).
 
-Exits (engine_overrides): half at target 1 and stop to break-even, rest to target 2; a trade
-that has not reached target 1 within time_stop_bars is closed; at most max_trades_per_day.
+Exits (engine_overrides): half at target 1 and stop to break-even; live, the rest has no
+fixed target at the broker and the stop trails 1 R behind price (trail_after_tp1), while the
+backtest takes it at target 2. A trade that has not reached target 1 within time_stop_bars is
+closed; at most max_trades_per_day.
 """
 
 from collections.abc import Callable
