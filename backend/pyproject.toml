@@ -23,6 +23,7 @@ dependencies = [
     "pyotp>=2.9",
     "cryptography>=43",
     "anthropic>=0.60",
+    "mcp>=2",  # app.mcp_server: read-only analysis tools for Claude
 ]
 
 [project.optional-dependencies]
