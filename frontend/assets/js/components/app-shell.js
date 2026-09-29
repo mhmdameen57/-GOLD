@@ -15,6 +15,7 @@ const NAV = [
   { href: '/performance.html', key: 'performance', icon: 'performance' },
   { href: '/backtest.html', key: 'backtest', icon: 'backtest' },
   { href: '/settings.html', key: 'settings', icon: 'settings' },
+  { href: '/guide.html', key: 'guide', icon: 'info' },
   { href: '/admin.html', key: 'admin', icon: 'admin', role: 'admin' },
 ];
 

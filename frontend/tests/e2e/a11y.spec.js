@@ -9,6 +9,7 @@ const PAGES = [
   '/performance.html',
   '/backtest.html',
   '/settings.html',
+  '/guide.html',
   '/admin.html',
   '/register.html',
 ];

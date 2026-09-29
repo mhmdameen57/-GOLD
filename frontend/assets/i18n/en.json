@@ -19,7 +19,8 @@
     "settings": "Settings",
     "admin": "Admin",
     "logout": "Sign out",
-    "account": "Account"
+    "account": "Account",
+    "guide": "User guide"
   },
   "prefs": {
     "theme_to_dark": "Switch to dark mode",
@@ -766,7 +767,7 @@
     "enabled": "strategy disabled",
     "not_disabled": "switched off",
     "healthy": "weak recent results",
-    "proven": "no passing backtest and no sufficient live record (100 trades at PF ≥ 1.3)"
+    "proven": "No passing backtest and no sufficient live record (100 trades with PF ≥ 1.3 and drawdown under 15%)"
   },
   "execution_status": {
     "pending": "Pending",
@@ -781,5 +782,128 @@
     "none": "No report yet. One is created every morning.",
     "source_ai": "Written by AI from the data",
     "source_template": "Straight from the data (no AI)"
+  },
+  "guide": {
+    "title": "User guide",
+    "subtitle": "Everything you need to use the platform: from first login to AI trading and risk management",
+    "toc": "Contents",
+    "back_to_top": "Back to contents",
+    "about": {
+      "title": "What the platform does",
+      "i1": "The platform analyses gold (XAU/USD) live from MetaTrader 5, issues signals with an entry, a stop loss and two targets, then tracks every signal’s outcome automatically.",
+      "i2": "All results are paper or on a demo account. Execution on a real account is refused at this stage.",
+      "i3": "The platform supports decisions and does not guarantee profit. Never trade money you cannot afford to lose."
+    },
+    "start": {
+      "title": "First steps",
+      "i1": "Create an account on the registration page. The first account becomes the platform administrator, the only one who can change risk and strategies.",
+      "i2": "Turn on two-step verification in Settings → Security and keep the backup codes somewhere safe.",
+      "i3": "Set the paper account balance and the risk per trade in Settings → Risk management.",
+      "i4": "Choose the trading hours and strategies, and link Telegram if you want signals sent to you.",
+      "i5": "Check on the system status page that the database and Redis are up."
+    },
+    "dashboard": {
+      "title": "Dashboard",
+      "i1": "Market state: trend, volatility (ATR), spread, current session and the next high-impact event.",
+      "i2": "The live price chart, active signals and open trades.",
+      "i3": "Today’s profit or loss, and what is left of the daily and weekly loss limits.",
+      "i4": "When the “price data is stale” banner shows, new signals are paused until the MT5 terminal connection is back."
+    },
+    "signals": {
+      "title": "Signals",
+      "i1": "Each signal holds: direction, entry, stop loss, two targets, reward-to-risk, confidence, and the strategy with its reasons.",
+      "i2": "An active signal is valid for a limited time, then expires if it was not taken.",
+      "i3": "A rejected signal is recorded with its reason: near a news event, high spread, outside trading hours, a loss limit reached, or “account too small for the minimum lot”.",
+      "i4": "Click a signal to open its details: the explanation, the strategies’ votes and the decision log.",
+      "i5": "The outcome is tracked automatically: target 1, target 2, stop loss, break-even after target 1, or timeout."
+    },
+    "trades": {
+      "title": "Trades",
+      "i1": "Two tabs, open and closed. Profit and loss update live in dollars and in R.",
+      "i2": "At target 1 half the position is closed and the stop moves to the entry, so the trade can no longer lose.",
+      "i3": "You can close any trade manually after confirming."
+    },
+    "performance": {
+      "title": "Performance",
+      "i1": "The equity curve, monthly results and each strategy’s own performance.",
+      "i2": "Comparing live results with the backtest reveals a strategy that only works on paper."
+    },
+    "backtest": {
+      "title": "Backtest",
+      "i1": "Pick a strategy and a period and run it on historical data, with the spread cost included.",
+      "i2": "Walk-forward mode picks parameters on 12 months and tests them on the next 3, exposing overfitting to the past.",
+      "i3": "The acceptance gate: profit factor above 1.3, maximum drawdown under 15%, and at least 30 trades.",
+      "i4": "You can compare several runs side by side."
+    },
+    "settings": {
+      "title": "Settings",
+      "i1": "Risk management: risk per trade (hard cap 2%), daily and weekly loss limits, maximum open trades, minimum reward-to-risk, news filter, minimum confidence, and the paper account balance.",
+      "i2": "Execution mode: “signals only”, “semi-automatic” where you confirm each order on the web or Telegram, or “fully automatic” for eligible strategies only.",
+      "i3": "Strategies: enable, weight, parameters and automatic execution per strategy.",
+      "i4": "Trading hours: Asia, London and New York in UTC. No signals are issued outside the chosen sessions.",
+      "i5": "Notifications, security, language, theme and time zone."
+    },
+    "ai": {
+      "title": "AI trading",
+      "i1": "The ai_scalper strategy works on 5-minute candles: fixed rules find the setup (a support or resistance touch, or a sweep of a high or low), then the model decides to enter or skip.",
+      "i2": "The model receives the facts at the candle close: recent candles, ATR and RSI, market structure on M5, H1 and H4, the spread, macro data, news sentiment and the next event.",
+      "i3": "Guardrails the model cannot break: it never flips the direction, a stop loss is mandatory at 0.5–3 × ATR, target 1 is 0.8–2 R, and any confidence under 0.6 means skip.",
+      "i4": "Without an AI provider, or when the call fails, this strategy opens no trade at all.",
+      "i5": "After target 1 the stop trails the price and never moves back. At most 6 trades a day, and a trade that has not reached target 1 within two hours is closed.",
+      "i6": "It cannot be backtested honestly because the model knows the past, so it proves itself on the demo account: 100 signals with a profit factor of at least 1.3 and a drawdown under 15%.",
+      "i7": "The model’s decision and reasoning appear in each signal’s explanation. Remember that better selection by AI is a hypothesis under test, not a promise of profit."
+    },
+    "capital": {
+      "title": "Small capital and position size",
+      "i1": "Position size = (balance × risk %) ÷ (stop distance × 100), rounded down to steps of 0.01 lot.",
+      "i2": "The smallest gold trade is 0.01 lot, one ounce: you lose a dollar for every dollar the price moves against you.",
+      "i3": "Example: a $13 balance at 2% risk allows a $0.26 loss. The smallest practical stop is about $2.33, which loses $2.33 at the minimum lot, 18% of the account, so the signal is rejected as “account too small for the minimum lot”.",
+      "i4": "The fixes: a broker with smaller contracts (a cent account or 0.001 lot), or a larger balance (about $1,000–2,000 for the platform’s strategies). Raising the risk is not a fix, and the system forbids more than 2%."
+    },
+    "safety": {
+      "title": "Kill switch and protection",
+      "i1": "The kill switch in the top bar stops executing any new signal at once, and can also close all open trades at market.",
+      "i2": "From Telegram: send the /stop command to the bot.",
+      "i3": "Signals stop automatically when the daily or weekly loss limit is reached, or when price data is stale.",
+      "i4": "A strategy is barred from automatic execution when its recent performance weakens (profit factor of its last 40 trades under 1)."
+    },
+    "faq": {
+      "title": "Why are there no signals?",
+      "i1": "The market is closed, or the time is outside the sessions chosen in Settings.",
+      "i2": "No setup matches the enabled strategies’ rules, which is normal most of the time.",
+      "i3": "Signals are issued but rejected: show the rejected signals on the Signals page to see why.",
+      "i4": "The kill switch is on, price data is stale, or the AI provider is down (for ai_scalper signals).",
+      "i5": "Forgot your password? The administrator resets it from the command line, and can turn off two-step verification if you lost your device."
+    },
+    "glossary": {
+      "title": "Glossary",
+      "t1_term": "R",
+      "t1_def": "The unit of risk: the loss if the stop is hit. A 2R win is twice what you risked.",
+      "t2_term": "Profit factor (PF)",
+      "t2_def": "Total gains ÷ total losses. Above 1 means a net profit.",
+      "t3_term": "Maximum drawdown",
+      "t3_def": "The largest fall of the equity from a peak to a trough, in percent.",
+      "t4_term": "ATR",
+      "t4_def": "Average true range: a measure of the usual price swing.",
+      "t5_term": "Spread",
+      "t5_def": "The gap between the bid and ask prices, a cost you pay on every trade.",
+      "t6_term": "Lot",
+      "t6_def": "The contract size. A gold lot is 100 ounces; the smallest size is 0.01 lot.",
+      "t7_term": "Walk-forward",
+      "t7_def": "A test that tunes on one period, tests on the next, then moves forward, to measure performance on unseen data."
+    },
+    "calc": {
+      "title": "Position size calculator",
+      "hint": "The starting values come from your current settings. The $2.33 stop is the smallest ai_scalper accepts.",
+      "balance": "Balance ($)",
+      "risk": "Risk per trade (%)",
+      "stop": "Stop distance ($)",
+      "budget": "Allowed loss",
+      "lots": "Position size",
+      "min_balance": "Minimum balance for this stop",
+      "ok": "Tradable: {lots} lot, losing {loss} at the stop.",
+      "too_small": "Account too small for the minimum lot: 0.01 lot loses {loss} at the stop, {pct} of the balance. The signal will be rejected.",
+      "invalid": "Enter positive values, with risk between 0.1 and 2."
+    }
   }
 }
