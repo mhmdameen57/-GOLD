@@ -1,4 +1,5 @@
-FROM python:3.12-slim AS base
+# Fully qualified: podman on RHEL refuses short names without a terminal.
+FROM docker.io/library/python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

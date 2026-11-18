@@ -12,7 +12,7 @@ x-backend: &backend
 
 services:
   db:
-    image: timescale/timescaledb-ha:pg16
+    image: docker.io/timescale/timescaledb-ha:pg16  # full names: podman (RHEL) needs them
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -27,7 +27,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: docker.io/library/redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -89,7 +89,7 @@ services:
     command: ["python", "-m", "app.notifications.bot"]
 
   nginx:
-    image: nginx:1.27-alpine
+    image: docker.io/library/nginx:1.27-alpine
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-8080}:80"
