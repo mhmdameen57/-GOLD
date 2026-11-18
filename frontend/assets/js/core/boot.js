@@ -2,6 +2,7 @@
 // The auth pages use `boot({ realtime: false, requireAuth: false })`.
 import { api } from './api.js';
 import { isMockEnabled } from './config.js';
+import { setFormatTimeZone } from './format.js';
 import { initI18n } from './i18n.js';
 import { store } from './store.js';
 import { initTheme } from './theme.js';
@@ -19,7 +20,9 @@ export async function boot({ realtime = true, requireAuth = true } = {}) {
   // Check the session before any component renders and starts its own requests.
   if (requireAuth) {
     try {
-      store.set('user', await api.get('/me'));
+      const user = await api.get('/me');
+      store.set('user', user);
+      setFormatTimeZone(user.timezone); // every time on the page in the user's zone
     } catch (err) {
       if (err.status === 401) return new Promise(() => {});
       throw err;

@@ -15,7 +15,7 @@
       <header class="page-header">
         <div>
           <h1 data-i18n="performance.title"></h1>
-          <p class="muted" data-i18n="performance.subtitle"></p>
+          <p class="muted" data-subtitle data-i18n="performance.subtitle"></p>
         </div>
         <div class="segmented" role="group" data-range data-i18n-attr="aria-label:performance.range">
           <button type="button" data-value="30" aria-pressed="false" data-i18n="performance.range_30"></button>
@@ -25,7 +25,7 @@
         </div>
       </header>
 
-      <p class="banner banner-info" data-i18n="common.paper_mode"></p>
+      <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
 
       <section class="perf-tiles" aria-live="polite" data-tiles>
         <stat-tile data-tile="net" label-key="performance.net"></stat-tile>
@@ -37,6 +37,8 @@
         <stat-tile data-tile="return" label-key="performance.return"></stat-tile>
         <stat-tile data-tile="streak" label-key="performance.streak"></stat-tile>
       </section>
+
+      <p class="banner banner-info" data-perf-note hidden></p>
 
       <section class="card perf-section" aria-labelledby="perf-equity">
         <h2 class="card-title" id="perf-equity" data-i18n="performance.equity"></h2>

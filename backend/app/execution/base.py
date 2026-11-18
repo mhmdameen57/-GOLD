@@ -7,11 +7,14 @@ refuse an order without one.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from app.risk.sizing import XAUUSD, SymbolSpec
+
 Side = Literal["BUY", "SELL"]
+OrderKind = Literal["MARKET", "LIMIT", "STOP"]
 
 CODES = (
     "BROKER_DISCONNECTED",  # terminal/connection down: nothing was sent, safe to retry later
@@ -65,6 +68,33 @@ class OrderRequest:
     take_profit: Decimal | None
     reference: str  # our id (signal), stored with the order: reconciliation finds it again
     max_deviation: float  # price units the fill may differ from the quote
+    # LIMIT / STOP: an order resting at the broker at `price` until filled or `expires_at`
+    # (the broker's own expiry where the symbol allows one; the monitor cancels it anyway).
+    kind: OrderKind = "MARKET"
+    price: Decimal | None = None
+    expires_at: datetime | None = None
+
+
+def touched(side: str, kind: str, bid: float, ask: float, level: float) -> bool:
+    """A LIMIT/STOP order at `level` fills at this quote: a buy at the ask (LIMIT at or below
+    the level, STOP at or above it), a sell at the bid (LIMIT at or above, STOP at or below)."""
+    buy = side == "BUY"
+    price = ask if buy else bid
+    below = price <= level
+    above = price >= level
+    return (below if buy else above) if kind == "LIMIT" else (above if buy else below)
+
+
+@dataclass(frozen=True)
+class BrokerOrder:
+    """A pending (LIMIT/STOP) order resting at the broker."""
+
+    ticket: str
+    side: Side
+    kind: OrderKind
+    price: Decimal
+    lots: Decimal
+    reference: str
 
 
 @dataclass(frozen=True)
@@ -86,6 +116,7 @@ class BrokerPosition:
     take_profit: Decimal | None
     profit: Decimal
     reference: str  # what we attached to the order ("" for positions opened by hand)
+    opened_at: datetime | None = None
 
 
 class BrokerExecution(ABC):
@@ -101,7 +132,17 @@ class BrokerExecution(ABC):
     async def quote(self, symbol: str) -> Quote: ...
 
     @abstractmethod
-    async def place_order(self, req: OrderRequest) -> OrderResult: ...
+    async def place_order(self, req: OrderRequest) -> OrderResult:
+        """A market deal, or a LIMIT/STOP order left resting (its ticket becomes the position's
+        when it fills; price and lots are then the order's)."""
+
+    @abstractmethod
+    async def pending_orders(self, symbol: str) -> list[BrokerOrder]:
+        """LIMIT/STOP orders opened by this platform that are still resting."""
+
+    @abstractmethod
+    async def cancel_order(self, ticket: str) -> None:
+        """Remove a resting order."""
 
     @abstractmethod
     async def modify(
@@ -118,4 +159,34 @@ class BrokerExecution(ABC):
 
     @abstractmethod
     async def realized_pnl(self, ticket: str) -> Decimal | None:
-        """Net profit of a closed position (profit + commission + swap); None if unknown."""
+        """Net profit of a closed position (profit + commission + swap); None if unknown —
+        including while the closing deal has not reached the history: a partial sum would be
+        recorded as the final P/L and never corrected."""
+
+    @abstractmethod
+    async def exposure(self) -> tuple[Decimal | None, list[str]]:
+        """Every open position on the account — any symbol, ours or opened by hand: the money
+        lost if all hit their stops (None when one has no stop) and their tickets."""
+
+    @abstractmethod
+    async def external_positions(self) -> list[BrokerPosition]:
+        """Open positions on the account that this platform did not open (by hand, another
+        robot) — any symbol. Shown to the user, never managed."""
+
+    @abstractmethod
+    async def closed_pnl_since(self, start: datetime) -> Decimal:
+        """Net P/L of every trade deal on the account since `start` (deposits excluded)."""
+
+    @abstractmethod
+    async def trading_days(self) -> set[date]:
+        """Broker days (server time) on which a position was opened on the account."""
+
+    async def symbol_spec(self, symbol: str) -> SymbolSpec:
+        """Lot size, steps and the money one lot makes per 1.0 of price, in the account
+        currency. Positions are sized on it. Default: XAUUSD, 100 oz, USD account."""
+        return XAUUSD
+
+    async def position_traded(self, ticket: str) -> bool:
+        """True when the broker's history has any deal for this position (it filled), even if the
+        closing deal has not reached the history yet."""
+        return await self.realized_pnl(ticket) is not None

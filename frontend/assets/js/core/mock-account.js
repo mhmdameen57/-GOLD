@@ -1,6 +1,7 @@
 // Mock routes for P4-B (auth, account, trades, performance, settings, strategies, admin).
 // Same response shapes as the API (checked against frontend/mocks by a backend test).
 import { passwordProblems } from './password.js';
+import { levelsProblem } from './profit-lock.js';
 import { load, save } from './storage.js';
 
 const SESSION_KEY = 'mock_session';
@@ -160,6 +161,11 @@ export function tradeRoutes({ resolvedFixture, priceNow, broadcast }) {
         if (query?.state) items = items.filter((t) => t.state === query.state);
         return ok({ items, total: items.length });
       },
+    ],
+    [
+      'GET',
+      /^\/trades\/external$/,
+      () => ok({ items: [], total: 0, mode: 'paper', account: null }),
     ],
     [
       'POST',
@@ -404,7 +410,12 @@ export function settingsRoutes(fixture) {
         const daily = body?.daily_loss_limit_percent ?? current.daily_loss_limit_percent;
         const weekly = body?.weekly_loss_limit_percent ?? current.weekly_loss_limit_percent;
         if (weekly < daily) return error(422, 'LIMITS_INCONSISTENT', '');
-        state.settings = { ...current, ...body };
+        const next = { ...current, ...body };
+        const levels = [[next.profit_lock_trigger_pips, next.profit_lock_pips]];
+        if (next.profit_lock2_trigger_pips !== null)
+          levels.push([next.profit_lock2_trigger_pips, next.profit_lock2_pips]);
+        if (levelsProblem(levels)) return error(422, 'LOCK_INCONSISTENT', '');
+        state.settings = next;
         return ok(state.settings);
       },
     ],
@@ -521,6 +532,39 @@ export function adminRoutes() {
             configured: true,
             features: { sentiment: true, explain: true, report: true, macro_filter: false },
           },
+          learning: learningSample(ago(2 * 86400)),
+          integrations: {
+            ai: {
+              provider: 'openai',
+              host: 'generativelanguage.googleapis.com',
+              key_set: true,
+              models: { fast: 'gemini-flash-lite-latest', smart: 'gemini-3.5-flash-lite' },
+              fallbacks: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+              today: { calls: 20, ok: 17 },
+            },
+            mt5: {
+              login: 5012345,
+              server: 'Broker-Demo',
+              symbol: 'XAUUSD',
+              mode: 'attach',
+              trading_password_set: true,
+              allow_live: false,
+              account: {
+                login: 5012345,
+                server: 'Broker-Demo',
+                company: 'Demo Broker Ltd',
+                currency: 'USD',
+                balance: 10000,
+                equity: 10000,
+                leverage: 500,
+                demo: true,
+                trade_allowed: true,
+                at: ago(30),
+              },
+              matches: true,
+            },
+            keys: { fred: true, telegram: false },
+          },
         });
       },
     ],
@@ -535,5 +579,26 @@ export function adminRoutes() {
         return ok(user);
       },
     ],
+    ['POST', /^\/admin\/learning-report$/, () => ok(learningSample(ago(0)))],
   ];
+}
+
+// The weekly learning report (app.ai.learning) as the admin page receives it.
+function learningSample(generatedAt) {
+  const none = 'لا توجد عينات كافية لاقتراح تغيير بعد. يُعاد التقييم الأسبوع القادم.';
+  return {
+    generated_at: generatedAt,
+    suggestions: [none],
+    text: [
+      'قرار الدخول (نتيجة الإعداد بقواعده):',
+      '• دخل هذا الأسبوع: 3 · ربح 67% · متوسط +0.41R',
+      '• تخطّى هذا الأسبوع: 41 · ربح 46% · متوسط -0.08R',
+      '',
+      'الإغلاق المبكر مقارنة بإبقاء الصفقة:',
+      '• إغلاق الذكاء الاصطناعي: 1 صفقة، حُسم منها 1، الفرق +0.35R',
+      '',
+      'اقتراحات (لا يُطبّق شيء تلقائياً):',
+      `• ${none}`,
+    ].join('\n'),
+  };
 }

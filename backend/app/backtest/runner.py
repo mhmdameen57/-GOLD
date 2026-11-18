@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.backtest.costs import CostModel
@@ -19,6 +20,8 @@ from app.data.repository import load_candles
 from app.data.resample import candles_to_frame, resample
 from app.data.types import Timeframe, as_utc
 from app.models.backtest import BacktestRun
+from app.models.market import CandleRow
+from app.risk.profit_lock import ProfitLock
 from app.strategies import REGISTRY
 
 log = structlog.get_logger()
@@ -26,6 +29,56 @@ log = structlog.get_logger()
 # History loaded before `start` so indicators (EMA200 on H4 ≈ 34 days) are warmed up.
 WARMUP_MARGIN = timedelta(days=120)
 MAX_EQUITY_POINTS = 1000
+# Strategy rules a run may change or switch off to measure them: they come with the run's config
+# (the API and the CLI fill them via lock_config), not from engine_overrides.
+TUNABLE_OVERRIDES = ("lock_levels", "lock_unit", "lock_trail")
+INTRABAR_BATCH = 20_000  # M1 rows per read (add_intrabar)
+
+
+def lock_config(lock: ProfitLock | None) -> dict[str, Any]:
+    """EngineConfig fields for a profit lock (None = no lock)."""
+    if lock is None:
+        return {"lock_levels": None, "lock_unit": "R", "lock_trail": False}
+    return {"lock_levels": lock.levels, "lock_unit": lock.unit, "lock_trail": lock.trail}
+
+
+def intrabar_frame(config: EngineConfig, frames: dict[Any, pd.DataFrame]) -> pd.DataFrame | None:
+    return frames.get("M1") if config.intrabar else None
+
+
+async def add_intrabar(
+    session: AsyncSession,
+    frames: dict[Timeframe, pd.DataFrame],
+    symbol: str,
+    start: datetime,
+    end: datetime,
+) -> None:
+    """frames["M1"] for intrabar exits when M1 candles exist (they start in 2021-09). Bars
+    without M1 inside fall back to their own high/low, so a partial history still runs.
+
+    Two years are ~700k rows: they are read as plain columns in batches, yielding to the event
+    loop between batches, so an inline run (BACKTEST_INLINE) does not stall the API meanwhile."""
+    stmt = (
+        select(CandleRow.time, CandleRow.open, CandleRow.high, CandleRow.low)
+        .where(
+            CandleRow.symbol == symbol,
+            CandleRow.timeframe == "M1",
+            CandleRow.time >= start,
+            CandleRow.time < end,
+        )
+        .order_by(CandleRow.time)
+        .execution_options(yield_per=INTRABAR_BATCH)
+    )
+    parts: list[pd.DataFrame] = []
+    result = await session.stream(stmt)
+    async for batch in result.partitions():
+        parts.append(pd.DataFrame(batch, columns=["time", "open", "high", "low"]))
+        await asyncio.sleep(0)
+    if not parts:
+        return
+    m1 = pd.concat(parts, ignore_index=True)
+    m1["time"] = pd.to_datetime(m1["time"], utc=True)
+    frames["M1"] = m1.set_index("time").astype(float)
 
 
 async def load_frames(
@@ -89,7 +142,8 @@ def execute(
 ) -> BacktestResult | WalkForwardResult:
     """CPU-bound part; runs in a worker thread."""
     cls = REGISTRY[strategy_name]
-    config = replace(config, **cls.engine_overrides)  # the strategy's own rules (time stop…)
+    rules = {k: v for k, v in cls.engine_overrides.items() if k not in TUNABLE_OVERRIDES}
+    config = replace(config, **rules)  # the strategy's own rules (time stop…)
     s, e = pd.Timestamp(start), pd.Timestamp(end)
     if mode == "walk_forward":
         g = grid or {}
@@ -104,9 +158,18 @@ def execute(
             train_months=g.get("train_months", 12),
             test_months=g.get("test_months", 3),
             base_params=params,
+            intrabar=intrabar_frame(config, frames),
         )
     strategy = cls(params)
-    return run_backtest(strategy, strategy.prepare(frames), costs, config, start=s, end=e)
+    return run_backtest(
+        strategy,
+        strategy.prepare(frames),
+        costs,
+        config,
+        start=s,
+        end=e,
+        intrabar=intrabar_frame(config, frames),
+    )
 
 
 async def execute_run(sessions: async_sessionmaker[AsyncSession], run_id: uuid.UUID) -> None:
@@ -131,19 +194,16 @@ async def execute_run(sessions: async_sessionmaker[AsyncSession], run_id: uuid.U
     strategy_name, params, start, end, symbol, costs_d, config_d, mode, grid = spec
     try:
         cls = REGISTRY[strategy_name]
+        known = EngineConfig.__dataclass_fields__  # a run stored by an older version may differ
+        config = EngineConfig(**{k: v for k, v in config_d.items() if k in known})
+        timeframes: tuple[Timeframe, ...] = (cls.timeframe, *cls.higher_timeframes)
         async with sessions() as s:
-            frames = await load_frames(
-                s,
-                symbol,
-                (cls.timeframe, *cls.higher_timeframes),
-                start,
-                end,
-                events=cls.needs_events,
-            )
+            frames = await load_frames(s, symbol, timeframes, start, end, events=cls.needs_events)
+            if config.intrabar and "M1" not in frames:
+                await add_intrabar(s, frames, symbol, start, end)
         costs = CostModel(
             **{**costs_d, "wide_hours_utc": tuple(costs_d.get("wide_hours_utc", (21, 22, 23, 0)))}
         )
-        config = EngineConfig(**config_d)
         result = await asyncio.to_thread(
             execute,
             strategy_name,

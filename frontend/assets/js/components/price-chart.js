@@ -16,12 +16,21 @@ import { api } from '../core/api.js';
 import { applyTick, candleTimeAt, ema, mergeCandles } from '../core/candles.js';
 import { TIMEFRAMES } from '../core/config.js';
 import { define, h, onLanguageChange } from '../core/dom.js';
-import { formatPrice } from '../core/format.js';
+import { formatDateTime, formatDay, formatPrice, formatTime } from '../core/format.js';
 import { t } from '../core/i18n.js';
 import { load, save } from '../core/storage.js';
 import { cssVar } from '../core/theme.js';
 
 const PAGE = 500;
+
+// The library labels its axis in UTC; these show the user's display zone instead (core/format.js).
+// TickMarkType: 0 year, 1 month, 2 day of month, 3 time, 4 time with seconds.
+const ms = (time) =>
+  typeof time === 'number' ? time * 1000 : Date.UTC(time.year, time.month - 1, time.day);
+function tickLabel(time, type) {
+  if (type === 0) return String(new Date(ms(time)).getUTCFullYear());
+  return type >= 3 ? formatTime(ms(time), { seconds: type === 4 }) : formatDay(ms(time));
+}
 const VISIBLE_BARS = 150;
 const EMAS = [
   { period: 20, token: '--chart-ema-fast' },
@@ -199,8 +208,16 @@ export class PriceChart extends HTMLElement {
       // by us instead (.chart-attribution), as the library's licence asks.
       layout: { attributionLogo: false },
       crosshair: { mode: CrosshairMode.Normal },
-      timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
-      localization: { priceFormatter: (p) => formatPrice(p) },
+      timeScale: {
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 6,
+        tickMarkFormatter: tickLabel,
+      },
+      localization: {
+        priceFormatter: (p) => formatPrice(p),
+        timeFormatter: (time) => formatDateTime(ms(time)),
+      },
     });
     this.#candleSeries = this.#chart.addSeries(CandlestickSeries, {
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },

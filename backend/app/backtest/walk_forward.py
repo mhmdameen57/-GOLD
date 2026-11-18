@@ -68,6 +68,7 @@ def walk_forward(
     costs: CostModel | None = None,
     config: EngineConfig | None = None,
     base_params: dict[str, Any] | None = None,
+    intrabar: pd.DataFrame | None = None,
 ) -> WalkForwardResult:
     """ase_params are fixed for every combination; grid values override them."""
     costs = costs or CostModel()
@@ -91,14 +92,18 @@ def walk_forward(
             None
         )
         for params, strat, feats in prepared:
-            res = run_backtest(strat, feats, costs, config, start=t0, end=train_end)
+            res = run_backtest(
+                strat, feats, costs, config, start=t0, end=train_end, intrabar=intrabar
+            )
             m = compute_metrics(res.trades, res.equity, res.initial_balance)
             score = _score(m, min_trades)
             if best is None or score > best[0]:
                 best = (score, params, strat, feats, m)
         assert best is not None  # noqa: S101 - combos is never empty
         _, params, strat, feats, train_m = best
-        test = run_backtest(strat, feats, costs, config, start=train_end, end=test_end)
+        test = run_backtest(
+            strat, feats, costs, config, start=train_end, end=test_end, intrabar=intrabar
+        )
         test_m = compute_metrics(test.trades, test.equity, test.initial_balance)
         oos.extend(test.trades)
         windows.append(

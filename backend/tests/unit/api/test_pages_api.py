@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.data.repository import upsert_candles
 from app.data.resample import resample
 from app.data.types import Candle
+from app.execution.worker import STATUS_KEY
 from app.models.audit import AuditLog
 from app.models.backtest import BacktestRun
 from app.models.signals import Signal
@@ -111,11 +112,40 @@ async def test_settings_roundtrip_risk_cap_and_audit(api, sessions) -> None:  # 
         ({"allowed_sessions": []}, 422, "VALIDATION_ERROR"),
         ({"unknown": 1}, 422, "VALIDATION_ERROR"),
         ({"risk_percent": 0}, 422, "VALIDATION_ERROR"),
+        ({"profit_lock_pips": 250}, 422, "LOCK_INCONSISTENT"),  # above the 200-pip trigger
+        ({"profit_lock_mode": "trailing"}, 422, "VALIDATION_ERROR"),
+        ({"profit_lock2_trigger_pips": 300}, 422, "LOCK_INCONSISTENT"),  # level 2 needs its lock
+        (
+            {"profit_lock2_trigger_pips": 150, "profit_lock2_pips": 120},  # below level 1
+            422,
+            "LOCK_INCONSISTENT",
+        ),
+        ({"profit_lock_pips": None}, 422, "VALIDATION_ERROR"),
     ],
 )
 async def test_settings_rejections(api, body, status, code) -> None:  # type: ignore[no-untyped-def]
     res = await api.put("/api/v1/settings", json=body)
     assert res.status_code == status and res.json()["error"]["code"] == code
+
+
+async def test_profit_lock_settings(api) -> None:  # type: ignore[no-untyped-def]
+    doc = (await api.get("/api/v1/settings")).json()
+    assert doc["profit_lock_mode"] == "strategy" and doc["pip_size"] == 0.1
+    assert (doc["profit_lock_trigger_pips"], doc["profit_lock_pips"]) == (200, 100)
+    assert doc["profit_lock2_trigger_pips"] is None and doc["profit_lock_trail"] is False
+    body = {
+        "profit_lock_mode": "pips",
+        "profit_lock_trigger_pips": 50,
+        "profit_lock_pips": 0,
+        "profit_lock2_trigger_pips": 100,
+        "profit_lock2_pips": 50,
+        "profit_lock_trail": True,
+    }
+    saved = (await api.put("/api/v1/settings", json=body)).json()
+    assert {k: saved[k] for k in body} == body
+    cleared = {"profit_lock2_trigger_pips": None, "profit_lock2_pips": None}  # level 2 off again
+    saved = (await api.put("/api/v1/settings", json=cleared)).json()
+    assert saved["profit_lock2_trigger_pips"] is None and saved["profit_lock2_pips"] is None
 
 
 # --- Trading hours --------------------------------------------------------------------------
@@ -295,6 +325,11 @@ async def test_market_status_from_stored_candles(api, sessions, redis) -> None: 
     assert status["last_price"] == round(float(h1["close"].iloc[-1]), 2)
     assert status["broker_connected"] is False and status["data_stale"] is False
 
+    # The execution worker's fresh status is what "connected" means (as on the account page).
+    worker = {"at": datetime.now(UTC).isoformat(), "connected": True, "trade_allowed": True}
+    await redis.set(STATUS_KEY, json.dumps(worker))
+    assert (await api.get("/api/v1/market/status")).json()["broker_connected"] is True
+
 
 async def test_market_structure_endpoint(api, sessions) -> None:  # type: ignore[no-untyped-def]
     h1 = random_walk(24 * 60, seed=4)
@@ -342,6 +377,54 @@ async def test_admin_overview_and_user_management(api, sessions, redis) -> None:
 
     res = await api.patch(f"/api/v1/admin/users/{other_id}", json={"is_active": False})
     assert res.status_code == 200 and res.json()["is_active"] is False
+    res = await api.patch(f"/api/v1/admin/users/{other_id}", json={"role": "admin"})
+    assert res.status_code == 200 and res.json()["role"] == "admin"
+    bad = await api.patch(f"/api/v1/admin/users/{other_id}", json={"role": "owner"})
+    assert bad.status_code == 422
+
+
+async def test_admin_integrations_show_status_never_secrets(api, redis, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from app.config import get_settings
+
+    s = get_settings()
+    for field, value in (
+        ("ai_provider", "openai"),
+        ("ai_base_url", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        ("ai_api_key", "SECRET-AI-KEY"),
+        ("ai_model_fast", "gemini-flash-lite-latest"),
+        ("ai_model_fallback", "gemini-3.5-flash-lite, gemini-3.8-flash"),
+        ("mt5_login", 16240950),
+        ("mt5_server", "Headway-Real"),
+        ("mt5_password", ""),
+        ("fred_api_key", "SECRET-FRED"),
+    ):
+        monkeypatch.setattr(s, field, value)
+    account = {"login": 16240950, "server": "Headway-Real", "demo": False, "balance": 11.39}
+    await redis.set("mt5:account", json.dumps(account))
+
+    res = await api.get("/api/v1/admin/overview")
+    assert "SECRET" not in res.text  # key values never leave the server
+    integ = res.json()["integrations"]
+    assert (
+        integ["ai"]["key_set"] is True
+        and integ["ai"]["host"] == "generativelanguage.googleapis.com"
+    )
+    assert integ["ai"]["fallbacks"] == ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    assert integ["mt5"]["mode"] == "attach" and integ["mt5"]["matches"] is True
+    assert integ["mt5"]["account"]["demo"] is False
+    assert integ["keys"] == {"fred": True, "telegram": False}
+
+
+async def test_admin_learning_report_on_demand(api) -> None:  # type: ignore[no-untyped-def]
+    from tests.unit.api.conftest import csrf
+
+    assert (await api.get("/api/v1/admin/overview")).json()["learning"] is None
+    res = await api.post("/api/v1/admin/learning-report", headers=csrf(api))
+    assert res.status_code == 200
+    body = res.json()
+    assert set(body) == {"generated_at", "text", "suggestions"} and body["suggestions"]
+    learning = (await api.get("/api/v1/admin/overview")).json()["learning"]
+    assert learning["text"] == body["text"]
 
 
 # --- The mocks the UI is built against must match the API ------------------------------------

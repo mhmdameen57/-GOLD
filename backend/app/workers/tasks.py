@@ -128,6 +128,20 @@ def score_news() -> int:
     return _run(job)
 
 
+@celery_app.task(name="ai.learning_report")  # type: ignore[untyped-decorator]
+def learning_report() -> int:
+    """The weekly learning report (app.ai.learning); returns the number of suggestions."""
+
+    async def job() -> int:
+        from app.ai.learning import generate_learning_report
+
+        async with get_sessionmaker()() as s:
+            report = await generate_learning_report(s, get_redis(), datetime.now(UTC))
+        return len(report["suggestions"])
+
+    return _run(job)
+
+
 @celery_app.task(name="ai.daily_report")  # type: ignore[untyped-decorator]
 def daily_report() -> str | None:
     """Checked every 10 min: builds today's report once it is REPORT_HOUR local (P6-T04). Missing

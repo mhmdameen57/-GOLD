@@ -396,8 +396,10 @@ async def logout(request: Request, session: Session) -> Response:
 
 
 @router.get("/me")
-async def me(user: CurrentUser) -> dict[str, Any]:
-    return user_to_dict(user)
+async def me(user: CurrentUser, session: Session) -> dict[str, Any]:
+    # The display time zone: every page shows times in it (frontend core/format.js).
+    prefs = await session.get(UserSettings, user.id)
+    return user_to_dict(user) | {"timezone": prefs.timezone if prefs is not None else "UTC"}
 
 
 # --- 2FA management ---------------------------------------------------------------------------

@@ -38,6 +38,29 @@ async def api(app, client, sessions):  # type: ignore[no-untyped-def]
     return client
 
 
+async def test_add_intrabar_reads_m1_in_batches(sessions, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from datetime import UTC, datetime
+
+    from app.backtest import runner
+
+    monkeypatch.setattr(runner, "INTRABAR_BATCH", 7)  # several batches for 30 rows
+    m1 = random_walk(30, seed=3)
+    m1.index = pd.date_range("2024-03-04 10:00", periods=30, freq="1min", tz="UTC", name="time")
+    async with sessions() as s:
+        await upsert_candles(s, "XAUUSD", "M1", frame_to_candles(m1))  # type: ignore[arg-type]
+        await s.commit()
+        frames: dict = {}  # type: ignore[type-arg]
+        start, end = datetime(2024, 3, 4, tzinfo=UTC), datetime(2024, 3, 5, tzinfo=UTC)
+        await runner.add_intrabar(s, frames, "XAUUSD", start, end)
+        empty: dict = {}  # type: ignore[type-arg]
+        await runner.add_intrabar(s, empty, "XAUUSD", datetime(2020, 1, 1, tzinfo=UTC), start)
+    got = frames["M1"]
+    assert list(got.columns) == ["open", "high", "low"] and len(got) == 30
+    assert got.index.equals(m1.index)
+    assert got["high"].to_numpy() == pytest.approx(m1["high"].to_numpy())
+    assert "M1" not in empty  # no M1 there: bars keep their own high/low
+
+
 async def test_strategies_endpoint(api) -> None:  # type: ignore[no-untyped-def]
     res = await api.get("/api/v1/strategies")
     by_name = {s["name"]: s for s in res.json()}
@@ -45,6 +68,51 @@ async def test_strategies_endpoint(api) -> None:  # type: ignore[no-untyped-def]
     assert tp["timeframe"] == "H1" and tp["higher_timeframes"] == ["H4"]
     assert tp["defaults"]["rsi_low"] == 40.0
     assert "rsi_low" in tp["params_schema"]["properties"]
+    assert tp["profit_lock"] is None
+    assert by_name["london_breakout"]["profit_lock"] == {
+        "levels": [[1.25, 0.5], [2.0, 1.0]],
+        "unit": "R",
+        "trail": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("lock", "expected"),
+    [
+        ({"profit_lock": "strategy"}, ([[1.25, 0.5], [2.0, 1.0]], "R", True)),
+        ({"profit_lock": "off"}, (None, "R", False)),
+        (
+            {"profit_lock": "pips", "lock_levels": [[50, 0], [100, 50]], "lock_trail": True},
+            ([[50, 0], [100, 50]], "pips", True),
+        ),
+    ],
+)
+async def test_profit_lock_per_run(api, lock, expected) -> None:  # type: ignore[no-untyped-def]
+    body = {
+        "strategy": "london_breakout",
+        "start": "2023-05-01T00:00:00Z",
+        "end": "2024-02-01T00:00:00Z",
+        "config": lock,
+    }
+    res = await api.post("/api/v1/backtests", json=body)
+    assert res.status_code == 202, res.text
+    config = (await api.get(f"/api/v1/backtests/{res.json()['id']}")).json()["config"]
+    assert (config["lock_levels"], config["lock_unit"], config["lock_trail"]) == expected
+    assert "profit_lock" not in config and config["intrabar"] is True
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [[[100, 100]], [[50, 0], [40, 20]], [[50, 20], [100, 10]], [[1, 0], [2, 1], [3, 2]]],
+)
+async def test_profit_lock_levels_are_validated(api, levels) -> None:  # type: ignore[no-untyped-def]
+    body = {
+        "strategy": "london_breakout",
+        "start": "2023-05-01T00:00:00Z",
+        "end": "2024-02-01T00:00:00Z",
+        "config": {"profit_lock": "pips", "lock_levels": levels},
+    }
+    assert (await api.post("/api/v1/backtests", json=body)).status_code == 422
 
 
 async def test_backtest_lifecycle(api) -> None:  # type: ignore[no-untyped-def]

@@ -15,12 +15,14 @@ from app.core.events import publish
 from app.data.repository import load_candles
 from app.data.types import TF_DELTA, as_utc
 from app.models.signals import Signal
+from app.risk.profit_lock import ProfitLock
 from app.signals.account import PAPER_STATUSES
-from app.signals.config import load_configs, load_settings
+from app.signals.config import load_configs, load_settings, settings_lock
 from app.signals.health import rolling_health
 from app.signals.lifecycle import check_transition
-from app.signals.outcomes import OutcomeState, step
+from app.signals.outcomes import OutcomeState, Resolution, step
 from app.signals.serialize import signal_to_dict
+from app.strategies import REGISTRY
 
 log = structlog.get_logger()
 _COSTS = CostModel()
@@ -50,6 +52,45 @@ async def expire_signals(session: AsyncSession, redis: Redis, now: datetime) -> 
     return len(rows)
 
 
+async def advance(
+    session: AsyncSession,
+    symbol: str,
+    state: OutcomeState,
+    *,
+    direction: str,
+    stop_loss: float,
+    take_profits: list[float],
+    signal_close: datetime,
+    now: datetime,
+    lock: ProfitLock | None = None,
+) -> tuple[bool, Resolution | None]:
+    """Feed the M1 candles closed since `state` last moved; (any candle fed, resolution)."""
+    start = datetime.fromisoformat(state.last_time) if state.last_time else None
+    first = start + TF_DELTA["M1"] if start else signal_close
+    candles = await load_candles(session, symbol, "M1", first, now)
+    if not candles:
+        return False, None
+    spreads = _COSTS.spreads(pd.DatetimeIndex([c.time for c in candles])).tolist()
+    for c, spread in zip(candles, spreads, strict=True):
+        resolution = step(
+            state,
+            direction=direction,
+            stop_loss=stop_loss,
+            take_profits=take_profits,
+            signal_close=signal_close,
+            candle_time=c.time,
+            o=c.open,
+            h=c.high,
+            lo=c.low,
+            c=c.close,
+            spread=float(spread),
+            lock=lock,
+        )
+        if resolution:
+            return True, resolution
+    return True, None
+
+
 async def update_outcomes(
     session: AsyncSession, redis: Redis, symbol: str, now: datetime
 ) -> list[str]:
@@ -60,33 +101,24 @@ async def update_outcomes(
         )
     ).all()
     resolved_strategies: list[str] = []
+    settings = await load_settings(session)
     for s in pending:
-        signal_close = as_utc(s.candle_time) + TF_DELTA[s.timeframe]  # type: ignore[index]
         state = OutcomeState.from_dict(s.outcome_state)
-        start = datetime.fromisoformat(state.last_time) if state.last_time else None
-        first = start + TF_DELTA["M1"] if start else signal_close
-        candles = await load_candles(session, symbol, "M1", first, now)
-        resolution = None
-        spreads: list[float] = (
-            _COSTS.spreads(pd.DatetimeIndex([c.time for c in candles])).tolist() if candles else []
+        if state.entry is None:  # the rule is fixed when the trade opens, like a live one
+            lock = settings_lock(settings, REGISTRY.get(s.strategy))
+            state.lock = lock.to_dict() if lock else None
+        fed, resolution = await advance(
+            session,
+            symbol,
+            state,
+            direction=s.direction,
+            stop_loss=float(s.stop_loss),
+            take_profits=[float(x) for x in s.take_profits["values"]],
+            signal_close=as_utc(s.candle_time) + TF_DELTA[s.timeframe],  # type: ignore[index]
+            now=now,
+            lock=ProfitLock.from_dict(state.lock),
         )
-        for c, spread in zip(candles, spreads, strict=True):
-            resolution = step(
-                state,
-                direction=s.direction,
-                stop_loss=float(s.stop_loss),
-                take_profits=[float(x) for x in s.take_profits["values"]],
-                signal_close=signal_close,
-                candle_time=c.time,
-                o=c.open,
-                h=c.high,
-                lo=c.low,
-                c=c.close,
-                spread=float(spread),
-            )
-            if resolution:
-                break
-        if not candles:
+        if not fed:
             continue
         s.outcome_state = state.to_dict()
         if resolution:

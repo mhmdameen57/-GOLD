@@ -40,6 +40,27 @@
           </section>
         </div>
 
+        <section class="card admin-section" aria-labelledby="admin-learning">
+          <div class="learning-head">
+            <h2 class="card-title" id="admin-learning" data-i18n="admin.learning"></h2>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              data-learning-run
+              data-i18n="admin.learning_run"
+            ></button>
+          </div>
+          <p class="muted text-sm" data-i18n="admin.learning_note"></p>
+          <p class="muted text-xs" data-learning-at></p>
+          <div class="learning-text" data-learning aria-live="polite"></div>
+        </section>
+
+        <section class="card admin-section" aria-labelledby="admin-integrations">
+          <h2 class="card-title" id="admin-integrations" data-i18n="admin.integrations"></h2>
+          <p class="muted text-sm" data-i18n="admin.integrations_note"></p>
+          <div class="integrations" data-integrations aria-live="polite"></div>
+        </section>
+
         <section class="card admin-section" aria-labelledby="admin-users">
           <h2 class="card-title" id="admin-users" data-i18n="admin.users"></h2>
           <data-table page-size="20" caption-key="admin.users" data-users></data-table>

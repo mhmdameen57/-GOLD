@@ -1,4 +1,5 @@
-"""Administrator overview (P4-T20): services, data freshness, users. Admin role only."""
+"""Administrator overview (P4-T20): services, data freshness, users, and which keys and
+accounts are connected (read-only, no secret values). Admin role only."""
 
 import json
 import uuid
@@ -114,6 +115,65 @@ async def _ai(session: Session, now: datetime) -> dict[str, Any]:
     }
 
 
+async def _integrations(
+    session: Session, redis: RedisDep, redis_up: bool, now: datetime
+) -> dict[str, Any]:
+    """Which keys are set and which accounts are connected — read-only, never a secret value.
+    Keys and the broker account live in backend/.env on purpose: a stolen web session must not
+    be able to read or change them."""
+    from urllib.parse import urlparse
+
+    from app.ai.client import HAIKU, SONNET, resolve_provider
+    from app.data.sources.mt5 import ACCOUNT_KEY
+    from app.models.ai import AiUsage
+
+    s = get_settings()
+    provider = resolve_provider(s)
+    if provider == "anthropic":
+        fast, smart = s.ai_model_fast or HAIKU, s.ai_model_smart or SONNET
+    else:
+        fast = s.ai_model_fast or "llama-3.1-8b-instant"
+        smart = s.ai_model_smart or fast
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = (
+        await session.execute(
+            select(AiUsage.ok, func.count()).where(AiUsage.created_at >= day).group_by(AiUsage.ok)
+        )
+    ).all()
+    account = None
+    if redis_up:
+        try:
+            raw = await redis.get(ACCOUNT_KEY)
+            account = json.loads(raw) if raw else None
+        except (RedisError, OSError):
+            account = None
+    return {
+        "ai": {
+            "provider": provider,
+            "host": urlparse(s.ai_base_url).hostname if provider == "openai" else None,
+            "key_set": bool(s.anthropic_api_key if provider == "anthropic" else s.ai_api_key),
+            "models": {"fast": fast, "smart": smart},
+            "fallbacks": [m.strip() for m in s.ai_model_fallback.split(",") if m.strip()],
+            "today": {
+                "calls": sum(n for _, n in rows),
+                "ok": sum(n for ok, n in rows if ok),
+            },
+        },
+        "mt5": {
+            "login": s.mt5_login,
+            "server": s.mt5_server or None,
+            "symbol": s.mt5_symbol,
+            # attach: joins the account open in the terminal; login: logs in with a password
+            "mode": "login" if s.mt5_password else "attach",
+            "trading_password_set": bool(s.mt5_trading_password),
+            "allow_live": s.execution_allow_live,
+            "account": account,  # None when the price feed is not running
+            "matches": account is not None and account.get("login") == s.mt5_login,
+        },
+        "keys": {"fred": bool(s.fred_api_key), "telegram": bool(s.telegram_bot_token)},
+    }
+
+
 @router.get("/admin/overview")
 async def overview(session: Session, redis: RedisDep, _: AdminUser) -> dict[str, Any]:
     now = datetime.now(UTC)
@@ -134,7 +194,27 @@ async def overview(session: Session, redis: RedisDep, _: AdminUser) -> dict[str,
         ),
         "users": [_user(u) for u in users],
         "ai": await _ai(session, now),
+        "integrations": await _integrations(session, redis, redis_up, now),
+        "learning": await _learning(session),
     }
+
+
+async def _learning(session: Session) -> dict[str, Any] | None:
+    from app.ai.learning import latest_report
+
+    report = await latest_report(session)
+    if report is None:
+        return None
+    return {k: report.get(k) for k in ("generated_at", "text", "suggestions")}
+
+
+@router.post("/admin/learning-report")
+async def run_learning_report(session: Session, redis: RedisDep, _: AdminUser) -> dict[str, Any]:
+    """Build the weekly learning report now (also announced on Telegram)."""
+    from app.ai.learning import generate_learning_report
+
+    report = await generate_learning_report(session, redis, datetime.now(UTC))
+    return {k: report.get(k) for k in ("generated_at", "text", "suggestions")}
 
 
 class UserUpdate(BaseModel):

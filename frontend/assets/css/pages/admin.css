@@ -16,3 +16,73 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Connections and keys: one read-only group per integration. */
+.integrations {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+}
+
+.integration h3 {
+  margin-block-end: var(--space-2);
+  font-size: var(--fs-md);
+}
+
+.integration dl {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.integration dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.integration dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.integration dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+/* Weekly learning report: the stored text keeps its line breaks. */
+.learning-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.learning-text {
+  margin-block-start: var(--space-3);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.user-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+@media (width <= 1024px) {
+  .integrations {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

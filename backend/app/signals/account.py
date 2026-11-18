@@ -23,17 +23,23 @@ async def paper_snapshot(
 ) -> AccountSnapshot:
     rows = (
         await session.execute(
-            select(Signal.outcome, Signal.result_r, Signal.risk_amount, Signal.outcome_at).where(
-                Signal.status.in_(PAPER_STATUSES), Signal.risk_amount.is_not(None)
-            )
+            select(
+                Signal.status,
+                Signal.outcome,
+                Signal.result_r,
+                Signal.risk_amount,
+                Signal.outcome_at,
+            ).where(Signal.status.in_(PAPER_STATUSES), Signal.risk_amount.is_not(None))
         )
     ).all()
     day, week = trading_day_start(now), trading_week_start(now)
     total = today = this_week = Decimal(0)
     open_positions = 0
-    for outcome, result_r, risk, outcome_at in rows:
+    for status, outcome, result_r, risk, outcome_at in rows:
         if outcome == "pending":
-            open_positions += 1
+            # A "closed" signal's broker position is gone even while its paper outcome is
+            # still followed; counting it blocked new trades (RISK_MAX_OPEN, 2026-10-07).
+            open_positions += status != "closed"
             continue
         pnl = Decimal(str(result_r or 0)) * Decimal(str(risk))
         total += pnl

@@ -19,7 +19,7 @@
         </div>
       </header>
 
-      <p class="banner banner-info" data-i18n="common.paper_mode"></p>
+      <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
       <p class="banner banner-warning" role="status" data-no-price hidden></p>
 
       <section class="card list-card" aria-labelledby="trades-title">
@@ -44,6 +44,16 @@
             tabindex="-1"
             data-tab="closed"
           ></button>
+          <button
+            type="button"
+            class="tab"
+            role="tab"
+            id="tab-external"
+            aria-controls="panel-external"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="external"
+          ></button>
         </div>
         <div role="tabpanel" id="panel-open" aria-labelledby="tab-open" tabindex="0">
           <data-table
@@ -55,6 +65,15 @@
         </div>
         <div role="tabpanel" id="panel-closed" aria-labelledby="tab-closed" tabindex="0" hidden>
           <data-table page-size="15" caption-key="trades.title" empty-key="trades.no_closed" data-closed></data-table>
+        </div>
+        <div role="tabpanel" id="panel-external" aria-labelledby="tab-external" tabindex="0" hidden>
+          <p class="muted text-xs" data-i18n="trades.external_note"></p>
+          <data-table
+            page-size="15"
+            caption-key="trades.external_caption"
+            empty-key="trades.no_external"
+            data-external
+          ></data-table>
         </div>
       </section>
 

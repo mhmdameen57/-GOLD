@@ -1,6 +1,7 @@
 """AI scalper (M5): structure setups proposed by rules, approved and sized by the AI reviewer.
 
-The deterministic part finds candidate scalps in the London / New York kill zones:
+The deterministic part finds candidate scalps in the `session_hours` (default: the London /
+New York kill zones):
   BUY   a bar that touches a support zone (>= 2 swings, not pierced by more than pierce_atr x
         ATR) and closes back above it, or sweeps the lowest low of the last swing_lookback bars
         and closes back above it — while neither the H1 nor the H4 structure is a downtrend
@@ -17,7 +18,10 @@ docs/research/ai-scalper.md).
 Exits (engine_overrides): half at target 1 and stop to break-even; live, the rest has no
 fixed target at the broker and the stop trails 1 R behind price (trail_after_tp1), while the
 backtest takes it at target 2. A trade that has not reached target 1 within time_stop_bars is
-closed; at most max_trades_per_day.
+closed (backtest and live). No daily cap and no pause after a stop (removed 2026-10-07, user
+request). Live, the engine keeps one ai_scalper signal open at a time, and the model
+re-checks the open trade on every bar before target 1 and may close it (ai_manage,
+app.ai.trade_manager).
 """
 
 from collections.abc import Callable
@@ -42,15 +46,18 @@ class AIScalper(Strategy):
     timeframe: ClassVar[Timeframe] = "M5"
     higher_timeframes: ClassVar[tuple[Timeframe, ...]] = ("H1", "H4")
     needs_ai = True
+    ai_manage = True  # live: the model re-checks the open trade each bar before TP1
     demo_forward_test = True
     trail_after_tp1 = True
+    max_open_signals = 1  # live: one idea at a time, no stacking into the same move
     warmup = 300
     ttl_bars = 1
     engine_overrides: ClassVar[dict[str, Any]] = {
         "exit_mode": "partial",
         "partial_fraction": 0.5,
-        "time_stop_bars": 24,
-        "max_trades_per_day": 6,
+        # 3 h without target 1 → closed (backtest and live). 2021-10 → 2026-10 study: 1 h cost
+        # 38 R, 2 h was neutral, 3 h slightly better than none; most trades end within 25 min.
+        "time_stop_bars": 36,
     }
 
     class Params(Strategy.Params):
@@ -61,6 +68,9 @@ class AIScalper(Strategy):
         swing_lookback: int = 12
         sl_buffer_atr: float = 0.15
         killzones: bool = True
+        # UTC hours of the bar's open that may propose (with killzones on). The default is the
+        # London / New York kill zones; the live config widens it for more proposals.
+        session_hours: str = ",".join(str(h) for h in sorted(KILLZONE_HOURS))
         assumed_spread: float = 0.35
         max_cost_r: float = 0.15
         rr1: float = 1.0
@@ -95,15 +105,20 @@ class AIScalper(Strategy):
         buy = (buy_touch | buy_sweep) & (f["h1_trend"] != DOWN) & (f["h4_trend"] != DOWN)
         sell = (sell_touch | sell_sweep) & (f["h1_trend"] != UP) & (f["h4_trend"] != UP)
         f["sig_dir"] = np.where(buy & ~sell, 1, np.where(sell & ~buy, -1, 0)).astype(np.int8)
+        # Named after the side that fired: a bar can touch support and sweep a high at once, and
+        # when the trend filter drops the buy, the sell is a sweep, not a "support touch".
         f["setup"] = np.where(
-            buy_touch, "support_touch", np.where(sell_touch, "resistance_touch", "sweep")
+            f["sig_dir"] > 0,
+            np.where(buy_touch, "support_touch", "sweep"),
+            np.where(sell_touch, "resistance_touch", "sweep"),
         )
         buy_edge = np.where(buy_touch, np.minimum(lo, sup_bot), lo)
         sell_edge = np.where(sell_touch, np.maximum(h, res_top), h)
         f["edge"] = np.where(f["sig_dir"] > 0, buy_edge, sell_edge)
         hours = f.index.hour
+        allowed = [int(h) for h in str(p.session_hours).split(",") if h.strip()]
         f["tradable"] = (
-            np.isin(hours, list(KILLZONE_HOURS)) if p.killzones else np.ones(len(f), dtype=bool)
+            np.isin(hours, allowed) if p.killzones else np.ones(len(f), dtype=bool)
         ).astype(float)
         return f
 

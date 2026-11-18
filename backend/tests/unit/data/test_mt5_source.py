@@ -112,6 +112,14 @@ def test_server_clock_conversion_follows_new_york_dst() -> None:
     assert utc_to_server_epoch(winter) == winter + timedelta(hours=2)
 
 
+def test_fixed_offset_broker_clock_ignores_dst() -> None:
+    summer = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+    winter = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    for t in (summer, winter):
+        assert server_ms_to_utc(int(t.timestamp() * 1000) + 2 * 3600_000, 2) == t
+        assert utc_to_server_epoch(t, 2) == t + timedelta(hours=2)
+
+
 async def test_connect_returns_spec_and_rejects_bad_login_or_clock() -> None:
     spec = await source(FakeMT5()).connect()
     assert spec["contract_size"] == 100.0 and spec["min_lot"] == 0.01
@@ -275,3 +283,23 @@ async def test_closed_terminal_is_never_started(monkeypatch) -> None:  # type: i
     assert fake.initialized == 0  # initialize() would have launched the terminal
     monkeypatch.setattr(mt5_source, "terminal_running", lambda: True)
     assert (await src.connect())["symbol"] == "XAUUSD"  # attaches once it is open again
+
+
+async def test_account_snapshot_has_facts_and_no_credentials() -> None:
+    fake = FakeMT5()
+    fake.account_info = lambda: SimpleNamespace(  # type: ignore[method-assign]
+        login=16240950,
+        server="Headway-Real",
+        company="Jarocel (Pty) Ltd",
+        currency="USD",
+        balance=11.39,
+        equity=11.39,
+        leverage=2000,
+        trade_mode=2,
+        trade_allowed=True,
+    )
+    fake.ACCOUNT_TRADE_MODE_DEMO = 0  # type: ignore[attr-defined]
+    snap = await source(fake).account_snapshot()
+    assert snap is not None
+    assert snap["login"] == 16240950 and snap["demo"] is False and snap["balance"] == 11.39
+    assert not {"password", "investor"} & set(snap)

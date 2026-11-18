@@ -110,6 +110,54 @@ def check_signal(
     return RiskDecision(True, None, lots, risk_amount(lots, entry, stop, spec))
 
 
+def explain(
+    reason: str | None,
+    account: AccountSnapshot,
+    settings: RiskSettings,
+    *,
+    now: datetime,
+    entry: Decimal,
+    stop: Decimal,
+    risk_reward: Decimal,
+    spec: SymbolSpec = XAUUSD,
+) -> str:
+    """The numbers behind a check_signal refusal, for the person who has to act on it."""
+    equity = account.balance + account.floating
+    if reason in ("RISK_WEEKLY_LIMIT", "RISK_DAILY_LIMIT"):
+        daily = reason == "RISK_DAILY_LIMIT"
+        realized = account.realized_today if daily else account.realized_week
+        start = account.balance - realized
+        pct = settings.daily_loss_limit_percent if daily else settings.weekly_loss_limit_percent
+        loss = -(realized + account.floating)
+        return (
+            f"{'daily' if daily else 'weekly'} loss {loss:.2f} (closed + floating) reached the "
+            f"{pct}% limit of {start * pct / 100:.2f}; it lifts at "
+            f"{next_reset(now, daily).isoformat()}"
+        )
+    if reason == "RISK_MAX_OPEN":
+        return (
+            f"{account.open_positions} trades or pending orders are open, the maximum is "
+            f"{settings.max_open_trades}"
+        )
+    if reason == "RISK_MIN_RR":
+        distance = abs(entry - stop) * settings.min_risk_reward
+        return (
+            f"reward/risk {risk_reward} is below the minimum {settings.min_risk_reward}: with this "
+            f"stop the target (or the average of two) must be at least {distance:.2f} from "
+            f"{entry}"
+        )
+    if reason == "RISK_NO_EQUITY":
+        return f"equity {equity:.2f} leaves nothing to risk"
+    if reason == "RISK_BELOW_MIN_LOT":
+        budget = equity * settings.risk_percent / 100
+        return (
+            f"{settings.risk_percent}% of {equity:.2f} is {budget:.2f}, less than the minimum lot "
+            f"{spec.min_lot} risks over this {abs(entry - stop):.2f} stop "
+            f"({risk_amount(spec.min_lot, entry, stop, spec):.2f}): move the stop closer"
+        )
+    return reason or "risk check"
+
+
 def next_reset(now: datetime, daily: bool = True) -> datetime:
     """When a daily (or weekly) limit lifts — shown to the user in the rejection message."""
     start = trading_day_start(now) if daily else trading_week_start(now)

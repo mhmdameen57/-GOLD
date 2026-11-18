@@ -5,6 +5,8 @@ the MT5 terminal.
 
 - commands   BLPOP `execution:commands` ← API "Execute" button and Telegram button:
              {"op": "execute", "signal_id", "actor"} | {"op": "close", "execution_id", "actor"}
+             | {"op": "cancel", "execution_id", "actor"} (a resting LIMIT/STOP order)
+             | {"op": "modify", "execution_id", "actor", "stop_loss"?, "take_profit"?, "tp1"?}
 - auto       signal.created events → executed at once when the mode is `auto` (the service
              refuses strategies that are not eligible)
 - monitor    every MONITOR_INTERVAL s: partials, closes, reconciliation, kill switch
@@ -17,6 +19,7 @@ import json
 import sys
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -29,6 +32,7 @@ from app.execution.base import BrokerError, BrokerExecution
 from app.execution.monitor import Monitor
 from app.execution.service import ExecutionConfig, ExecutionRefusedError, ExecutionService
 from app.models.execution import Execution
+from app.risk.prop import PropRules
 
 log = structlog.get_logger()
 
@@ -38,8 +42,15 @@ STATUS_TTL = 60
 MONITOR_INTERVAL = 2.0
 
 
-async def write_status(redis: Redis, broker: BrokerExecution, error: str | None = None) -> None:
+async def write_status(
+    redis: Redis,
+    broker: BrokerExecution,
+    error: str | None = None,
+    prop: dict[str, Any] | None = None,
+) -> None:
     status: dict[str, Any] = {"at": datetime.now(UTC).isoformat(), "broker": broker.name}
+    if prop is not None:  # funded-account limits (app.risk.prop) for the dashboard
+        status["prop"] = prop
     try:
         acc = await broker.account_info()
         status |= {
@@ -51,10 +62,28 @@ async def write_status(redis: Redis, broker: BrokerExecution, error: str | None 
             "demo": acc.demo,
             "hedging": acc.hedging,
             "trade_allowed": acc.trade_allowed,
+            # Positions opened outside the platform: shown on the trades page, never managed.
+            "external": [
+                {
+                    "ticket": p.ticket,
+                    "symbol": p.symbol,
+                    "direction": p.side,
+                    "lot": float(p.lots),
+                    "open_price": float(p.open_price),
+                    "stop_loss": float(p.stop_loss) if p.stop_loss is not None else None,
+                    "take_profit": float(p.take_profit) if p.take_profit is not None else None,
+                    "pnl": float(p.profit),
+                    "opened_at": p.opened_at.isoformat() if p.opened_at else None,
+                }
+                for p in await broker.external_positions()
+            ],
         }
     except BrokerError as exc:
         status |= {"connected": False, "error": error or exc.message}
     await redis.set(STATUS_KEY, json.dumps(status), ex=STATUS_TTL)
+
+
+CLOSE_REASONS = frozenset({"manual", "ai_exit"})  # what a close command may record
 
 
 async def close_execution(
@@ -62,19 +91,27 @@ async def close_execution(
     sessions: async_sessionmaker[AsyncSession],
     execution_id: str,
     actor: str,
+    reason: str = "manual",
+    only_stage: int | None = None,
 ) -> None:
+    """Close at market. `only_stage`: skip if the trade moved on meanwhile (the AI manager asks
+    about a trade before TP1; by the time the command runs TP1 may have been taken)."""
     async with sessions() as s:
         e = await s.get(Execution, uuid.UUID(execution_id))
         if e is None or e.status not in ("open", "partial") or not e.ticket:
             return
+        if only_stage is not None and e.stage != only_stage:
+            log.info("close_skipped", execution=execution_id, stage=e.stage, actor=actor)
+            return
         await service.broker.close(e.ticket)
-        e.close_reason = "manual"
+        e.close_reason = reason if reason in CLOSE_REASONS else "manual"
         await audit(
             s,
             actor=actor,
             action="execution.close_requested",
             entity="signal",
             entity_id=str(e.signal_id),
+            reason=e.close_reason,
             payload={"ticket": e.ticket},
         )
         await s.commit()
@@ -98,10 +135,25 @@ class ExecutionWorker:
             if op == "execute":
                 await self.service.execute(str(command["signal_id"]), actor)
             elif op == "close":
+                stage = command.get("only_stage")
                 await close_execution(
-                    self.service, self.sessions, str(command["execution_id"]), actor
+                    self.service,
+                    self.sessions,
+                    str(command["execution_id"]),
+                    actor,
+                    str(command.get("reason", "manual")),
+                    int(stage) if stage is not None else None,
                 )
                 await self.monitor.run_once()
+            elif op == "cancel":  # a LIMIT/STOP order still resting at the broker
+                await self.monitor.cancel(str(command["execution_id"]), actor)
+            elif op == "modify":  # move the stop / targets of an open position
+                levels = {
+                    k: Decimal(str(command[k]))
+                    for k in ("stop_loss", "take_profit", "tp1")
+                    if command.get(k) is not None
+                }
+                await self.monitor.modify(str(command["execution_id"]), actor, **levels)
         except ExecutionRefusedError as exc:
             log.info("execution_refused", code=exc.code, message=exc.message)
         except BrokerError as exc:
@@ -134,7 +186,7 @@ class ExecutionWorker:
         while True:
             try:
                 await self.monitor.run_once()
-                await write_status(self.redis, self.broker)
+                await write_status(self.redis, self.broker, prop=self.monitor.prop_report)
             except BrokerError as exc:
                 await write_status(self.redis, self.broker, exc.message)
                 raise
@@ -200,7 +252,30 @@ async def _main() -> int:
         symbol=s.mt5_symbol,
         max_deviation_r=s.execution_max_deviation_r,
         allow_live=s.execution_allow_live,
+        min_lot_max_risk_percent=s.execution_min_lot_max_risk_percent,
+        live_unproven=tuple(s.execution_live_unproven),
+        prop=PropRules(
+            initial_balance=Decimal(str(s.prop_initial_balance)),
+            max_daily_loss=Decimal(str(s.prop_max_daily_loss)),
+            max_total_loss=Decimal(str(s.prop_max_total_loss)),
+            buffer_percent=Decimal(str(s.prop_buffer_percent)),
+            consistency_percent=Decimal(str(s.prop_consistency_percent)),
+            consistency_min_day_profit=Decimal(str(s.prop_consistency_min_day_profit)),
+            profit_target=Decimal(str(s.prop_profit_target)),
+            min_trading_days=s.prop_min_trading_days,
+        ),
     )
+    if config.prop and config.prop.enabled:
+        log.info(
+            "prop_rules",
+            initial_balance=s.prop_initial_balance,
+            daily_cap=float(config.prop.daily_cap),
+            total_cap=float(config.prop.total_cap),
+            consistency_percent=s.prop_consistency_percent,
+            min_day_profit=s.prop_consistency_min_day_profit,
+            profit_target=s.prop_profit_target,
+            min_trading_days=s.prop_min_trading_days,
+        )
     await ExecutionWorker(get_sessionmaker(), get_redis(), broker, config).run()
     return 0
 

@@ -8,9 +8,11 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import RedisDep
 from app.config import get_settings
 from app.data.repository import latest_candles
 from app.data.types import Timeframe, as_utc
@@ -276,7 +278,7 @@ async def _watch_levels(session: AsyncSession, symbol: str, now: datetime) -> di
 
 @router.get("/market/status")
 async def get_market_status(
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[AsyncSession, Depends(get_session)], redis: RedisDep
 ) -> dict[str, Any]:
     import json
 
@@ -287,6 +289,7 @@ async def get_market_status(
     from app.core.events import DATA_STALE_KEY
     from app.data.market_hours import is_market_open
     from app.data.resample import candles_to_frame
+    from app.data.watchdog import recent_candle_gap
     from app.signals.filters import trading_session
 
     sym = get_settings().symbol
@@ -351,5 +354,21 @@ async def get_market_status(
         "macro_score": macro["score"],
         "macro": {**macro, "applied": get_settings().macro_filter_enabled},
         "data_stale": await _redis_value(DATA_STALE_KEY) is not None,
-        "broker_connected": False,  # P5
+        # Ticks can be live while hours of candles are still missing (backfill after a sleep):
+        # then trends, levels and indicators above are computed on incomplete history.
+        "data_gap": await recent_candle_gap(session, sym, now),
+        "broker_connected": await _broker_connected(redis),
     }
+
+
+async def _broker_connected(redis: Redis) -> bool:
+    """The execution worker reports a fresh, working connection to the broker."""
+    from redis.exceptions import RedisError
+
+    from app.api.v1.execution import broker_status
+
+    try:
+        status = await broker_status(redis)
+    except (RedisError, OSError):
+        return False
+    return bool(status["fresh"] and status.get("connected"))

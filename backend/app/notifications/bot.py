@@ -279,6 +279,9 @@ class BotService:
         if etype == "report.daily":
             await self.broadcast(tpl.daily_report_message(data))
             return True
+        if etype == "report.learning":
+            await self.broadcast(tpl.learning_report_message(data))
+            return True
         if etype == "execution.result":
             await self.broadcast(tpl.execution_result_message(data))
             return True

@@ -120,6 +120,8 @@ async def strategy_eligibility(
     return {
         "strategy": config.name,
         "eligible": all(c["ok"] for c in criteria),
+        # Every criterion but proof: what the owner's opt-in (EXECUTION_LIVE_UNPROVEN) needs.
+        "eligible_unproven": all(c["ok"] for c in criteria if c["key"] != "proven"),
         "demo_only": demo_only,  # eligible for auto execution on demo accounts only
         "criteria": criteria,
     }

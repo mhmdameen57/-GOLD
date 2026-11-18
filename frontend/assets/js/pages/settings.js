@@ -5,8 +5,16 @@ import { errorText } from '../core/auth.js';
 import { boot } from '../core/boot.js';
 import { h, icon } from '../core/dom.js';
 import { setFieldError, setFormError, whileBusy } from '../core/forms.js';
-import { formatDateTime, formatMoney } from '../core/format.js';
+import {
+  formatDateTime,
+  formatMoney,
+  formatNumber,
+  formatUtcHour,
+  getFormatTimeZone,
+  setFormatTimeZone,
+} from '../core/format.js';
 import { getLanguage, hasKey, setLanguage, t } from '../core/i18n.js';
+import { describeLock, levelsProblem, lockStep } from '../core/profit-lock.js';
 import { store } from '../core/store.js';
 import { setTheme } from '../core/theme.js';
 import { badge, strategyName } from '../core/ui.js';
@@ -48,6 +56,7 @@ const TIMEZONES = [
   'Asia/Kuwait',
   'Africa/Cairo',
   'Asia/Amman',
+  'Asia/Damascus',
   'Europe/London',
   'Europe/Berlin',
   'America/New_York',
@@ -146,10 +155,136 @@ $('[data-risk-form]').addEventListener('submit', async (e) => {
   await save(form, values);
 });
 
+// --- Profit lock ---------------------------------------------------------------------------
+
+const LOCK_FIELDS = [
+  { name: 'profit_lock_trigger_pips', min: 1, max: 10000 },
+  { name: 'profit_lock_pips', min: 0, max: 10000 },
+];
+const LOCK2_FIELDS = [
+  { name: 'profit_lock2_trigger_pips', min: 1, max: 10000 },
+  { name: 'profit_lock2_pips', min: 0, max: 10000 },
+];
+let ownLocks = []; // strategies with their own tested rule: [{ name, profit_lock }]
+
+const usd = (pips) => formatMoney(pips * (settings.pip_size ?? 0.1));
+
+/** The pip rule as typed in the form: { levels, unit: 'pips', trail }. */
+function formLock(form) {
+  const num = (name) => Number(form.elements[name].value);
+  const levels = [[num('profit_lock_trigger_pips'), num('profit_lock_pips')]];
+  if (form.elements.lock2_on.checked) {
+    levels.push([num('profit_lock2_trigger_pips'), num('profit_lock2_pips')]);
+  }
+  return { levels, unit: 'pips', trail: form.elements.profit_lock_trail.checked };
+}
+
+function lockSummary(form) {
+  const mode = form.elements.profit_lock_mode.value;
+  if (mode === 'off') return t('settings.lock_summary_off');
+  if (mode === 'pips')
+    return t('settings.lock_summary_pips', { rule: describeLock(formLock(form)) });
+  const rules = ownLocks
+    .map((s) => `${strategyName(s.name)}: ${describeLock(s.profit_lock)}`)
+    .join(' — ');
+  return t('settings.lock_summary_strategy', { rules: rules || '—' });
+}
+
+function updateLock() {
+  const form = $('[data-lock-form]');
+  const pips = form.elements.profit_lock_mode.value === 'pips';
+  const editable = settings.can_edit_risk && pips;
+  const level2 = form.elements.lock2_on.checked;
+  for (const f of [...LOCK_FIELDS, ...LOCK2_FIELDS]) {
+    const input = form.elements[f.name];
+    input.disabled = !editable || (LOCK2_FIELDS.includes(f) && !level2);
+    const value = Number(input.value);
+    form.querySelector(`[data-usd="${f.name}"]`).textContent =
+      input.value !== '' && Number.isFinite(value)
+        ? t('settings.lock_usd', { usd: usd(value) })
+        : '';
+  }
+  form.elements.lock2_on.disabled = !editable;
+  form.elements.profit_lock_trail.disabled = !editable;
+  const lock = formLock(form);
+  const step = lockStep(lock.levels);
+  form.querySelector('[data-trail-hint]').textContent =
+    Number.isFinite(step) && step > 0
+      ? t('settings.lock_trail_hint', { step: `${formatNumber(step)} pip (${usd(step)})` })
+      : '';
+  form.querySelector('[data-lock-summary]').textContent =
+    `${lockSummary(form)} ${t('settings.lock_new_trades')}`;
+}
+
+function renderLock() {
+  const form = $('[data-lock-form]');
+  for (const radio of form.elements.profit_lock_mode) {
+    radio.checked = radio.value === settings.profit_lock_mode;
+    radio.disabled = !settings.can_edit_risk;
+  }
+  form.elements.profit_lock_trigger_pips.value = String(settings.profit_lock_trigger_pips);
+  form.elements.profit_lock_pips.value = String(settings.profit_lock_pips);
+  const level2 = settings.profit_lock2_trigger_pips !== null;
+  form.elements.lock2_on.checked = level2;
+  // Without a saved level 2, suggest the next step of level 1 (e.g. 50 → 0 gives 100 → 50).
+  const t1 = settings.profit_lock_trigger_pips;
+  form.elements.profit_lock2_trigger_pips.value = String(
+    level2 ? settings.profit_lock2_trigger_pips : t1 * 2,
+  );
+  form.elements.profit_lock2_pips.value = String(level2 ? settings.profit_lock2_pips : t1);
+  form.elements.profit_lock_trail.checked = settings.profit_lock_trail;
+  form.querySelector('[type="submit"]').disabled = !settings.can_edit_risk;
+  updateLock();
+}
+
+$('[data-lock-form]').addEventListener('input', updateLock);
+$('[data-lock-form]').addEventListener('change', updateLock);
+$('[data-lock-form]').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const mode = form.elements.profit_lock_mode.value;
+  const body = { profit_lock_mode: mode };
+  if (mode === 'pips') {
+    const level2 = form.elements.lock2_on.checked;
+    const values = readNumbers(form, level2 ? [...LOCK_FIELDS, ...LOCK2_FIELDS] : LOCK_FIELDS);
+    if (!values) return;
+    const problem = levelsProblem(formLock(form).levels);
+    if (problem) return setFormError(form.querySelector('[data-error]'), problem);
+    Object.assign(body, values, {
+      profit_lock_trail: form.elements.profit_lock_trail.checked,
+      ...(level2 ? {} : { profit_lock2_trigger_pips: null, profit_lock2_pips: null }),
+    });
+  }
+  if (await save(form, body)) renderLock();
+});
+
+async function loadOwnLocks() {
+  try {
+    ownLocks = (await api.get('/strategies')).filter((s) => s.profit_lock);
+  } catch {
+    ownLocks = [];
+  }
+  if (settings) updateLock();
+}
+
 // --- Trading hours -------------------------------------------------------------------------
+
+// Session hours are fixed in UTC (app.signals.engine); shown in the user's display zone.
+const SESSION_HOURS = { asia: [21, 7], london: [7, 12], new_york: [12, 21] };
 
 function renderHours() {
   const form = $('[data-hours-form]');
+  const hint = $('#hours-hint');
+  hint.removeAttribute('data-i18n'); // the text carries the zone, not the static key
+  hint.textContent = t('settings.hours_hint', { zone: getFormatTimeZone() });
+  for (const [name, [from, to]] of Object.entries(SESSION_HOURS)) {
+    const label = form.querySelector(`[value="${name}"] + span`);
+    label.removeAttribute('data-i18n');
+    label.textContent = t(`settings.session_${name}`, {
+      from: formatUtcHour(from),
+      to: formatUtcHour(to),
+    });
+  }
   for (const box of form.elements.sessions) {
     box.checked = settings.allowed_sessions.includes(box.value);
     box.disabled = !settings.can_edit_risk;
@@ -696,6 +831,8 @@ $('[data-prefs-form]').addEventListener('submit', async (e) => {
   };
   if (await save(form, body)) {
     setTheme(body.theme);
+    setFormatTimeZone(body.timezone);
+    renderHours(); // its hours follow the zone
     if (body.language !== getLanguage()) await setLanguage(body.language);
   }
 });
@@ -704,6 +841,7 @@ $('[data-prefs-form]').addEventListener('submit', async (e) => {
 
 function renderAll() {
   renderRisk();
+  renderLock();
   renderHours();
   renderExecution();
   renderTwoFactor();
@@ -722,6 +860,6 @@ try {
 } catch (err) {
   toast(errorText(err), { type: 'error' });
 }
-await Promise.all([loadStrategies(), loadTelegramLinks(), loadBroker()]);
+await Promise.all([loadStrategies(), loadTelegramLinks(), loadBroker(), loadOwnLocks()]);
 setInterval(loadBroker, 15000); // the worker refreshes the status every few seconds
 if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

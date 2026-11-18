@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.signals import EngineSettings, StrategyConfig
 from app.risk.limits import RiskSettings
+from app.risk.profit_lock import ProfitLock, resolve
 from app.strategies import REGISTRY
+from app.strategies.base import Strategy
 
 DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
     "london_breakout": {
@@ -82,6 +84,19 @@ async def load_configs(session: AsyncSession) -> dict[str, StrategyConfig]:
     await ensure_defaults(session)
     rows = await session.scalars(select(StrategyConfig))
     return {r.name: r for r in rows if r.name in REGISTRY}
+
+
+def lock_levels(s: EngineSettings) -> list[tuple[float, float]]:
+    """The settings' pip levels: level 1, then level 2 when set."""
+    levels = [(s.profit_lock_trigger_pips, s.profit_lock_pips)]
+    if s.profit_lock2_trigger_pips is not None and s.profit_lock2_pips is not None:
+        levels.append((s.profit_lock2_trigger_pips, s.profit_lock2_pips))
+    return levels
+
+
+def settings_lock(s: EngineSettings, strategy: type[Strategy] | None) -> ProfitLock | None:
+    """The profit lock a new trade of `strategy` follows under the settings page's choice."""
+    return resolve(s.profit_lock_mode, lock_levels(s), s.profit_lock_trail, strategy)
 
 
 def risk_settings(s: EngineSettings) -> RiskSettings:

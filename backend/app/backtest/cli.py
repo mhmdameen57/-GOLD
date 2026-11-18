@@ -29,8 +29,9 @@ from app.backtest.metrics import (
     compute_metrics,
     eligibility,
 )
-from app.backtest.runner import execute, load_frames
+from app.backtest.runner import add_intrabar, execute, load_frames, lock_config
 from app.backtest.walk_forward import WalkForwardResult
+from app.risk.profit_lock import resolve
 from app.strategies import REGISTRY
 
 GATE_PF = GATE_MIN_PROFIT_FACTOR
@@ -72,6 +73,15 @@ async def _main(argv: list[str]) -> int:
     parser.add_argument(
         "--exit-mode", choices=["partial", "tp1", "tp2", "trail"], default="partial"
     )
+    parser.add_argument(
+        "--lock",
+        default="strategy",
+        help='profit lock: "strategy" (its own, in R), "off", or pip levels '
+        '"TRIGGER:LOCKED[,TRIGGER:LOCKED…][,trail]", e.g. "50:0,100:50,trail"',
+    )
+    parser.add_argument(
+        "--intrabar", action="store_true", help="manage open positions on M1 candles"
+    )
     parser.add_argument("--symbol", default="XAUUSD")
     parser.add_argument("--out", default=None)
     parser.add_argument("--derive", action="store_true", help="build timeframes from stored M1")
@@ -91,12 +101,26 @@ async def _main(argv: list[str]) -> int:
             derive_from_m1=args.derive,
             events=cls.needs_events,
         )
+        if args.intrabar and "M1" not in frames:
+            await add_intrabar(s, frames, args.symbol, start, end)
     await dispose_engine()
     loaded = time.perf_counter() - t0
 
     costs = CostModel()
+    if ":" in args.lock:
+        parts = args.lock.split(",")
+        levels = [tuple(float(x) for x in p.split(":")) for p in parts if ":" in p]
+        lock = resolve("pips", levels, "trail" in parts, cls)  # type: ignore[arg-type]
+    else:
+        lock = resolve(args.lock, [], False, cls)
     config = EngineConfig(
-        **{"risk_percent": args.risk, "exit_mode": args.exit_mode, **cls.engine_overrides}
+        **{
+            "risk_percent": args.risk,
+            "exit_mode": args.exit_mode,
+            **cls.engine_overrides,
+            **lock_config(lock),
+            "intrabar": args.intrabar,
+        }
     )
     mode = "walk_forward" if args.walk_forward else "single"
     grid = {

@@ -1,6 +1,7 @@
 """P6 AI layer with a fake model API: budget cap, cost log, sentiment, explanation fallback,
 daily report, macro score causality."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -14,7 +15,15 @@ import pandas as pd
 import pytest
 from sqlalchemy import select
 
-from app.ai.client import HAIKU, SONNET, AIUnavailableError, ClaudeClient, cost_of, usage_summary
+from app.ai.client import (
+    HAIKU,
+    SONNET,
+    AIUnavailableError,
+    ClaudeClient,
+    cost_of,
+    structured_schema,
+    usage_summary,
+)
 from app.ai.explain import explain_signal, fallback_explanation
 from app.ai.report import generate_daily_report, render_template
 from app.ai.sentiment import score_pending, sentiment_summary
@@ -43,6 +52,7 @@ class Block:
 class Response:
     content: list[Block]
     usage: Usage
+    stop_reason: str = "end_turn"
 
 
 class FakeMessages:
@@ -160,18 +170,74 @@ async def test_sentiment_scores_batches_and_summarises(sessions, redis) -> None:
             for i in ids
         ]
         items.append({"id": 99999, "sentiment": 1, "relevance": 1, "impact": "high"})  # unknown id
-        return Response([Block("tool_use", input={"items": items})], Usage(2000, 500))
+        return text_reply(json.dumps({"items": items}), (2000, 500))
 
     api = FakeAPI()
     api.messages.reply = reply
     n = await score_pending(sessions, ClaudeClient(sessions, redis, api), NOW)
     assert n == 25 and len(api.messages.calls) == 2  # 20 + 5; the 5-day-old one is skipped
-    assert api.messages.calls[0]["tool_choice"] == {"type": "tool", "name": "answer"}
+    # JSON outputs, not a forced tool call (a 400 on Opus 5.5, Sonnet 5.5 and Fable 5.x).
+    call = api.messages.calls[0]
+    assert "tool_choice" not in call and "tools" not in call
+    assert call["output_config"]["format"]["type"] == "json_schema"
     async with sessions() as s:
         summary = await sentiment_summary(s, NOW)
     assert summary is not None and summary["count"] == 25
     assert summary["score"] == pytest.approx((13 * 0.8 - 12 * 0.2) / 25, abs=1e-3)
     assert summary["label"] == "bullish" and len(summary["headlines"]) == 3
+
+
+def test_structured_schema_drops_what_json_outputs_refuse() -> None:
+    from app.ai.trader import SCHEMA
+
+    out = structured_schema(SCHEMA)
+    assert out["additionalProperties"] is False
+    assert out["properties"]["confidence"] == {"type": "number"}  # minimum/maximum removed
+    assert SCHEMA["properties"]["confidence"]["maximum"] == 1  # the original is untouched
+    nested = structured_schema(
+        {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object"}}}}
+    )
+    assert nested["properties"]["items"]["items"]["additionalProperties"] is False
+
+
+async def test_thinking_model_out_of_tokens_is_asked_again_with_room(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    api = FakeAPI()
+    replies = iter(
+        [
+            Response([Block("thinking")], Usage(800, 900), stop_reason="max_tokens"),
+            text_reply('{"decision": "skip"}', (800, 300)),
+        ]
+    )
+    api.messages.reply = lambda _kwargs: next(replies)
+    client = ClaudeClient(sessions, redis, api)
+    answer = await client.structured(
+        feature="trade_review", system="s", prompt="p", schema={"type": "object"}, max_tokens=900
+    )
+    assert answer == {"decision": "skip"}
+    assert [c["max_tokens"] for c in api.messages.calls] == [900, 3600]
+    async with sessions() as s:
+        row = await s.scalar(select(AiUsage))
+    assert (row.input_tokens, row.output_tokens) == (1600, 1200)  # both attempts are paid for
+
+
+async def test_decision_deadline_gives_up_and_logs_it(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    class SlowMessages(FakeMessages):
+        async def create(self, **kwargs: Any) -> Response:
+            await asyncio.sleep(5)
+            return text_reply("{}")
+
+    api = FakeAPI()
+    api.messages = SlowMessages()
+    client = ClaudeClient(sessions, redis, api)
+    with pytest.raises(AIUnavailableError) as info:
+        await client.structured_with_model(
+            feature="trade_review", system="s", prompt="p", schema={"type": "object"},
+            deadline=0.05,
+        )  # fmt: skip
+    assert info.value.reason == "timeout"
+    async with sessions() as s:
+        row = await s.scalar(select(AiUsage))
+    assert row.ok is False and row.error == "deadline: 0.05s"
 
 
 # --- explanation -------------------------------------------------------------------------------

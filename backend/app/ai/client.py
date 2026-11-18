@@ -18,7 +18,7 @@ so a refusal degrades the output, never breaks it.
 import asyncio
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal, Protocol
@@ -65,6 +65,7 @@ class Completion:
     data: dict[str, Any] | None  # structured answer, when a schema was given
     input_tokens: int
     output_tokens: int
+    model: str = ""  # the model that answered (set by AIClient; a fallback may have answered)
 
 
 class Backend(Protocol):
@@ -88,8 +89,40 @@ class AnthropicLike(Protocol):
     def messages(self) -> MessagesAPI: ...
 
 
+# JSON-schema keywords structured outputs refuse; the callers clamp these values themselves.
+UNSUPPORTED_SCHEMA_KEYS = frozenset(
+    {
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+    }
+)
+
+
+def structured_schema(schema: Any) -> Any:
+    """`schema` as structured outputs accept it: unsupported constraints removed and every
+    object closed (`additionalProperties: false` is required)."""
+    if isinstance(schema, list):
+        return [structured_schema(s) for s in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: structured_schema(v) for k, v in schema.items() if k not in UNSUPPORTED_SCHEMA_KEYS}
+    if out.get("type") == "object":
+        out["additionalProperties"] = False
+    return out
+
+
 class AnthropicBackend:
-    """Structured output through a forced tool call: the answer must match the schema."""
+    """Structured output through `output_config.format` (JSON outputs): the reply is JSON
+    matching the schema. It replaced a forced tool call (`tool_choice: tool`), which Claude
+    Opus 5.5, Sonnet 5.5 and Fable 5.1/5.2 refuse with a 400: configuring one of them stopped
+    every AI review silently. Needs a model with structured outputs (Haiku 4.5 or later)."""
 
     def __init__(self, api: AnthropicLike) -> None:
         self.api = api
@@ -110,26 +143,35 @@ class AnthropicBackend:
             "messages": [{"role": "user", "content": prompt}],
         }
         if schema is not None:
-            kwargs["tools"] = [
-                {"name": "answer", "description": "Return the answer.", "input_schema": schema}
-            ]
-            kwargs["tool_choice"] = {"type": "tool", "name": "answer"}
+            kwargs["output_config"] = {
+                "format": {"type": "json_schema", "schema": structured_schema(schema)}
+            }
         response = await self.api.messages.create(**kwargs)
-        data = None
-        text = ""
-        for block in response.content:
-            kind = getattr(block, "type", None)
-            if kind == "tool_use" and data is None:
-                data = dict(block.input)
-            elif kind == "text":
-                text += getattr(block, "text", "")
-        usage = getattr(response, "usage", None)
-        return Completion(
-            text.strip(),
-            data,
-            int(getattr(usage, "input_tokens", 0) or 0),
-            int(getattr(usage, "output_tokens", 0) or 0),
-        )
+        tokens = _usage(response)
+        text = _text(response)
+        if not text and getattr(response, "stop_reason", None) == "max_tokens":
+            # A thinking model spent the budget before answering: once more with room to answer.
+            response = await self.api.messages.create(**{**kwargs, "max_tokens": max_tokens * 4})
+            more = _usage(response)
+            tokens = (tokens[0] + more[0], tokens[1] + more[1])  # every attempt is paid for
+            text = _text(response)
+        data = _parse_json(text) if schema is not None else None
+        return Completion(text, data, tokens[0], tokens[1])
+
+
+def _text(response: Any) -> str:
+    """The text blocks of a Messages response (thinking blocks are skipped)."""
+    return "".join(
+        getattr(b, "text", "") for b in response.content if getattr(b, "type", None) == "text"
+    ).strip()
+
+
+def _usage(response: Any) -> tuple[int, int]:
+    usage = getattr(response, "usage", None)
+    return (
+        int(getattr(usage, "input_tokens", 0) or 0),
+        int(getattr(usage, "output_tokens", 0) or 0),
+    )
 
 
 class OpenAICompatibleBackend:
@@ -193,7 +235,7 @@ class OpenAICompatibleBackend:
         if r.status_code == 400 and schema is not None and "response_format" in r.text:
             body.pop("response_format")  # server without JSON mode: rely on the prompt
             r = await self._post(body, headers)
-        r.raise_for_status()
+        _raise_for_status(r)
         payload = r.json()
         choice = payload["choices"][0]
         text = str(choice["message"].get("content") or "").strip()
@@ -201,19 +243,39 @@ class OpenAICompatibleBackend:
         if not text and choice.get("finish_reason") == "length":
             # A thinking model used the whole budget on reasoning: once more with room to answer.
             body["max_tokens"] = max_tokens * 4
-            r = await self._post(body, headers)
-            r.raise_for_status()
-            payload = r.json()
-            choice = payload["choices"][0]
-            text = str(choice["message"].get("content") or "").strip()
-            for k in ("prompt_tokens", "completion_tokens"):
-                usage[k] = int(usage.get(k) or 0) + int((payload.get("usage") or {}).get(k) or 0)
+            text = await self._again(body, headers, usage)
         data = _parse_json(text) if schema is not None else None
+        if schema is not None and data is None:
+            # Broken JSON (Gemini Flash Lite: a third of trade reviews on 2026-10-07, e.g.
+            # `"reasoning": [...] + []}`) is a sampling accident: asking again usually fixes it.
+            text = await self._again(body, headers, usage)
+            data = _parse_json(text)
         return Completion(
             text,
             data,
             int(usage.get("prompt_tokens") or 0),
             int(usage.get("completion_tokens") or 0),
+        )
+
+    async def _again(
+        self, body: dict[str, Any], headers: dict[str, str], usage: dict[str, Any]
+    ) -> str:
+        """One more request; its tokens are added to `usage` (every attempt is paid for)."""
+        r = await self._post(body, headers)
+        _raise_for_status(r)
+        payload = r.json()
+        for k in ("prompt_tokens", "completion_tokens"):
+            usage[k] = int(usage.get(k) or 0) + int((payload.get("usage") or {}).get(k) or 0)
+        return str(payload["choices"][0]["message"].get("content") or "").strip()
+
+
+def _raise_for_status(r: httpx.Response) -> None:
+    """raise_for_status with the provider's message: a bare "400 Bad Request" hid
+    "User location is not supported" (Gemini without the VPN) for hours."""
+    if r.is_error:
+        detail = " ".join(r.text.split())[:300]
+        raise httpx.HTTPStatusError(
+            f"{r.status_code} {r.reason_phrase}: {detail}", request=r.request, response=r
         )
 
 
@@ -230,6 +292,14 @@ def _parse_json(text: str) -> dict[str, Any] | None:
             value = json.loads(c)
         except ValueError:
             continue
+        if isinstance(value, dict):
+            return value
+    start = text.find("{")
+    if start >= 0:  # a complete object followed by junk, e.g. a stray "}" or "\r}"
+        try:
+            value, _ = json.JSONDecoder().raw_decode(text, start)
+        except ValueError:
+            return None
         if isinstance(value, dict):
             return value
     return None
@@ -385,23 +455,39 @@ class AIClient:
         max_tokens: int,
         schema: dict[str, Any] | None,
         essential: bool,
+        deadline: float | None = None,
     ) -> Completion:
+        """`deadline`: seconds for the whole answer — every retry, fallback model and repair
+        included (None = no limit). Past it the call is abandoned and logged as failed."""
         await self._check_budget(essential)
         primary = self.model_for(tier)
         models = [primary, *(m for m in self.fallbacks if m != primary)]
-        for i, model in enumerate(models):
-            try:
-                out = await self._backend().complete(
-                    model=model, system=system, prompt=prompt, max_tokens=max_tokens, schema=schema
-                )
-            except Exception as exc:  # SDK/HTTP errors after their own retries, timeouts, network
-                await self._log(feature, model, (0, 0), False, f"{type(exc).__name__}: {exc}")
-                log.warning("ai_call_failed", feature=feature, model=model, error=str(exc))
-                if i == len(models) - 1:
-                    raise AIUnavailableError("api_error", str(exc)) from exc
-                continue
-            await self._log(feature, model, (out.input_tokens, out.output_tokens), True, None)
-            return out
+        model = primary
+        try:
+            async with asyncio.timeout(deadline):
+                for i, model in enumerate(models):
+                    try:
+                        out = await self._backend().complete(
+                            model=model,
+                            system=system,
+                            prompt=prompt,
+                            max_tokens=max_tokens,
+                            schema=schema,
+                        )
+                    except Exception as exc:  # SDK/HTTP errors after their retries, network
+                        error = f"{type(exc).__name__}: {exc}"
+                        await self._log(feature, model, (0, 0), False, error)
+                        log.warning("ai_call_failed", feature=feature, model=model, error=str(exc))
+                        if i == len(models) - 1:
+                            raise AIUnavailableError("api_error", str(exc)) from exc
+                        continue
+                    tokens = (out.input_tokens, out.output_tokens)
+                    await self._log(feature, model, tokens, True, None)
+                    return replace(out, model=model)
+        except TimeoutError as exc:
+            await self._log(feature, model, (0, 0), False, f"deadline: {deadline}s")
+            log.warning("ai_call_deadline", feature=feature, model=model, deadline=deadline)
+            raise AIUnavailableError("timeout", f"no answer within {deadline}s") from exc
         raise AssertionError("unreachable: models is never empty")  # pragma: no cover
 
     async def structured(
@@ -416,10 +502,38 @@ class AIClient:
         essential: bool = False,
     ) -> dict[str, Any]:
         """JSON matching `schema` (the model is asked for it; callers still validate values)."""
-        out = await self._complete(feature, tier, system, prompt, max_tokens, schema, essential)
+        return (
+            await self.structured_with_model(
+                feature=feature,
+                system=system,
+                prompt=prompt,
+                schema=schema,
+                tier=tier,
+                max_tokens=max_tokens,
+                essential=essential,
+            )
+        )[0]
+
+    async def structured_with_model(
+        self,
+        *,
+        feature: str,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+        tier: str = "fast",
+        max_tokens: int = 2000,
+        essential: bool = False,
+        deadline: float | None = None,
+    ) -> tuple[dict[str, Any], str]:
+        """`structured`, plus the name of the model that answered (for decision records).
+        `deadline`: seconds for the whole answer, retries and fallbacks included."""
+        out = await self._complete(
+            feature, tier, system, prompt, max_tokens, schema, essential, deadline
+        )
         if out.data is None:
             raise AIUnavailableError("bad_output", "no JSON in the answer")
-        return out.data
+        return out.data, out.model
 
     async def text(
         self,

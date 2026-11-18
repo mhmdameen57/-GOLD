@@ -342,6 +342,40 @@ test('settings: 3% risk is refused in the page; 1% saves', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('settings: profit lock — strategy rule by default, two pip levels with steps', async ({
+  page,
+}) => {
+  const errors = await open(page, '/settings.html');
+  const form = page.locator('[data-lock-form]');
+  const summary = form.locator('[data-lock-summary]');
+  await expect(form.locator('input[value="strategy"]')).toBeChecked();
+  await expect(summary).toContainText('كسر افتتاح لندن: عند ربح 1.25R ← الوقف على ربح 0.5R');
+  await expect(page.locator('#s-lock-trigger')).toBeDisabled();
+
+  await form.locator('input[value="pips"]').check();
+  await expect(page.locator('#s-lock-trigger')).toBeEnabled();
+  await expect(page.locator('#s-lock-trigger-hint')).toContainText('$20.00');
+  await expect(page.locator('#s-lock2-trigger')).toBeDisabled(); // level 2 off until ticked
+  await page.locator('#s-lock-amount').fill('200');
+  await form.locator('[type="submit"]').click();
+  await expect(form.locator('[data-error]')).toContainText('المستوى 1');
+
+  // The user's ladder: +50 → entry, +100 → +50, then +50 per 50 more.
+  await page.locator('#s-lock-trigger').fill('50');
+  await page.locator('#s-lock-amount').fill('0');
+  await form.locator('input[name="lock2_on"]').check();
+  await page.locator('#s-lock2-trigger').fill('100');
+  await page.locator('#s-lock2-amount').fill('50');
+  await form.locator('input[name="profit_lock_trail"]').check();
+  await expect(form.locator('[data-trail-hint]')).toContainText('كل 50 pip ($5.00) ربح إضافي');
+  await expect(summary).toContainText(
+    'عند ربح 50 pip ($5.00) ← الوقف عند سعر الدخول · عند ربح 100 pip ($10.00) ← الوقف على ربح 50 pip ($5.00)',
+  );
+  await form.locator('[type="submit"]').click();
+  await expect(page.locator('app-toast')).toContainText('تم الحفظ');
+  expect(errors).toEqual([]);
+});
+
 test('settings: 3% risk is also refused by the API (422)', async ({ page }) => {
   await open(page, '/settings.html');
   const status = await page.evaluate(async () => {
@@ -407,6 +441,21 @@ test('admin: services, data freshness and users', async ({ page }) => {
   await expect(page.locator('[data-users]')).toContainText('(أنت)');
   await page.getByRole('button', { name: /تعطيل analyst@example.com/ }).click();
   await expect(page.locator('app-toast')).toContainText('تم تحديث المستخدم');
+
+  // Role change asks for confirmation first.
+  await page.getByRole('button', { name: /ترقية إلى مشرف analyst@example.com/ }).click();
+  await page.locator('dialog').getByRole('button', { name: 'ترقية إلى مشرف' }).click();
+  await expect(page.locator('[data-users]')).toContainText('مشرف');
+  await expect(
+    page.getByRole('button', { name: /تحويل إلى مستخدم analyst@example.com/ }),
+  ).toBeVisible();
+
+  // Connections and keys: status only, never a key value.
+  const integ = page.locator('[data-integrations]');
+  await expect(integ).toContainText('gemini-flash-lite-latest');
+  await expect(integ).toContainText('17 ناجحة من 20');
+  await expect(integ).toContainText('5012345 @ Broker-Demo');
+  await expect(integ).toContainText('محجوب');
   expect(errors).toEqual([]);
 });
 

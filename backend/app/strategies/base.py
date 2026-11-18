@@ -16,6 +16,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from app.data.types import Timeframe
+from app.risk.profit_lock import ProfitLock
 
 Direction = Literal["BUY", "SELL"]
 EntryType = Literal["MARKET", "LIMIT", "STOP"]
@@ -101,6 +102,9 @@ class Strategy(ABC):
     engine_overrides: ClassVar[dict[str, Any]] = {}
     needs_events: ClassVar[bool] = False  # receives frames[EVENTS_KEY] (app.data.events)
     needs_ai: ClassVar[bool] = False  # votes are proposals for app.ai.trader.review_vote
+    # Live: before TP1 the model re-checks the open trade on every entry bar and may close it
+    # (app.ai.trade_manager). Needs an AI provider; without one the trade is simply kept.
+    ai_manage: ClassVar[bool] = False
     # May execute automatically on a DEMO account before it has a track record: the demo run is
     # its forward test (app.execution.modes). Real accounts still need the proof.
     demo_forward_test: ClassVar[bool] = False
@@ -108,11 +112,24 @@ class Strategy(ABC):
     # for a fixed TP2 only (app.execution.monitor).
     trail_after_tp1: ClassVar[bool] = False
     ttl_bars: ClassVar[int] = 4  # a live signal stays actionable for this many entry bars
+    # Live guards (app.signals.engine), checked before a vote counts (and before any AI call):
+    # at most this many of the strategy's signals still running, and no new one for this many
+    # entry bars after a stop. engine_overrides["max_trades_per_day"] applies live as well.
+    max_open_signals: ClassVar[int | None] = None
+    loss_cooldown_bars: ClassVar[int] = 0
 
     class Params(BaseModel):
         model_config = ConfigDict(extra="forbid", frozen=True)
         rr1: float = 1.5
         rr2: float = 3.0
+
+    @classmethod
+    def profit_lock(cls) -> ProfitLock | None:
+        """The strategy's own tested profit lock in R (engine_overrides lock_levels /
+        lock_trail): the rule under the settings' "strategy" mode (app.risk.profit_lock)."""
+        o = cls.engine_overrides
+        levels = o.get("lock_levels")
+        return ProfitLock(tuple(levels), "R", bool(o.get("lock_trail"))) if levels else None
 
     @classmethod
     def signal_risk_reward(cls, vote: Vote) -> float:

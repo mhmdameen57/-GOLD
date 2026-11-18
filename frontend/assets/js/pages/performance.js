@@ -1,11 +1,11 @@
-// Performance (P4-T17): paper-account equity, summary, months (tinted cell + signed text),
-// strategies, and paper vs backtest per strategy.
+// Performance (P4-T17): equity, summary, months (tinted cell + signed text), strategies, and live vs
+// backtest per strategy — the paper account, or the broker account's real trades once connected.
 import { api } from '../core/api.js';
 import { boot } from '../core/boot.js';
 import { h } from '../core/dom.js';
 import { formatMoney, formatNumber, formatPercent, formatR } from '../core/format.js';
 import { t } from '../core/i18n.js';
-import { money, rMultiple, strategyName } from '../core/ui.js';
+import { money, rMultiple, setModeBanner, strategyName } from '../core/ui.js';
 
 await boot();
 
@@ -114,6 +114,21 @@ function renderTiles(s) {
   tile('streak').setAttribute('value', String(s.longest_losing_streak));
 }
 
+/** What the numbers leave out: trades still without a P/L, and the account's trades that the
+ * platform did not open. */
+function renderNote() {
+  const parts = [];
+  if (data.unknown_pnl) parts.push(t('performance.unknown_pnl', { count: data.unknown_pnl }));
+  if (data.outside_pnl) {
+    parts.push(
+      t('performance.outside_pnl', { amount: formatMoney(data.outside_pnl, { sign: true }) }),
+    );
+  }
+  const note = $('[data-perf-note]');
+  note.hidden = !parts.length;
+  note.textContent = parts.join(' ');
+}
+
 function renderComparison(rows) {
   const metric = (m, key, fmt) => (m ? fmt(m[key]) : '—');
   const fmts = [
@@ -144,7 +159,11 @@ function renderComparison(rows) {
           'tr',
           {},
           h('th', { scope: 'col', rowspan: 2 }, t('signals.col_strategy')),
-          h('th', { scope: 'colgroup', colspan: fmts.length }, t('performance.c_live')),
+          h(
+            'th',
+            { scope: 'colgroup', colspan: fmts.length },
+            t(data.mode === 'paper' ? 'performance.c_live' : 'performance.c_broker'),
+          ),
           h('th', { scope: 'colgroup', colspan: fmts.length }, t('performance.c_backtest')),
         ),
         h(
@@ -184,7 +203,19 @@ function renderComparison(rows) {
 
 function render() {
   if (!data) return;
+  setModeBanner($('[data-mode-banner]'), data.mode, data.account);
+  const subtitle = $('[data-subtitle]');
+  subtitle.removeAttribute('data-i18n'); // follows the account, not the static key
+  subtitle.textContent = t(
+    data.mode === 'paper' ? 'performance.subtitle' : 'performance.subtitle_broker',
+  );
+  const compareTitle = $('#perf-compare');
+  compareTitle.removeAttribute('data-i18n');
+  compareTitle.textContent = t(
+    data.mode === 'paper' ? 'performance.comparison' : 'performance.comparison_broker',
+  );
   renderTiles(data.summary);
+  renderNote();
   const empty = !data.summary.trades;
   const emptyBox = $('[data-empty]');
   emptyBox.hidden = !empty;

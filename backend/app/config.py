@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET_KEY = "dev-only-insecure-secret-change-me-0000"  # noqa: S105 — refused in production
@@ -49,8 +49,17 @@ class Settings(BaseSettings):
     ai_reasoning_effort: str = ""
     ai_monthly_budget_usd: float = 10.0  # non-essential calls stop when this month's cost hits it
     ai_timeout_seconds: float = 30.0
+    # The whole answer of a decision taken on a bar close (entry review, open-trade check):
+    # retries and fallback models included. The engine waits for it, and the signal's entry is
+    # that bar's close: a late answer is no answer (no trade / hold).
+    ai_decision_deadline_seconds: float = Field(default=20.0, gt=0, le=120)
     ai_sentiment_enabled: bool = True
     ai_explain_enabled: bool = True
+    # The model re-checks open trades of `ai_manage` strategies and may close them
+    # (app.ai.trade_manager). False = the trades run on their stop, target and time stop only.
+    ai_trade_manage_enabled: bool = True
+    # The setup memory (app.ai.memory): the AI sees how similar setups ended before.
+    ai_memory_enabled: bool = True
     ai_report_enabled: bool = True  # the AI-written narrative; the data report runs regardless
     report_hour: int = 7  # daily report, local hour in report_timezone
     report_timezone: str = "Asia/Kuwait"
@@ -67,10 +76,33 @@ class Settings(BaseSettings):
     # False: attach only to a terminal the user has open, never start one (closing MT5 then
     # pauses prices/execution until it is reopened). True: start the terminal when it is closed.
     mt5_auto_launch: bool = False
+    # The broker's server clock when it is fixed all year (e.g. 2 for UTC+2). Empty = the common
+    # NY+7 convention (UTC+2 winter / UTC+3 summer). The feed refuses to start on a mismatch.
+    mt5_server_utc_offset: float | None = None
     # P5 execution: the MASTER password (orders); the investor password above is read-only.
     mt5_trading_password: str = ""
     execution_max_deviation_r: float = 0.3  # max entry drift, as a share of the stop distance
     execution_allow_live: bool = False  # real-money accounts are refused until P7
+    # Opt-ins for an account too small for the risk budget, both off by default: trade the
+    # minimum lot when its risk stays within this % of equity (0 = refuse, RISK_BELOW_MIN_LOT),
+    # and strategies the owner allows to execute automatically before they are proven — on a
+    # real account too (normally demo only, or not at all); every other criterion still applies.
+    execution_min_lot_max_risk_percent: float = 0.0
+    execution_live_unproven: list[str] = []
+    # Funded (prop-firm) account: the firm's loss limits in account currency, 0 = off. Judged on
+    # the broker's numbers, every position on the account included, stopping `prop_buffer_percent`
+    # short of each limit (app.risk.prop). The total loss is measured from PROP_INITIAL_BALANCE.
+    prop_initial_balance: float = 0.0
+    prop_max_daily_loss: float = 0.0
+    prop_max_total_loss: float = 0.0
+    prop_buffer_percent: float = 20.0
+    # Consistency score (best day ÷ net profit) the firm requires for withdrawals, 0 = off; a day
+    # may always earn at least prop_consistency_min_day_profit.
+    prop_consistency_percent: float = 0.0
+    prop_consistency_min_day_profit: float = 0.0
+    # Evaluation phase: the profit target (0 = funded, none) and the minimum trading days.
+    prop_profit_target: float = 0.0
+    prop_min_trading_days: int = 0
 
     # Authentication (P4-T23). SECRET_KEY signs JWTs and encrypts TOTP secrets; it must be set
     # (>= 32 chars) in production. The development default is public and only for local use.

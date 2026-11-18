@@ -11,10 +11,11 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.ai.client import AIClient, OpenAICompatibleBackend
+from app.ai.client import AIClient, OpenAICompatibleBackend, _parse_json
 from app.ai.trader import apply_review
 from app.data.resample import resample
 from app.execution.modes import strategy_eligibility, track_record
+from app.models.ai import AiReview
 from app.models.backtest import BacktestRun
 from app.models.signals import Signal, StrategyConfig
 from app.signals.config import ensure_defaults
@@ -76,18 +77,56 @@ def test_review_never_removes_the_stop_or_flips_direction() -> None:
     assert v is None and "spread" in why
 
 
-def test_review_skip_low_confidence_and_garbage() -> None:
+def test_review_decision_not_confidence_gates_and_garbage() -> None:
     assert apply_review(vote(), {"decision": "skip", "confidence": 0.9}, 4.0, 0.3)[0] is None
-    assert apply_review(vote(), {"decision": "enter", "confidence": 0.4}, 4.0, 0.3)[0] is None
+    v, _ = apply_review(vote(), {"decision": "enter", "confidence": 0.4}, 4.0, 0.3)
+    assert v is not None and v.confidence == 0.6  # lifted to the engine threshold
     v, _ = apply_review(
         vote(), {"decision": "enter", "confidence": "high", "stop_loss": "x"}, 4.0, 0.3
     )
-    assert v is None  # unparsable confidence → 0 → skip
+    assert v is not None and v.confidence == 0.6  # unparsable confidence → 0 → the floor
     v, _ = apply_review(vote(), {"decision": "enter", "confidence": 0.7}, 4.0, 0.3)
     assert v is not None and v.stop_loss == 1996.0 and v.take_profits[0] == 2004.0  # defaults
 
 
+def test_review_widens_a_noise_stop_to_one_atr() -> None:
+    # The first live stops sat at 0.5–1 ATR on M5 and were mostly hit: 1 ATR is the floor.
+    v, _ = apply_review(
+        vote("SELL"),
+        {"decision": "enter", "confidence": 0.7, "stop_loss": 2002.0, "take_profit_1": 1996.0},
+        atr_value=4.0,
+        spread=0.3,
+    )
+    assert v is not None and v.stop_loss == 2004.0  # 0.5 ATR → 1 ATR
+    assert v.take_profits[0] == 1996.0  # 1 R of the widened stop
+
+
+def test_review_pushes_target_2_until_the_blend_meets_the_engine_minimum() -> None:
+    # Live 2026-10-06: an approved BUY with TP1 at 0.8 R and TP2 at 1.53 R blended to 1.16 R and
+    # the risk check rejected it (RISK_MIN_RR 1.5). Target 2 now moves out to clear the minimum.
+    answer = {"decision": "enter", "confidence": 0.7, "stop_loss": 1996.0,
+              "take_profit_1": 2003.2, "take_profit_2": 2006.0}  # fmt: skip
+    v, _ = apply_review(vote(), answer, atr_value=4.0, spread=0.3, min_rr=1.5)
+    assert v is not None and v.take_profits[0] == 2003.2  # target 1 untouched
+    assert round(AIScalper.signal_risk_reward(v), 2) >= 1.5
+    # Without a minimum the model's target 2 stands; a far target 2 is never pulled in.
+    v, _ = apply_review(vote(), answer, atr_value=4.0, spread=0.3)
+    assert v is not None and v.take_profits[1] == 2006.0
+    far = {**answer, "take_profit_2": 2020.0}
+    v, _ = apply_review(vote(), far, atr_value=4.0, spread=0.3, min_rr=1.5)
+    assert v is not None and v.take_profits[1] == 2020.0
+
+
 # --- strategy ----------------------------------------------------------------------------------
+
+
+def test_ai_scalper_session_hours_are_configurable() -> None:
+    m5 = random_walk(288 * 20, seed=7, freq="5min")
+    frames = {"M5": m5, "H1": resample(m5, "H1"), "H4": resample(m5, "H4")}
+    default = AIScalper().prepare(frames)
+    assert set(default.index[default["tradable"] == 1].hour) == {7, 8, 9, 12, 13, 14, 15}
+    wide = AIScalper({"session_hours": "7,8,9,10,11,12,13,14,15,16"}).prepare(frames)
+    assert set(wide.index[wide["tradable"] == 1].hour) == set(range(7, 17))
 
 
 def test_ai_scalper_setups_are_causal_and_provisional() -> None:
@@ -107,6 +146,15 @@ def test_ai_scalper_setups_are_causal_and_provisional() -> None:
     assert votes and all(v.confidence == 0.5 for v in votes)  # below the 0.6 threshold
     assert all(v.reasons[-1].code == "ai_pending" for v in votes)
     assert all(abs(v.take_profits[0] - v.entry) == pytest.approx(v.risk, abs=2e-3) for v in votes)
+    # The setup is named after the side that fired: never a "support touch" on a sell (a bar
+    # that touched support and swept a high, with the buy dropped by the trend filter).
+    fired = feats[feats["sig_dir"] != 0]
+    assert not ((fired["sig_dir"] < 0) & (fired["setup"] == "support_touch")).any()
+    assert not ((fired["sig_dir"] > 0) & (fired["setup"] == "resistance_touch")).any()
+    assert {v.reasons[0].code for v in votes if v.direction == "SELL"} <= {
+        "resistance_touch",
+        "ltf_sweep",
+    }
 
 
 # --- engine wiring -----------------------------------------------------------------------------
@@ -124,6 +172,10 @@ class ScriptedBackend:
         if '"setup"' in kwargs["prompt"]:  # a real trade packet
             assert "placeholder_targets" in kwargs["prompt"]
             assert "risk_reward" not in kwargs["prompt"]
+            assert "room_to_opposing_zone_atr" in kwargs["prompt"]
+            assert '"macro"' not in kwargs["prompt"]  # no proven effect: not offered as a reason
+            first_key = next(iter(kwargs["schema"]["properties"]))
+            assert first_key == "analysis"  # the checks are written before the decision
         return Completion(json.dumps(self.answer), self.answer, 500, 60)
 
 
@@ -179,6 +231,92 @@ async def test_engine_issues_ai_signals_only_when_the_model_approves(sessions) -
     assert result.signal["confidence"] == 0.82
     assert result.signal["reasons"][-1]["code"] == "ai_review"
     assert result.signal["stop_loss"] != result.signal["entry"]  # a stop is always attached
+
+    # Every review is on record, the skips included, with the rule proposal and the facts.
+    async with sessions() as db:
+        rows = (await db.scalars(select(AiReview).order_by(AiReview.id))).all()
+    assert [r.decision for r in rows] == ["unavailable", "skip", "enter"]
+    assert all(r.strategy == "ai_scalper" and r.outcome == "pending" for r in rows)
+    assert rows[0].detail == "no_provider" and "facts" not in rows[0].setup
+    assert rows[1].confidence == 0.9 and rows[1].answer == {"decision": "skip", "confidence": 0.9}
+    assert "room_to_opposing_zone_atr" in rows[1].setup["facts"]
+    assert rows[2].reviewed["stop_loss"] == result.signal["stop_loss"]
+    assert rows[2].setup["entry"] == pytest.approx(result.signal["entry"], abs=1e-3)
+
+
+async def test_engine_holds_back_a_second_ai_scalper_proposal(sessions) -> None:  # type: ignore[no-untyped-def]
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    m5 = random_walk(288 * 60, seed=43, freq="5min")
+    await _store(sessions, m5)
+    await configure(sessions, ai_scalper=True)
+    s = AIScalper()
+    frames = {"M5": m5, "H1": resample(m5, "H1"), "H4": resample(m5, "H4")}
+    feats = s.prepare(frames)
+    bars = feats.index[[i for i in range(len(feats)) if s.candidates(feats)[i]]]
+    engine = SignalEngine(sessions, redis, "XAUUSD")
+    backend = ScriptedBackend({"decision": "enter", "confidence": 0.8, "reasoning": "ok"})
+    engine.ai = AIClient(sessions, redis, backend)
+    first = await engine.on_candle_closed("M5", bars[-2].to_pydatetime())
+    assert first.signal is not None and first.signal["outcome"] == "pending"
+    # The first one is still running: the next proposal never reaches the model.
+    second = await engine.on_candle_closed("M5", bars[-1].to_pydatetime())
+    assert second.signal is None and backend.calls == 1
+
+
+async def test_ai_scalper_does_not_pause_after_a_stop(sessions) -> None:  # type: ignore[no-untyped-def]
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    engine = SignalEngine(sessions, redis, "XAUUSD")
+    now = datetime(2026, 10, 2, 10, 0, tzinfo=UTC)
+    await _add_results(sessions, [-1.0])  # a stopped-out ai_scalper signal…
+    async with sessions() as s:
+        last = await s.scalar(select(Signal))
+        last.outcome_at = now - timedelta(minutes=5)  # …5 minutes ago
+        await s.commit()
+    async with sessions() as s:
+        assert await engine._held_back(s, "ai_scalper", now) is None
+        assert await engine._held_back(s, "london_breakout", now) is None  # no guards there
+
+
+async def test_review_outcomes_follow_the_rule_proposal(sessions) -> None:  # type: ignore[no-untyped-def]
+    from app.ai.reviews import selection_report, update_review_outcomes
+    from app.data.repository import upsert_candles
+    from app.data.types import Candle
+
+    t0 = datetime(2026, 10, 2, 9, 0, tzinfo=UTC)  # M5 bar 09:00–09:05
+    setup = {"entry": 2000.0, "stop_loss": 2004.0, "take_profits": [1996.0, 1990.0], "reasons": []}
+    async with sessions() as s:
+        for decision in ("enter", "skip"):
+            s.add(
+                AiReview(
+                    symbol="XAUUSD",
+                    strategy="ai_scalper",
+                    timeframe="M5",
+                    candle_time=t0,
+                    direction="SELL",
+                    setup=setup,
+                    decision=decision,
+                )
+            )
+        # Down to TP1, then back up through the entry: half at +1 R, the rest at break-even.
+        path = [(2000.0, 2000.5, 1995.5, 1996.0), (1996.0, 2001.0, 1995.8, 2000.8)]
+        await upsert_candles(
+            s,
+            "XAUUSD",
+            "M1",
+            [
+                Candle(t0 + timedelta(minutes=5 + i), o, h, lo, c)
+                for i, (o, h, lo, c) in enumerate(path)
+            ],
+        )
+        await s.commit()
+    async with sessions() as s:
+        assert await update_review_outcomes(s, "XAUUSD", t0 + timedelta(minutes=6)) == 0
+        assert await update_review_outcomes(s, "XAUUSD", t0 + timedelta(minutes=7)) == 2
+        rows = (await s.scalars(select(AiReview))).all()
+        assert {(r.outcome, r.result_r) for r in rows} == {("be", 0.5)}
+        report = await selection_report(s, "ai_scalper")
+    assert report["by_decision"]["enter"]["avg_r"] == 0.5
+    assert report["selection_edge_r"] == 0.0
 
 
 async def test_engine_reviews_with_the_configured_params(sessions, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -239,6 +377,18 @@ async def test_openai_compatible_backend_parses_json_and_reports_usage() -> None
     assert seen[0]["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert seen[0]["auth"] == "Bearer k" and seen[0]["response_format"] == {"type": "json_object"}
     assert "JSON schema" in seen[0]["messages"][0]["content"]
+
+
+async def test_openai_backend_error_carries_the_provider_message() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400, json={"error": {"code": 400, "message": "User location is not supported"}}
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(http, "https://example.test/v1", api_key="k")
+    with pytest.raises(httpx.HTTPStatusError, match="User location is not supported"):
+        await backend.complete(model="m", system="s", prompt="p", max_tokens=10, schema=None)
 
 
 async def test_client_uses_configured_models_and_free_prices(sessions) -> None:  # type: ignore[no-untyped-def]
@@ -417,6 +567,41 @@ async def test_openai_backend_retries_503_then_succeeds(monkeypatch) -> None:  #
     backend = OpenAICompatibleBackend(http, "https://x/v1")
     out = await backend.complete(model="m", system="s", prompt="p", max_tokens=10, schema=None)
     assert out.text == "ok" and len(attempts) == 3
+
+
+def test_parse_json_ignores_junk_after_the_object() -> None:
+    # Gemini Flash Lite answers seen live (2026-10-07): a stray brace after a complete object
+    assert _parse_json('{"decision": "skip", "reasoning": ["a", "b"]}}') == {
+        "decision": "skip",
+        "reasoning": ["a", "b"],
+    }
+    assert _parse_json('{"decision": "enter"\\r}') is None  # broken inside: nothing to save
+    assert _parse_json('{"decision": "skip"}\r}') == {"decision": "skip"}
+
+
+async def test_openai_backend_asks_again_when_the_json_is_broken() -> None:
+    answers = ['{"decision": "skip", "reasoning": ["a"] + []}', '{"decision": "enter"}']
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": answers.pop(0)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(http, "https://x/v1")
+    out = await backend.complete(model="m", system="s", prompt="p", max_tokens=10, schema={})
+    assert out.data == {"decision": "enter"} and not answers
+    assert (out.input_tokens, out.output_tokens) == (20, 10)  # both attempts are paid for
+
+
+def test_apply_review_joins_reasoning_sent_as_a_list() -> None:
+    answer = {"decision": "skip", "reasoning": ["سطر أول", "سطر ثان"]}
+    _, why = apply_review(vote("SELL"), answer, 4.0, 0.3)
+    assert why == "skip: سطر أول سطر ثان"
 
 
 # --- scalper R:R and provider fallback ---------------------------------------------------------

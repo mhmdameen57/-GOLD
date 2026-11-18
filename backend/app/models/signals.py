@@ -120,6 +120,11 @@ class EngineSettings(TimestampMixin, Base):
         CheckConstraint(
             "execution_mode IN ('signals_only','semi_auto','auto')", name="execution_mode"
         ),
+        CheckConstraint("profit_lock_mode IN ('strategy','pips','off')", name="profit_lock_mode"),
+        CheckConstraint(
+            "profit_lock_pips >= 0 AND profit_lock_pips < profit_lock_trigger_pips",
+            name="profit_lock_pips",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
@@ -154,6 +159,19 @@ class EngineSettings(TimestampMixin, Base):
     execution_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="signals_only")
     allowed_sessions: Mapped[str] = mapped_column(
         Text, nullable=False, server_default="asia,london,new_york"
+    )
+    # Profit lock (app.risk.profit_lock): "strategy" = each strategy's own rule in R, "pips" =
+    # these pips for every strategy, "off". Applies to trades opened after a change.
+    profit_lock_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="strategy")
+    profit_lock_trigger_pips: Mapped[float] = mapped_column(
+        Float, nullable=False, server_default="200"
+    )
+    profit_lock_pips: Mapped[float] = mapped_column(Float, nullable=False, server_default="100")
+    # Optional second level, and stepping on past the last level by its spacing.
+    profit_lock2_trigger_pips: Mapped[float | None] = mapped_column(Float)
+    profit_lock2_pips: Mapped[float | None] = mapped_column(Float)
+    profit_lock_trail: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
     )
 
 

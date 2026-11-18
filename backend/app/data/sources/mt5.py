@@ -3,8 +3,9 @@
 The `MetaTrader5` package (Windows only) talks to a terminal running on the same machine. Its calls
 are blocking, so they all run on one dedicated thread. MT5 reports times in the broker's server
 clock as if it were UTC; brokers on the common NY+7 convention (UTC+2 winter / +3 summer) are
-converted with `server_wall_to_utc`, and `connect()` refuses a broker whose clock differs, since
-H4/D1 buckets and the trading day depend on it.
+converted with `server_wall_to_utc`, brokers on a fixed offset (MT5_SERVER_UTC_OFFSET, e.g. 2)
+by that many hours, and `connect()` refuses a broker whose clock differs, since misread times
+would misalign every candle.
 
 Ticks are read with `copy_ticks_from` from the last seen millisecond, so none are skipped between
 polls; duplicates at the boundary millisecond are dropped.
@@ -32,6 +33,9 @@ log = structlog.get_logger()
 CLOCK_TOLERANCE = timedelta(minutes=15)  # server offsets differ by whole hours
 SUSPEND_THRESHOLD = 30.0  # s between polls: the process (or the machine) was paused
 MAX_TICKS_PER_POLL = 50_000
+# The account the feed is attached to, for the admin page (no credentials, only facts).
+ACCOUNT_KEY = "mt5:account"
+ACCOUNT_TTL = 180  # s: refreshed every minute; gone soon after the feed stops
 
 
 class MT5Error(RuntimeError):
@@ -46,6 +50,7 @@ class MT5Config:
     symbol: str = "XAUUSD"
     path: str = ""
     auto_launch: bool = False  # False: never start the terminal, only attach to an open one
+    utc_offset: float | None = None  # broker clock fixed at UTC+N; None = NY+7 (DST-aware)
 
 
 def terminal_running(image: str = "terminal64.exe") -> bool:
@@ -69,14 +74,19 @@ def terminal_running(image: str = "terminal64.exe") -> bool:
     return image.lower() in out.lower()
 
 
-def server_ms_to_utc(ms: int) -> datetime:
-    """MT5 time (milliseconds in the broker's server clock) → aware UTC."""
+def server_ms_to_utc(ms: int, utc_offset: float | None = None) -> datetime:
+    """MT5 time (milliseconds in the broker's server clock) → aware UTC. `utc_offset`: the
+    broker's fixed clock in hours from UTC; None = the NY+7 convention."""
     naive = datetime(1970, 1, 1) + timedelta(milliseconds=int(ms))
+    if utc_offset is not None:
+        return (naive - timedelta(hours=utc_offset)).replace(tzinfo=UTC)
     return server_wall_to_utc(naive)
 
 
-def utc_to_server_epoch(t: datetime) -> datetime:
+def utc_to_server_epoch(t: datetime, utc_offset: float | None = None) -> datetime:
     """Aware UTC → the "server clock as UTC" datetime MT5 expects as a query bound."""
+    if utc_offset is not None:
+        return t.astimezone(UTC) + timedelta(hours=utc_offset)
     wall: datetime = to_server_wall(pd.DatetimeIndex([t]))[0].to_pydatetime()
     return wall.replace(tzinfo=UTC)
 
@@ -160,19 +170,42 @@ class MT5Source(LivePriceSource, PriceSource):
         log.info("mt5_connected", server=c.server, **spec)
         return spec
 
+    async def account_snapshot(self) -> dict[str, Any] | None:
+        """Login, server, broker, type, balance and trading permission — never credentials."""
+        mt5 = self.mt5
+        acc = await self._call(mt5.account_info)
+        if acc is None:
+            return None
+        return {
+            "login": int(acc.login),
+            "server": str(acc.server),
+            "company": str(getattr(acc, "company", "") or ""),
+            "currency": str(acc.currency),
+            "balance": float(acc.balance),
+            "equity": float(acc.equity),
+            "leverage": int(acc.leverage),
+            "demo": acc.trade_mode == getattr(mt5, "ACCOUNT_TRADE_MODE_DEMO", 0),
+            "trade_allowed": bool(acc.trade_allowed),
+            "at": datetime.now(UTC).isoformat(),
+        }
+
     async def _check_clock(self) -> None:
         now = self._now()
         tick = await self._call(self.mt5.symbol_info_tick, self.config.symbol)
         if tick is None or not is_market_open(now):
             log.info("mt5_clock_check_skipped", reason="no tick or market closed")
             return
-        tick_age_ok = abs(server_ms_to_utc(int(tick.time_msc)) - now) < CLOCK_TOLERANCE
+        offset = self.config.utc_offset
+        tick_age_ok = abs(server_ms_to_utc(int(tick.time_msc), offset) - now) < CLOCK_TOLERANCE
         if not tick_age_ok:
             measured = (datetime.fromtimestamp(int(tick.time), UTC) - now).total_seconds() / 3600
+            expected = (utc_to_server_epoch(now, offset) - now).total_seconds() / 3600
+            convention = "MT5_SERVER_UTC_OFFSET" if offset is not None else "the NY+7 convention"
             raise MT5Error(
-                f"broker clock is UTC{measured:+.1f}h, expected the NY+7 convention "
-                f"(UTC{(utc_to_server_epoch(now) - now).total_seconds() / 3600:+.0f}h now). "
-                "Candles would be misaligned; see ADR 001."
+                f"broker clock is UTC{measured:+.1f}h, expected {convention} "
+                f"(UTC{expected:+.0f}h now). Candles would be misaligned: set "
+                f"MT5_SERVER_UTC_OFFSET={measured:.0f} if this broker keeps a fixed clock "
+                "(see ADR 001)."
             )
 
     async def close(self) -> None:
@@ -193,15 +226,15 @@ class MT5Source(LivePriceSource, PriceSource):
             self.mt5.copy_rates_range,
             symbol,
             self.mt5.TIMEFRAME_M1,
-            utc_to_server_epoch(start),
-            utc_to_server_epoch(end),
+            utc_to_server_epoch(start, self.config.utc_offset),
+            utc_to_server_epoch(end, self.config.utc_offset),
         )
         if rates is None:
             raise self._error("copy_rates_range failed")
         now = self._now()
         out = []
         for r in rates:
-            t = server_ms_to_utc(int(r["time"]) * 1000)
+            t = server_ms_to_utc(int(r["time"]) * 1000, self.config.utc_offset)
             if start <= t < end and t + timedelta(minutes=1) <= now:  # closed bars only
                 out.append(
                     Candle(
@@ -222,7 +255,7 @@ class MT5Source(LivePriceSource, PriceSource):
             return None
         r = rates[-1]
         return Candle(
-            server_ms_to_utc(int(r["time"]) * 1000),
+            server_ms_to_utc(int(r["time"]) * 1000, self.config.utc_offset),
             float(r["open"]),
             float(r["high"]),
             float(r["low"]),
@@ -272,5 +305,5 @@ class MT5Source(LivePriceSource, PriceSource):
                 bid = key[1] or bid
                 ask = key[2] or ask
                 if bid > 0 and ask > 0:
-                    yield Tick(server_ms_to_utc(ms), bid, ask)
+                    yield Tick(server_ms_to_utc(ms, self.config.utc_offset), bid, ask)
             await asyncio.sleep(self.poll_interval)

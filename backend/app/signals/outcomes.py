@@ -2,13 +2,17 @@
 
 Same conventions as the backtest engine (app.backtest.engine): the entry fills at the open of the
 first candle after the signal bar (buys pay the spread), stop before target within one candle,
-half closed at TP1 then stop to break-even, the rest at TP2. The result is in R, before
-commission. Positions still open after `max_hold` close at the candle close ("timeout").
+half closed at TP1 then stop to break-even, the rest at TP2; an optional profit `lock`
+(app.risk.profit_lock) moves the stop toward profit from the next candle. The result is in R,
+before commission. Positions still open after `max_hold` close at the
+candle close ("timeout").
 """
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
+
+from app.risk.profit_lock import ProfitLock, tightened
 
 MAX_HOLD = timedelta(days=5)
 PARTIAL = 0.5
@@ -24,6 +28,7 @@ class OutcomeState:
     realized_r: float = 0.0
     last_time: str | None = None  # last candle processed (ISO)
     exits: list[dict[str, Any]] = field(default_factory=list)
+    lock: dict[str, Any] | None = None  # the profit lock fixed at entry (ProfitLock.to_dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -52,6 +57,7 @@ def step(
     lo: float,
     c: float,
     spread: float,
+    lock: ProfitLock | None = None,
 ) -> Resolution | None:
     """Advance with one closed candle (BID prices). Returns a Resolution once finished."""
     buy = direction == "BUY"
@@ -77,7 +83,7 @@ def step(
 
     if (buy and bar_low <= state.stop) or (not buy and bar_high >= state.stop):
         fill = min(state.stop, bar_open) if buy else max(state.stop, bar_open)
-        reason = "be" if state.stage == 1 else "sl"
+        reason = "be" if state.stop != stop_loss else "sl"
         close(fill, state.remaining, reason)
         return Resolution(reason, round(state.realized_r, 4))
 
@@ -86,7 +92,9 @@ def step(
     if (buy and bar_high >= target) or (not buy and bar_low <= target):
         if state.stage == 0 and two_targets:
             close(target, PARTIAL, "tp1")
-            state.stage, state.stop = 1, state.entry  # break-even from the next candle
+            # Break-even from the next candle, unless a profit is already locked above it.
+            state.stage = 1
+            state.stop = max(state.stop, state.entry) if buy else min(state.stop, state.entry)
             tp2 = take_profits[1]
             if (buy and bar_high >= tp2) or (not buy and bar_low <= tp2):
                 close(tp2, state.remaining, "tp2")
@@ -99,4 +107,7 @@ def step(
     if candle_time - signal_close >= MAX_HOLD:
         close(c if buy else c + spread, state.remaining, "timeout")
         return Resolution("timeout", round(state.realized_r, 4))
+    if lock is not None:
+        best = bar_high if buy else bar_low
+        state.stop = tightened(state.stop, state.entry, buy, lock, state.risk, best)
     return None

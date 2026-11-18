@@ -21,13 +21,23 @@
 
       <p class="banner banner-danger" role="alert" data-stale-banner hidden></p>
       <p class="banner banner-warning" role="status" data-kill-banner hidden></p>
-      <p class="banner banner-info" data-i18n="common.paper_mode"></p>
+      <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
 
       <section class="dash-tiles" data-i18n-attr="aria-label:dashboard.today">
         <stat-tile data-tile="balance" label-key="dashboard.balance"></stat-tile>
         <stat-tile data-tile="today" label-key="dashboard.today_pnl"></stat-tile>
         <stat-tile data-tile="daily" label-key="dashboard.daily_left"></stat-tile>
         <stat-tile data-tile="open" label-key="dashboard.open_trades"></stat-tile>
+      </section>
+
+      <section class="dash-prop" aria-labelledby="dash-prop" data-prop hidden>
+        <h2 class="card-title" id="dash-prop" data-i18n="dashboard.prop_title"></h2>
+        <div class="dash-tiles">
+          <stat-tile data-tile="prop-daily" label-key="dashboard.prop_daily"></stat-tile>
+          <stat-tile data-tile="prop-total" label-key="dashboard.prop_total"></stat-tile>
+          <stat-tile data-tile="prop-profit" label-key="dashboard.prop_profit"></stat-tile>
+          <stat-tile data-tile="prop-days" label-key="dashboard.prop_days"></stat-tile>
+        </div>
       </section>
 
       <div class="page-grid">

@@ -2,10 +2,25 @@
 // same everywhere and match the broker platform (BUILD_PLAN §1.2).
 
 let currentLang = 'ar';
+let currentTimeZone; // the user's display zone (Settings → time zone); undefined = the browser's
 const cache = new Map();
 
 export function setFormatLanguage(lang) {
   currentLang = lang;
+}
+
+/** Every date and time on the pages is shown in this IANA zone (e.g. "Asia/Damascus"). */
+export function setFormatTimeZone(zone) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    currentTimeZone = zone || undefined;
+  } catch {
+    currentTimeZone = undefined; // unknown zone: keep the browser's
+  }
+}
+
+export function getFormatTimeZone() {
+  return currentTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 function locale() {
@@ -82,16 +97,61 @@ function toDate(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-export function formatDateTime(value, { timeZone } = {}) {
+export function formatDateTime(value, { timeZone = currentTimeZone } = {}) {
   const d = toDate(value);
   if (!d) return DASH;
   return dateFormat({ dateStyle: 'medium', timeStyle: 'short', timeZone }).format(d);
 }
 
-export function formatTime(value, { timeZone, seconds = false } = {}) {
+export function formatTime(value, { timeZone = currentTimeZone, seconds = false } = {}) {
   const d = toDate(value);
   if (!d) return DASH;
   return dateFormat({ timeStyle: seconds ? 'medium' : 'short', timeZone }).format(d);
+}
+
+/** Short date ("5 Oct"), in the display zone — chart axis labels. */
+export function formatDay(value, { timeZone = currentTimeZone } = {}) {
+  const d = toDate(value);
+  if (!d) return DASH;
+  return dateFormat({ day: 'numeric', month: 'short', timeZone }).format(d);
+}
+
+/**
+ * ISO UTC instant of 00:00 on `ymd` ("2026-10-05", a date input's value) in the display zone,
+ * or of the next day's 00:00 with `nextDay` — date filters follow the user's day, not UTC's.
+ */
+export function zonedDayStart(ymd, { nextDay = false, timeZone = getFormatTimeZone() } = {}) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) return undefined;
+  const wall = Date.UTC(y, m - 1, d + (nextDay ? 1 : 0));
+  // The zone's offset at that moment, read back from its wall clock (twice: DST edges).
+  const offsetAt = (instant) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric',
+      })
+        .formatToParts(instant)
+        .map((x) => [x.type, Number(x.value)]),
+    );
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - instant;
+  };
+  let instant = wall - offsetAt(wall);
+  instant = wall - offsetAt(instant);
+  return new Date(instant).toISOString();
+}
+
+/** "HH:MM" (24 h) of a UTC hour today in the display zone — fixed UTC session hours. */
+export function formatUtcHour(hour, { timeZone = currentTimeZone } = {}) {
+  const d = new Date();
+  d.setUTCHours(hour, 0, 0, 0);
+  return dateFormat({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(d);
 }
 
 /** "in 5 minutes" / "3 hours ago" relative to `now`. */

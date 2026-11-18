@@ -52,6 +52,21 @@ export function statusBadge(status) {
 
 export const strategyName = (name) => (name ? t(`strategy.${name}`) : '—');
 
+// Paper until the execution worker is connected to a broker; then the page shows that account.
+const MODE_BANNER = {
+  paper: ['common.paper_mode', 'banner-info'],
+  demo: ['dashboard.demo_account', 'banner-info'],
+  live: ['dashboard.live_account', 'banner-warning'],
+};
+
+/** The banner saying whose numbers the page shows: paper, demo or the real account. */
+export function setModeBanner(el, mode, account) {
+  const [key, toneClass] = MODE_BANNER[mode] ?? MODE_BANNER.paper;
+  el.removeAttribute('data-i18n'); // the text now follows the account, not the static key
+  el.className = `banner ${toneClass}`;
+  el.textContent = t(key, { account: account ?? '' });
+}
+
 /** Show a banner element (role set in HTML) with text, or hide it. */
 export function setBanner(el, text) {
   el.hidden = !text;

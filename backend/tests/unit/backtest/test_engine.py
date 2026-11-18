@@ -80,6 +80,81 @@ def test_partial_tp1_then_breakeven() -> None:
     assert t.r_multiple == pytest.approx(0.75)
 
 
+BE = {"lock_levels": ((1.25, 0.5),)}
+
+
+def test_profit_locked_before_tp1() -> None:
+    # +1.3 R without TP1 (1.5 R), then back: the stop locked at +0.5 R closes it
+    rows = [FLAT, (100, 101.3, 99.9, 101.2), (101.2, 101.2, 100.3, 100.4)]
+    [t] = run(rows, {0: buy()}, **BE).trades
+    assert t.exit_reason == "be" and t.exits[0].price == 100.5
+    assert t.r_multiple == pytest.approx(0.5)
+    [t] = run(rows, {0: buy()}).trades  # without the rule: still open at the end
+    assert t.exit_reason == "end"
+
+
+def test_tp1_keeps_the_locked_stop() -> None:
+    rows = [
+        FLAT,
+        (100, 101.3, 99.9, 101.2),
+        (101.2, 101.6, 100.9, 101.4),
+        (101.4, 101.5, 100.4, 100.45),
+    ]
+    [t] = run(rows, {0: buy()}, **BE).trades
+    assert t.exit_reason == "tp1+be"
+    assert t.r_multiple == pytest.approx(0.5 * 1.5 + 0.5 * 0.5)  # not back to break-even
+
+
+def test_profit_lock_in_pips_also_after_tp1() -> None:
+    # 20 pips ($2) trigger, 10 pips ($1) locked: reached only after TP1 (+1.5 R at 101.5)
+    rows = [
+        FLAT,
+        (100, 101.6, 99.9, 101.4),  # TP1: half closed, stop to break-even (100)
+        (101.4, 102.1, 101.2, 101.9),  # +2.1: past the 20-pip trigger → stop to 101
+        (101.9, 102.0, 100.9, 101.0),  # back through 101: the rest closes at +1 R
+    ]
+    pips = {"lock_levels": ((20, 10),), "lock_unit": "pips"}
+    [t] = run(rows, {0: buy()}, **pips).trades
+    assert t.exit_reason == "tp1+be"
+    assert t.r_multiple == pytest.approx(0.5 * 1.5 + 0.5 * 1.0)
+    [t] = run(rows, {0: buy()}).trades  # without it: the stop stays at break-even
+    assert t.exit_reason == "tp1+end"
+
+
+def test_two_levels_then_steps() -> None:
+    # pips: +2 → entry, +4 → +2, then every 2 more → +2 more (1 pip = $0.10, risk $1)
+    rows = [
+        FLAT,
+        (100, 100.25, 99.95, 100.2),  # +2.5 pips: level 1, stop to the entry
+        (100.2, 100.65, 100.1, 100.6),  # +6.5: level 2 (+2) and one step → stop +4 (100.4)
+        (100.6, 100.6, 100.35, 100.4),  # back through 100.4
+    ]
+    ladder = {"lock_levels": ((2, 0), (4, 2)), "lock_unit": "pips", "lock_trail": True}
+    [t] = run(rows, {0: buy()}, **ladder).trades
+    assert t.exit_reason == "be" and t.exits[0].price == pytest.approx(100.4)
+    assert t.r_multiple == pytest.approx(0.4)
+    no_steps = {**ladder, "lock_trail": False}  # stop stays at +2 pips (100.2): still open
+    assert run(rows, {0: buy()}, **no_steps).trades[0].exit_reason == "end"
+
+
+def test_intrabar_m1_resolves_which_came_first() -> None:
+    # One H1 bar reaches +0.6 R (lock to the entry at +0.5 R) AND the stop: the M1 bars inside
+    # it show the profit came first, so the stop was already at the entry.
+    rows = [FLAT, (100, 100.6, 98.9, 99.5), FLAT]
+    df = bars(rows)
+    m1 = pd.DataFrame(
+        [(100, 100.6, 100, 100.5), (100.5, 100.5, 98.9, 99.5)],
+        columns=["open", "high", "low", "close"],
+        index=pd.DatetimeIndex([df.index[1], df.index[1] + pd.Timedelta(minutes=1)], name="time"),
+    )
+    config = EngineConfig(initial_balance=10_000, lock_levels=((0.5, 0.0),))
+    [coarse] = run_backtest(Scripted({0: buy()}), df, FREE, config).trades
+    assert coarse.exit_reason == "sl" and coarse.r_multiple == pytest.approx(-1)  # stop first
+    [fine] = run_backtest(Scripted({0: buy()}), df, FREE, config, intrabar=m1).trades
+    assert fine.exit_reason == "be" and fine.r_multiple == pytest.approx(0)
+    assert fine.exit_time == m1.index[1]
+
+
 def test_tp1_and_tp2_in_the_same_bar() -> None:
     [t] = run([FLAT, (100, 103.5, 99.9, 103.2)], {0: buy()}).trades
     assert t.exit_reason == "tp1+tp2"

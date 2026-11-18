@@ -7,6 +7,8 @@ Bar-by-bar, with the *same* Strategy.evaluate() used live (FR-BT-07). Convention
 - A signal on bar i (just closed) fills at the OPEN of bar i+1 (market order) — never at a
   price the strategy could not have traded. Entry and stop fills get random adverse slippage.
 - If one bar touches both the stop and a target, the STOP is assumed first (conservative).
+  With `intrabar` (M1 candles, config.intrabar), an open position is managed minute by minute
+  inside each bar instead, so the order of a bar's high and low is known (to the minute).
 - A stop that gaps is filled at the (worse) open. Targets fill exactly at the target.
 - exit_mode "partial": close `partial_fraction` at TP1, move the stop to break-even from the
   next bar, and exit the rest at TP2. "tp1"/"tp2": whole position at that target.
@@ -14,6 +16,9 @@ Bar-by-bar, with the *same* Strategy.evaluate() used live (FR-BT-07). Convention
   the minimum lot are skipped and counted.
 - One position at a time. Anything still open at the end closes at the last close.
 - time_stop_bars: a position that has not reached TP1 (stage 0) within N bars closes at market.
+- lock_levels: as a bar reaches each level's trigger in profit (in `lock_unit`: R or pips), the
+  stop moves to entry + that level's locked profit from the next bar, stepping on past the last
+  level with lock_trail — only ever toward profit (app.risk.profit_lock).
 - Daily guards (trading day = 17:00 New York): no new entry after max_trades_per_day entries,
   after max_consecutive_losses losing trades in a row, or once the day's closed P/L reaches
   -daily_loss_limit_pct of the equity at the day's first signal. Counted per entry day.
@@ -29,6 +34,7 @@ import pandas as pd
 
 from app.backtest.costs import CostModel
 from app.data.market_hours import to_server_wall
+from app.risk.profit_lock import Level, LockUnit, ProfitLock, tightened
 from app.risk.sizing import XAUUSD, position_size, to_decimal
 from app.strategies.base import BarContext, FeatureView, Strategy, Vote
 
@@ -51,6 +57,10 @@ class EngineConfig:
     max_trades_per_day: int | None = None
     max_consecutive_losses: int | None = None
     daily_loss_limit_pct: float | None = None
+    lock_levels: tuple[Level, ...] | None = None
+    lock_unit: LockUnit = "R"
+    lock_trail: bool = False
+    intrabar: bool = False  # manage open positions on M1 candles (the runner loads them)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -152,7 +162,9 @@ def run_backtest(
     *,
     start: pd.Timestamp | None = None,
     end: pd.Timestamp | None = None,
+    intrabar: pd.DataFrame | None = None,
 ) -> BacktestResult:
+    """`intrabar`: M1 OHLC (bid) to manage open positions minute by minute inside each bar."""
     costs = costs or CostModel()
     config = config or EngineConfig()
     view = FeatureView(features)
@@ -167,6 +179,21 @@ def run_backtest(
     trail_long = features["trail_long"].to_numpy(dtype=float) if trailing else None
     trail_short = features["trail_short"].to_numpy(dtype=float) if trailing else None
     rng = np.random.default_rng(costs.seed)
+    lock = (
+        ProfitLock(tuple(config.lock_levels), config.lock_unit, config.lock_trail)
+        if config.lock_levels
+        else None
+    )
+    # M1 bars [sub_start[i], sub_end[i]) lie inside bar i (trailing exits keep the bar logic).
+    m_times = pd.DatetimeIndex([], tz="UTC")
+    mo = mh = ml = m_spreads = np.empty(0)
+    sub_start = sub_end = None
+    if intrabar is not None and not intrabar.empty and not trailing:
+        m_times = pd.DatetimeIndex(intrabar.index)
+        mo, mh, ml = (intrabar[k].to_numpy(dtype=float) for k in ("open", "high", "low"))
+        m_spreads = np.asarray(costs.spreads(m_times), dtype=float)
+        sub_start = m_times.searchsorted(times)
+        sub_end = np.append(sub_start[1:], len(m_times))
 
     candidates = np.flatnonzero(strategy.candidates(features))
     candidates = candidates[(candidates >= lo) & (candidates < hi)]
@@ -182,14 +209,14 @@ def run_backtest(
     def slip() -> float:
         return float(rng.uniform(0, costs.max_slippage)) if costs.max_slippage > 0 else 0.0
 
-    def close(p: _Position, i: int, price: float, lots: float, reason: str) -> None:
+    def close(p: _Position, when: pd.Timestamp, price: float, lots: float, reason: str) -> None:
         t = p.trade
         sign = 1 if t.direction == "BUY" else -1
         t.pnl += sign * (price - t.entry_price) * CONTRACT * lots
         fee = costs.commission_per_lot * lots
         t.commission += fee
         t.pnl -= fee
-        t.exits.append(Exit(times[i], price, round(lots, 2), reason))
+        t.exits.append(Exit(when, price, round(lots, 2), reason))
         p.remaining = round(p.remaining - lots, 2)
 
     def open_position(vote: Vote, i: int) -> _Position | None:
@@ -238,30 +265,25 @@ def run_backtest(
             return tps[1], "tp2"
         return tps[0], "tp1"
 
-    def step(p: _Position, i: int) -> bool:
-        """Process bar i for an open position. Returns True when fully closed."""
+    def on_bar(
+        p: _Position,
+        when: pd.Timestamp,
+        bid_open: float,
+        bid_high: float,
+        bid_low: float,
+        sp: float,
+    ) -> bool:
+        """Stop, targets and profit lock on one bar (a strategy bar, or one M1 bar inside it).
+        Returns True when fully closed."""
         buy = p.trade.direction == "BUY"
-        sp = spreads[i]
         bar_open, bar_high, bar_low = (
-            (o[i], h[i], lo_[i]) if buy else (o[i] + sp, h[i] + sp, lo_[i] + sp)
+            (bid_open, bid_high, bid_low) if buy else (bid_open + sp, bid_high + sp, bid_low + sp)
         )
-        stop_reason = "be" if p.stage == 1 else "sl"
-        if trailing and p.stop != p.trade.stop_loss:
-            stop_reason = "trail"
+        stop_reason = "be" if p.stage == 1 or p.stop != p.trade.stop_loss else "sl"
         if (buy and bar_low <= p.stop) or (not buy and bar_high >= p.stop):
             fill = (min(p.stop, bar_open) - slip()) if buy else (max(p.stop, bar_open) + slip())
-            close(p, i, fill, p.remaining, stop_reason)
+            close(p, when, fill, p.remaining, stop_reason)
             return True
-        if trailing:
-            assert trail_long is not None and trail_short is not None  # noqa: S101
-            if config.max_hold_bars is not None and i - p.entry_index + 1 >= config.max_hold_bars:
-                close(p, i, c[i] if buy else c[i] + sp, p.remaining, "time")
-                return True
-            # Known at this bar's close, so it applies from the next bar (no lookahead).
-            level = trail_long[i] if buy else trail_short[i] + sp
-            if not np.isnan(level):
-                p.stop = max(p.stop, level) if buy else min(p.stop, level)
-            return False
         tp, tp_reason = target(p)
         if (buy and bar_high >= tp) or (not buy and bar_low <= tp):
             part = _round_lots(p.remaining * config.partial_fraction)
@@ -273,21 +295,64 @@ def run_backtest(
                 and p.remaining - part >= LOT_STEP - 1e-9
             )
             if splittable:
-                close(p, i, tp, part, "tp1")
+                close(p, when, tp, part, "tp1")
                 p.stage = 1
-                p.stop = p.trade.entry_price  # break-even, effective from the next bar
+                # Break-even from the next bar, unless a profit is already locked above it.
+                entry = p.trade.entry_price
+                p.stop = max(p.stop, entry) if buy else min(p.stop, entry)
                 tp2, _ = target(p)
                 if (buy and bar_high >= tp2) or (not buy and bar_low <= tp2):
-                    close(p, i, tp2, p.remaining, "tp2")
+                    close(p, when, tp2, p.remaining, "tp2")
                     return True
                 return False
-            close(p, i, tp, p.remaining, tp_reason)
+            close(p, when, tp, p.remaining, tp_reason)
+            return True
+        if lock is not None:
+            # Known at this bar's close, so the new stop applies from the next bar.
+            entry = p.trade.entry_price
+            p.stop = tightened(
+                p.stop,
+                entry,
+                buy,
+                lock,
+                abs(entry - p.trade.stop_loss),
+                bar_high if buy else bar_low,
+            )
+        return False
+
+    def step(p: _Position, i: int) -> bool:
+        """Process bar i for an open position. Returns True when fully closed."""
+        buy = p.trade.direction == "BUY"
+        sp = spreads[i]
+        if trailing:
+            assert trail_long is not None and trail_short is not None  # noqa: S101
+            bar_open, bar_high, bar_low = (
+                (o[i], h[i], lo_[i]) if buy else (o[i] + sp, h[i] + sp, lo_[i] + sp)
+            )
+            if (buy and bar_low <= p.stop) or (not buy and bar_high >= p.stop):
+                reason = "trail" if p.stop != p.trade.stop_loss else "sl"
+                fill = (min(p.stop, bar_open) - slip()) if buy else (max(p.stop, bar_open) + slip())
+                close(p, times[i], fill, p.remaining, reason)
+                return True
+            if config.max_hold_bars is not None and i - p.entry_index + 1 >= config.max_hold_bars:
+                close(p, times[i], c[i] if buy else c[i] + sp, p.remaining, "time")
+                return True
+            # Known at this bar's close, so it applies from the next bar (no lookahead).
+            level = trail_long[i] if buy else trail_short[i] + sp
+            if not np.isnan(level):
+                p.stop = max(p.stop, level) if buy else min(p.stop, level)
+            return False
+        if sub_start is not None and sub_end is not None and sub_end[i] > sub_start[i]:
+            for j in range(int(sub_start[i]), int(sub_end[i])):
+                if on_bar(p, m_times[j], mo[j], mh[j], ml[j], m_spreads[j]):
+                    return True
+        elif on_bar(p, times[i], o[i], h[i], lo_[i], sp):
             return True
         held = i - p.entry_index + 1
         if (config.max_hold_bars is not None and held >= config.max_hold_bars) or (
             config.time_stop_bars is not None and p.stage == 0 and held >= config.time_stop_bars
         ):
-            close(p, i, c[i] if buy else c[i] + sp, p.remaining, "time")
+            close(p, times[i], c[i] if buy else c[i] + sp, p.remaining, "time")
             return True
         return False
 
@@ -343,7 +408,10 @@ def run_backtest(
                 else:
                     pos = open_position(vote, i)
                     if pos is not None and day_of is not None:
-                        day_stats[int(day_of[pos.entry_index])][0] += 1
+                        # The entry bar can open the next trading day (a signal on the day's
+                        # last bar, e.g. a strategy trading through the 17:00 NY rollover).
+                        day = int(day_of[pos.entry_index])
+                        day_stats.setdefault(day, [0, 0, 0.0, equity])[0] += 1
             i += 1
             continue
         if step(pos, i):
@@ -359,7 +427,7 @@ def run_backtest(
     if pos is not None:
         last = hi - 1
         price = c[last] if pos.trade.direction == "BUY" else c[last] + spreads[last]
-        close(pos, last, price, pos.remaining, "end")
+        close(pos, times[last], price, pos.remaining, "end")
         trades.append(pos.trade)
         equity += pos.trade.pnl
         curve_t.append(times[last])

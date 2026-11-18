@@ -24,6 +24,8 @@ STRATEGY = {
     "rsi_divergence": "دايفرجنس RSI",
 }
 REASON = {
+    "manual": "صفقة من تحليل Claude",
+    "pending_order": "أمر {type} معلق",
     "ai_review": "مراجعة الذكاء الاصطناعي (ثقة {confidence}): {summary}",
     "ai_pending": "اقتراح بانتظار مراجعة الذكاء الاصطناعي",
     "trend_sideways": "سوق عرضي على {tf}",
@@ -67,6 +69,11 @@ REJECT = {
     "RISK_BELOW_MIN_LOT": "الحساب أصغر من أدنى لوت",
     "RISK_NO_EQUITY": "لا يوجد رصيد كافٍ",
     "FILTER_SESSION": "خارج أوقات التداول المحددة",
+    "PROP_DAILY_LIMIT": "الحساب الممول: بلوغ حد الخسارة اليومي",
+    "PROP_TOTAL_LIMIT": "الحساب الممول: بلوغ الحد الأقصى للخسارة",
+    "PROP_NO_STOP": "الحساب الممول: صفقة مفتوحة بلا وقف خسارة",
+    "PROP_CONSISTENCY": "الحساب الممول: بلوغ سقف ربح اليوم (درجة الاتساق)",
+    "PROP_TARGET_REACHED": "الحساب الممول: تحقق هدف الربح لهذه المرحلة",
 }
 SESSION = {"asia": "آسيا", "london": "لندن", "new_york": "نيويورك"}
 SIDE = {"high": "القمة", "low": "القاع", "bullish": "صاعد", "bearish": "هابط"}
@@ -211,7 +218,15 @@ def execution_result_message(data: dict[str, Any]) -> str:
 def execution_closed_message(ex: dict[str, Any]) -> str:
     pnl = ex.get("pnl") or 0.0
     icon = "✅" if pnl > 0 else ("➖" if pnl == 0 else "❌")
-    reason = {"broker": "الوسيط (وقف/هدف)", "manual": "يدوي", "kill_switch": "إيقاف الطوارئ"}
+    reason = {
+        "broker": "الوسيط (وقف/هدف)",
+        "manual": "يدوي",
+        "kill_switch": "إيقاف الطوارئ",
+        "ai_exit": "الذكاء الاصطناعي (سبب الدخول انتهى)",
+        "timeout": "انتهاء المدة (لم تصل للهدف الأول)",
+        "prop_limit": "حد الحساب الممول",
+        "prop_target": "هدف المرحلة",
+    }
     why = reason.get(ex.get("close_reason") or "", ex.get("close_reason") or "")
     return (
         f"{icon} <b>أُغلقت الصفقة #{e(str(ex.get('ticket')))}</b> · {e(why)}\n"
@@ -221,6 +236,10 @@ def execution_closed_message(ex: dict[str, Any]) -> str:
 
 def daily_report_message(r: dict[str, Any]) -> str:
     return f"🗞 <b>تقرير الذهب الصباحي — {e(r.get('day', ''))}</b>\n\n{e(r.get('text', ''))}"
+
+
+def learning_report_message(r: dict[str, Any]) -> str:
+    return f"🧠 <b>تقرير التعلّم الأسبوعي — السكالبينغ الذكي</b>\n\n{e(r.get('text', ''))}"
 
 
 def status_message(

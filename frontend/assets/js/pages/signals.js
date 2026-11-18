@@ -11,6 +11,7 @@ import {
   formatNumber,
   formatPercent,
   formatPrice,
+  zonedDayStart,
 } from '../core/format.js';
 import { hasKey, t } from '../core/i18n.js';
 import { directionLabel, rMultiple, statusBadge, strategyName, timeAgo } from '../core/ui.js';
@@ -24,10 +25,24 @@ const form = $('[data-filters]');
 const table = $('[data-table]');
 const drawer = $('[data-drawer]');
 
-const STATUSES = ['active', 'rejected', 'expired', 'cancelled', 'executed', 'closed'];
-const STRATEGIES = ['london_breakout', 'trend_pullback', 'sr_bounce', 'rsi_divergence'];
+// Every status a signal can have (app.models.signals.SIGNAL_STATUSES, but the transient
+// "candidate"), in lifecycle order.
+const STATUSES = [
+  'active',
+  'rejected',
+  'expired',
+  'cancelled',
+  'executed',
+  'open',
+  'partially_closed',
+  'closed',
+  'failed',
+];
+// Filled from GET /strategies: every registered strategy, not a fixed list.
+let strategies = [];
 const FILTERS = ['status', 'strategy', 'direction', 'from', 'to'];
 let openId = null;
+let total = 0;
 
 // --- Filters <-> URL -----------------------------------------------------------------------
 
@@ -43,7 +58,10 @@ function renderFilterOptions() {
   );
   form.elements.strategy.replaceChildren(
     option('', t('common.all')),
-    ...STRATEGIES.map((s) => option(s, strategyName(s))),
+    ...strategies
+      .map((s) => [s, strategyName(s)])
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([s, label]) => option(s, label)),
   );
   form.elements.direction.replaceChildren(
     option('', t('common.all')),
@@ -59,6 +77,13 @@ function readFilters() {
 
 function writeFilters(values) {
   for (const k of FILTERS) form.elements[k].value = values[k] ?? '';
+  limitDates();
+}
+
+/** The "to" date can never be before the "from" date (and the reverse). */
+function limitDates() {
+  form.elements.to.min = form.elements.from.value;
+  form.elements.from.max = form.elements.to.value;
 }
 
 function syncUrl() {
@@ -137,6 +162,12 @@ table.columns = [
   { key: 'result_r', labelKey: 'signals.col_result', align: 'end', render: outcomeCell },
 ];
 
+/** The last second of ymd in the user's zone (the API's `to` is inclusive). */
+function lastSecondOf(ymd) {
+  const next = zonedDayStart(ymd, { nextDay: true });
+  return next && new Date(Date.parse(next) - 1000).toISOString();
+}
+
 async function load() {
   const f = readFilters();
   table.state = 'loading';
@@ -146,24 +177,34 @@ async function load() {
         status: f.status,
         strategy: f.strategy,
         direction: f.direction,
-        from: f.from ? `${f.from}T00:00:00Z` : undefined,
-        to: f.to ? `${f.to}T23:59:59Z` : undefined,
+        // Whole days in the user's time zone (Settings), not UTC days.
+        from: f.from ? zonedDayStart(f.from) : undefined,
+        to: f.to ? lastSecondOf(f.to) : undefined,
         limit: 200,
       },
     });
     table.rows = data.items;
-    $('[data-count]').textContent = t('signals.count', { count: data.total });
+    total = data.total;
+    $('[data-count]').textContent = t('signals.count', { count: total });
   } catch {
     table.state = 'error';
   }
 }
 
-form.addEventListener('change', () => {
+form.addEventListener('change', (e) => {
+  // A range typed backwards: move the other end instead of returning nothing.
+  const { from, to } = form.elements;
+  if (from.value && to.value && from.value > to.value) {
+    if (e.target === from) to.value = from.value;
+    else from.value = to.value;
+  }
+  limitDates();
   syncUrl();
   load();
 });
 form.addEventListener('reset', () =>
   setTimeout(() => {
+    limitDates();
     syncUrl();
     load();
   }),
@@ -258,7 +299,13 @@ function details(s, execution = null) {
   parts.push(
     section(
       'signals.explanation',
-      h('p', { class: s.explanation ? '' : 'muted' }, s.explanation ?? t('signals.no_explanation')),
+      h(
+        'p',
+        { class: s.explanation ? '' : 'muted' },
+        // Only active signals get an explanation; a rejected one shows its reason instead.
+        s.explanation ??
+          t(s.status === 'rejected' ? 'signals.no_explanation_rejected' : 'signals.no_explanation'),
+      ),
     ),
   );
   if (s.reasons?.length) {
@@ -497,11 +544,15 @@ document.addEventListener('languagechange', () => {
   renderFilterOptions();
   if (openId) openDetails(openId);
   const count = $('[data-count]');
-  if (table.rows) count.textContent = t('signals.count', { count: table.rows.length });
+  if (table.rows) count.textContent = t('signals.count', { count: total });
 });
 
 // --- Start ---------------------------------------------------------------------------------
 
+strategies = await api
+  .get('/strategies')
+  .then((list) => list.map((s) => s.name))
+  .catch(() => []);
 renderFilterOptions();
 const params = new URLSearchParams(location.search);
 writeFilters(Object.fromEntries(FILTERS.map((k) => [k, params.get(k) ?? ''])));

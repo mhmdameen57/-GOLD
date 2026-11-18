@@ -23,6 +23,7 @@
         <nav class="settings-nav" data-i18n-attr="aria-label:settings.sections">
           <ul role="list">
             <li><a href="#risk" data-i18n="settings.risk"></a></li>
+            <li><a href="#profit-lock" data-i18n="settings.lock"></a></li>
             <li><a href="#hours" data-i18n="settings.hours"></a></li>
             <li><a href="#strategies" data-i18n="settings.strategies"></a></li>
             <li><a href="#notifications" data-i18n="settings.notifications"></a></li>
@@ -39,6 +40,112 @@
             <p class="banner banner-warning" role="status" data-locked hidden></p>
             <form class="settings-form" data-risk-form novalidate>
               <div class="settings-grid" data-risk-fields></div>
+              <p class="form-error" role="alert" data-error hidden></p>
+              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+            </form>
+          </section>
+
+          <section class="card" id="profit-lock" aria-labelledby="lock-title">
+            <h2 class="card-title" id="lock-title" data-i18n="settings.lock"></h2>
+            <p class="muted text-sm" data-i18n="settings.lock_hint"></p>
+            <form class="settings-form" data-lock-form novalidate>
+              <fieldset class="stack-sm">
+                <legend class="visually-hidden" data-i18n="settings.lock"></legend>
+                <label class="checkbox"
+                  ><input type="radio" name="profit_lock_mode" value="strategy" /><span
+                    data-i18n="settings.lock_strategy"
+                  ></span
+                ></label>
+                <label class="checkbox"
+                  ><input type="radio" name="profit_lock_mode" value="pips" /><span
+                    data-i18n="settings.lock_pips_mode"
+                  ></span
+                ></label>
+                <label class="checkbox"
+                  ><input type="radio" name="profit_lock_mode" value="off" /><span data-i18n="settings.lock_off"></span
+                ></label>
+              </fieldset>
+              <div class="stack-sm" data-lock-pips>
+                <h3 class="text-sm" data-i18n="settings.lock_level1"></h3>
+                <div class="settings-grid">
+                  <div class="field">
+                    <label for="s-lock-trigger" data-i18n="settings.lock_trigger"></label>
+                    <input
+                      id="s-lock-trigger"
+                      class="input num"
+                      type="number"
+                      name="profit_lock_trigger_pips"
+                      min="1"
+                      max="10000"
+                      step="1"
+                      inputmode="decimal"
+                      aria-describedby="s-lock-trigger-hint s-lock-trigger-error"
+                    />
+                    <p class="field-hint" id="s-lock-trigger-hint" data-usd="profit_lock_trigger_pips"></p>
+                    <p class="field-error" id="s-lock-trigger-error" hidden></p>
+                  </div>
+                  <div class="field">
+                    <label for="s-lock-amount" data-i18n="settings.lock_amount"></label>
+                    <input
+                      id="s-lock-amount"
+                      class="input num"
+                      type="number"
+                      name="profit_lock_pips"
+                      min="0"
+                      max="10000"
+                      step="1"
+                      inputmode="decimal"
+                      aria-describedby="s-lock-amount-hint s-lock-amount-error"
+                    />
+                    <p class="field-hint" id="s-lock-amount-hint" data-usd="profit_lock_pips"></p>
+                    <p class="field-error" id="s-lock-amount-error" hidden></p>
+                  </div>
+                </div>
+                <label class="checkbox"
+                  ><input type="checkbox" name="lock2_on" /><span data-i18n="settings.lock_level2"></span
+                ></label>
+                <div class="settings-grid" data-lock2>
+                  <div class="field">
+                    <label for="s-lock2-trigger" data-i18n="settings.lock_trigger"></label>
+                    <input
+                      id="s-lock2-trigger"
+                      class="input num"
+                      type="number"
+                      name="profit_lock2_trigger_pips"
+                      min="1"
+                      max="10000"
+                      step="1"
+                      inputmode="decimal"
+                      aria-describedby="s-lock2-trigger-hint s-lock2-trigger-error"
+                    />
+                    <p class="field-hint" id="s-lock2-trigger-hint" data-usd="profit_lock2_trigger_pips"></p>
+                    <p class="field-error" id="s-lock2-trigger-error" hidden></p>
+                  </div>
+                  <div class="field">
+                    <label for="s-lock2-amount" data-i18n="settings.lock_amount"></label>
+                    <input
+                      id="s-lock2-amount"
+                      class="input num"
+                      type="number"
+                      name="profit_lock2_pips"
+                      min="0"
+                      max="10000"
+                      step="1"
+                      inputmode="decimal"
+                      aria-describedby="s-lock2-amount-hint s-lock2-amount-error"
+                    />
+                    <p class="field-hint" id="s-lock2-amount-hint" data-usd="profit_lock2_pips"></p>
+                    <p class="field-error" id="s-lock2-amount-error" hidden></p>
+                  </div>
+                </div>
+                <label class="checkbox"
+                  ><input type="checkbox" name="profit_lock_trail" aria-describedby="s-lock-trail-hint" /><span
+                    data-i18n="settings.lock_trail"
+                  ></span
+                ></label>
+                <p class="field-hint" id="s-lock-trail-hint" data-trail-hint></p>
+              </div>
+              <p class="banner banner-info" role="status" data-lock-summary></p>
               <p class="form-error" role="alert" data-error hidden></p>
               <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
             </form>

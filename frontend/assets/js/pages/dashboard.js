@@ -14,7 +14,7 @@ import { t } from '../core/i18n.js';
 import { tradeResult } from '../core/pnl.js';
 import { load, save } from '../core/storage.js';
 import { store } from '../core/store.js';
-import { directionLabel, money, setBanner, strategyName } from '../core/ui.js';
+import { directionLabel, money, setBanner, setModeBanner, strategyName } from '../core/ui.js';
 
 const { socket } = await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -190,9 +190,57 @@ async function loadMarket() {
 
 // --- Account tiles ------------------------------------------------------------------------
 
+// Paper until the execution worker is connected to a broker; then the tiles show that account.
+function renderMode(a) {
+  setModeBanner($('[data-mode-banner]'), a.mode, a.broker_account);
+}
+
+/** Funded-account limits as the execution worker measured them (app.risk.prop). */
+function renderProp(p) {
+  $('[data-prop]').hidden = !p;
+  if (!p) return;
+  const loss = (name, used, limit, cap) => {
+    tile(name).setAttribute('value', formatMoney(used));
+    tile(name).setAttribute('tone', used > 0 ? 'negative' : '');
+    tile(name).setAttribute(
+      'hint',
+      t('dashboard.prop_limit_hint', { limit: formatMoney(limit), cap: formatMoney(cap) }),
+    );
+  };
+  loss('prop-daily', p.daily_loss, p.daily_limit, p.daily_cap);
+  loss('prop-total', p.total_loss, p.total_limit, p.total_cap);
+  const profit = tile('prop-profit');
+  profit.setAttribute('value', formatMoney(p.profit, { sign: true }));
+  profit.setAttribute('tone', p.profit >= 0 ? 'positive' : 'negative');
+  profit.setAttribute(
+    'hint',
+    p.day_profit_cap !== null
+      ? t('dashboard.prop_day_cap_hint', {
+          used: formatMoney(p.day_profit, { sign: true }),
+          cap: formatMoney(p.day_profit_cap),
+        })
+      : p.profit_target
+        ? t('dashboard.prop_target_hint', { target: formatMoney(p.profit_target) })
+        : t('dashboard.prop_no_target'),
+  );
+  const days = tile('prop-days');
+  days.setAttribute(
+    'value',
+    p.min_trading_days ? `${p.trading_days} / ${p.min_trading_days}` : String(p.trading_days),
+  );
+  days.setAttribute(
+    'hint',
+    p.min_trading_days
+      ? t('dashboard.prop_days_min', { min: p.min_trading_days })
+      : t('dashboard.prop_days_hint'),
+  );
+}
+
 function renderAccount() {
   if (!account) return;
   const a = account;
+  renderMode(a);
+  renderProp(a.prop);
   tile('balance').setAttribute('value', formatMoney(a.balance));
   tile('balance').setAttribute('hint', t('dashboard.equity', { value: formatMoney(a.equity) }));
   const today = tile('today');

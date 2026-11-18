@@ -20,7 +20,7 @@ from typing import Any
 import pandas as pd
 import structlog
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -35,8 +35,8 @@ from app.data.types import TF_DELTA, Timeframe, as_utc
 from app.models.market import EconomicEvent
 from app.models.signals import Signal
 from app.risk.kill_switch import is_active as kill_switch_active
-from app.risk.limits import check_signal
-from app.signals.account import paper_snapshot
+from app.risk.limits import check_signal, trading_day_start
+from app.signals.account import PAPER_STATUSES, paper_snapshot
 from app.signals.aggregator import Decision, WeightedVote, aggregate
 from app.signals.config import load_configs, load_settings, risk_settings
 from app.signals.filters import NewsEvent, news_filter, session_filter, spread_filter
@@ -132,8 +132,17 @@ class SignalEngine:
                 if (v := _vote_on_bar(s, frames, bar)) is not None
             ]
             evaluated = [s.name for s, _ in strategies]
+            votes = [
+                wv for wv in votes if not await self._held_back(session, wv.strategy, close_time)
+            ]
             votes = await self._ai_review(
-                session, votes, frames, timeframe, close_time, {s.name: s for s, _ in strategies}
+                session,
+                votes,
+                frames,
+                timeframe,
+                close_time,
+                {s.name: s for s, _ in strategies},
+                float(settings.min_risk_reward),
             )
             # Always recorded on the signal; it moves confidence only when enabled (P6-T05).
             macro = await macro_score(session, close_time)
@@ -142,9 +151,11 @@ class SignalEngine:
             if decision is None:
                 return EngineResult(None, evaluated, (time.perf_counter() - t0) * 1000)
 
+            # Actionable for `ttl` entry bars from the close: with ttl - 1, a 1-bar strategy's
+            # signal expired on the M1 close that created it, before it could be executed.
             ttl = max(REGISTRY[v.strategy].ttl_bars for v in decision.votes)
             signal = self._new_signal(
-                decision, timeframe, candle_time, close_time + TF_DELTA[timeframe] * (ttl - 1)
+                decision, timeframe, candle_time, close_time + TF_DELTA[timeframe] * ttl
             )
             signal.macro_score = round(macro, 3)
 
@@ -220,6 +231,41 @@ class SignalEngine:
         )
         return EngineResult(data, evaluated, elapsed)
 
+    async def _held_back(self, session: AsyncSession, name: str, at: datetime) -> str | None:
+        """Why the strategy may not add a signal now (its live guards), or None."""
+        cls = REGISTRY[name]
+        per_day = cls.engine_overrides.get("max_trades_per_day")
+        if cls.max_open_signals is None and not cls.loss_cooldown_bars and per_day is None:
+            return None
+        mine = (
+            Signal.symbol == self.symbol,
+            Signal.strategy == name,
+            Signal.status.in_(PAPER_STATUSES),
+        )
+        reason = None
+        if cls.max_open_signals is not None:
+            running = await session.scalar(
+                select(func.count()).where(*mine, Signal.outcome == "pending")
+            )
+            if (running or 0) >= cls.max_open_signals:
+                reason = "STRATEGY_OPEN"
+        if reason is None and cls.loss_cooldown_bars:
+            last_stop = await session.scalar(
+                select(func.max(Signal.outcome_at)).where(*mine, Signal.outcome == "sl")
+            )
+            pause = TF_DELTA[cls.timeframe] * cls.loss_cooldown_bars
+            if last_stop is not None and at - as_utc(last_stop) < pause:
+                reason = "STRATEGY_COOLDOWN"
+        if reason is None and per_day is not None:
+            today = await session.scalar(
+                select(func.count()).where(*mine, Signal.candle_time >= trading_day_start(at))
+            )
+            if (today or 0) >= per_day:
+                reason = "STRATEGY_DAILY_CAP"
+        if reason:
+            log.info("strategy_held_back", strategy=name, reason=reason)
+        return reason
+
     async def _ai_review(
         self,
         session: AsyncSession,
@@ -228,6 +274,7 @@ class SignalEngine:
         timeframe: Timeframe,
         at: datetime,
         instances: dict[str, Strategy],
+        min_rr: float = 0.0,
     ) -> list[WeightedVote]:
         """Proposals from `needs_ai` strategies become votes only when the model approves."""
         out: list[WeightedVote] = []
@@ -250,6 +297,10 @@ class SignalEngine:
                 at,
                 max_cost_r=getattr(p, "max_cost_r", 0.15),
                 assumed_spread=getattr(p, "assumed_spread", 0.35),
+                strategy=wv.strategy,
+                # Partial exits are judged on the blend of both targets (signal_risk_reward).
+                min_rr=min_rr if cls.engine_overrides.get("exit_mode") == "partial" else 0.0,
+                partial_fraction=float(cls.engine_overrides.get("partial_fraction", 0.5)),
             )
             if reviewed is not None:
                 out.append(WeightedVote(wv.strategy, wv.weight, reviewed))

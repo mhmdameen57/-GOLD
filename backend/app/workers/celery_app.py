@@ -32,6 +32,11 @@ celery_app.conf.update(
         # AI layer (P6): news sentiment, and the daily report check (sent once per local day).
         "ai-sentiment-10m": {"task": "ai.sentiment", "schedule": 600.0},
         "ai-daily-report-10m": {"task": "ai.daily_report", "schedule": 600.0},
+        # What the AI strategy's results teach (app.ai.learning): Sunday 06:00 UTC.
+        "ai-learning-weekly": {
+            "task": "ai.learning_report",
+            "schedule": crontab(day_of_week="sun", hour=6, minute=0),
+        },
     },
 )
 

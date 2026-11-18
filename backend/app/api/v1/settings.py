@@ -18,6 +18,7 @@ from app.core.audit import audit
 from app.core.errors import AppError
 from app.models.signals import EngineSettings
 from app.models.user import UserSettings
+from app.risk.profit_lock import PIP, LockMode, check_levels
 from app.risk.sizing import MAX_RISK_PERCENT
 from app.signals.config import load_settings
 
@@ -35,7 +36,14 @@ ENGINE_FIELDS = (
     "account_balance",
     "allowed_sessions",
     "execution_mode",  # one broker account per deployment (P5)
+    "profit_lock_mode",  # app.risk.profit_lock
+    "profit_lock_trigger_pips",
+    "profit_lock_pips",
+    "profit_lock2_trigger_pips",  # null = no second level
+    "profit_lock2_pips",
+    "profit_lock_trail",
 )
+NULLABLE_FIELDS = ("profit_lock2_trigger_pips", "profit_lock2_pips")
 USER_FIELDS = ("language", "theme", "timezone")
 
 
@@ -52,6 +60,12 @@ class SettingsUpdate(BaseModel):
     account_balance: Decimal | None = Field(None, gt=0, le=Decimal("100000000"), decimal_places=2)
     allowed_sessions: list[SessionName] | None = Field(None, min_length=1)
     execution_mode: Literal["signals_only", "semi_auto", "auto"] | None = None
+    profit_lock_mode: LockMode | None = None
+    profit_lock_trigger_pips: float | None = Field(None, gt=0, le=10_000)
+    profit_lock_pips: float | None = Field(None, ge=0, le=10_000)
+    profit_lock2_trigger_pips: float | None = Field(None, gt=0, le=10_000)
+    profit_lock2_pips: float | None = Field(None, ge=0, le=10_000)
+    profit_lock_trail: bool | None = None
     language: Literal["ar", "en"] | None = None
     theme: Literal["system", "light", "dark"] | None = None
     timezone: str | None = Field(None, max_length=64)
@@ -79,6 +93,13 @@ def _view(engine: EngineSettings, prefs: UserSettings, can_edit_risk: bool) -> d
         "account_balance": float(engine.account_balance),
         "allowed_sessions": [s for s in engine.allowed_sessions.split(",") if s],
         "execution_mode": engine.execution_mode,
+        "profit_lock_mode": engine.profit_lock_mode,
+        "profit_lock_trigger_pips": engine.profit_lock_trigger_pips,
+        "profit_lock_pips": engine.profit_lock_pips,
+        "profit_lock2_trigger_pips": engine.profit_lock2_trigger_pips,
+        "profit_lock2_pips": engine.profit_lock2_pips,
+        "profit_lock_trail": engine.profit_lock_trail,
+        "pip_size": PIP,
         "language": prefs.language,
         "theme": prefs.theme,
         "timezone": prefs.timezone,
@@ -110,7 +131,7 @@ async def put_settings_doc(
     body: SettingsUpdate, session: Session, redis: RedisDep, user: CurrentUser
 ) -> dict[str, Any]:
     changes = body.model_dump(exclude_unset=True)
-    if any(changes.get(k) is None and k in changes for k in changes):
+    if any(v is None and k not in NULLABLE_FIELDS for k, v in changes.items()):
         raise AppError("VALIDATION_ERROR", "fields cannot be null", 422)
     engine = await load_settings(session)
     prefs = await _prefs(session, user)
@@ -135,6 +156,14 @@ async def put_settings_doc(
         raise AppError(
             "LIMITS_INCONSISTENT", "The weekly loss limit cannot be below the daily one", 422
         )
+    lock = {k: changes.get(k, getattr(engine, k)) for k in ENGINE_FIELDS if "lock" in k}
+    level2 = (lock["profit_lock2_trigger_pips"], lock["profit_lock2_pips"])
+    if (level2[0] is None) != (level2[1] is None):
+        raise AppError("LOCK_INCONSISTENT", "Level 2 needs both its trigger and its lock", 422)
+    levels = [(lock["profit_lock_trigger_pips"], lock["profit_lock_pips"])]
+    problem = check_levels(levels + ([level2] if level2[0] is not None else []))
+    if problem:
+        raise AppError("LOCK_INCONSISTENT", problem, 422)
 
     for key, value in changes.items():
         if key == "allowed_sessions":

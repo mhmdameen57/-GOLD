@@ -158,6 +158,23 @@ const invalid = (message) => ({
   data: { error: { code: 'VALIDATION_ERROR', message, details: {} } },
 });
 
+/** Same as the API: the strategy's own lock in R, the given pips, or none. */
+function lockConfig(config, strat) {
+  const mode = config.profit_lock ?? 'strategy';
+  if (mode === 'pips') {
+    return {
+      lock_levels: config.lock_levels ?? [[200, 100]],
+      lock_unit: 'pips',
+      lock_trail: Boolean(config.lock_trail),
+    };
+  }
+  if (mode === 'strategy' && strat.profit_lock) {
+    const { levels, unit, trail } = strat.profit_lock;
+    return { lock_levels: levels, lock_unit: unit, lock_trail: trail };
+  }
+  return { lock_levels: null, lock_unit: 'R', lock_trail: false };
+}
+
 export function createRun(body, strategies) {
   const strat = strategies.find((s) => s.name === body?.strategy);
   if (!strat) return invalid(`unknown strategy ${body?.strategy}`);
@@ -194,6 +211,7 @@ export function createRun(body, strategies) {
       exit_mode: body.config?.exit_mode ?? 'partial',
       partial_fraction: 0.5,
       max_hold_bars: null,
+      ...lockConfig(body.config ?? {}, strat),
     },
   };
   runs.set(run.id, run);

@@ -66,6 +66,7 @@
   },
   "macro_score": 0.18,
   "data_stale": false,
+  "data_gap": null,
   "broker_connected": false,
   "macro": {
     "score": 0.18,

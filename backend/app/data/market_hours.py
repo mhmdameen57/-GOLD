@@ -10,7 +10,7 @@ DST switches happen at 02:00 NY on Sundays, while the market is closed, so bucke
 straddles a transition during trading.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -55,6 +55,11 @@ def market_open_mask(index: pd.DatetimeIndex) -> "np.ndarray[Any, np.dtype[np.bo
 def to_server_wall(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
     """UTC index → naive "server time" wall clock (NY + 7h)."""
     return index.tz_convert(NEW_YORK).tz_localize(None) + SERVER_OFFSET
+
+
+def server_date(t: datetime) -> date:
+    """The broker day containing the aware time `t` (server wall clock, NY + 7h)."""
+    return (t.astimezone(NEW_YORK).replace(tzinfo=None) + SERVER_OFFSET).date()
 
 
 def server_wall_to_utc(wall: datetime) -> datetime:

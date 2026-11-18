@@ -1,6 +1,7 @@
 """MetaTrader 5 execution adapter (P5-T02, ADR 001). Windows, next to a running terminal.
 
-- Orders are market deals with SL (and TP) in the same request (FR-EXE-03).
+- Orders are market deals with SL (and TP) in the same request (FR-EXE-03), or LIMIT/STOP
+  orders left resting with their SL/TP; in hedging mode the position keeps the order's ticket.
 - Every order carries MAGIC and a comment "g:<signal id prefix>", so reconciliation can find
   our positions and ignore the ones the user opened by hand.
 - MT5 return codes are mapped to app.execution.base.CODES; a missing result (None) is UNKNOWN,
@@ -12,7 +13,7 @@
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import partial
 from typing import Any
@@ -23,11 +24,13 @@ from app.execution.base import (
     BrokerAccount,
     BrokerError,
     BrokerExecution,
+    BrokerOrder,
     BrokerPosition,
     OrderRequest,
     OrderResult,
     Quote,
 )
+from app.risk.sizing import SymbolSpec
 
 log = structlog.get_logger()
 
@@ -56,6 +59,18 @@ RETCODES: dict[int, str] = {
     10031: "BROKER_DISCONNECTED",
 }
 DONE = (10008, 10009, 10010)  # placed, done, done partially
+NO_CHANGES = 10025  # a modification that sets the levels the position already has
+UNSUPPORTED_FILLING = 10030
+SYMBOL_EXPIRATION_SPECIFIED = 4  # symbol_info.expiration_mode flag: an order may carry a date
+
+
+def server_epoch(t: datetime) -> int:
+    """An aware time as the server's wall clock written as epoch seconds (NY + 7h), the way
+    MT5 reads an order's expiration."""
+    from app.data.market_hours import NEW_YORK, SERVER_OFFSET
+
+    wall = t.astimezone(NEW_YORK).replace(tzinfo=None) + SERVER_OFFSET
+    return int(wall.replace(tzinfo=UTC).timestamp())
 
 
 def reference_of(signal_id: str) -> str:
@@ -89,8 +104,11 @@ class MT5Broker(BrokerExecution):
         return self._mt5
 
     async def _call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        # No empty **kwargs: the executor would pass them on, and order_send then takes its
+        # request for a stray positional ("Unnamed arguments not allowed") and sends nothing.
+        call = partial(fn, *args, **kwargs) if kwargs else (lambda: fn(*args))
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._executor, partial(fn, *args, **kwargs))
+        return await loop.run_in_executor(self._executor, call)
 
     def _fail(self, code: str, what: str) -> BrokerError:
         return BrokerError(code, f"{what}: {self.mt5.last_error()}")
@@ -169,6 +187,8 @@ class MT5Broker(BrokerExecution):
     async def place_order(self, req: OrderRequest) -> OrderResult:
         if req.stop_loss is None or req.stop_loss <= 0:
             raise BrokerError("INVALID_STOPS", "every order must carry a stop loss")
+        if req.kind != "MARKET":
+            return await self._place_pending(req)
         mt5 = self.mt5
         info = await self._call(mt5.symbol_info, req.symbol)
         q = await self.quote(req.symbol)
@@ -197,6 +217,84 @@ class MT5Broker(BrokerExecution):
             {"retcode": int(result.retcode), "deal": int(result.deal), "request": request},
         )
 
+    async def _place_pending(self, req: OrderRequest) -> OrderResult:
+        mt5 = self.mt5
+        if req.price is None:
+            raise BrokerError("REJECTED", f"a {req.kind} order needs a price")
+        info = await self._call(mt5.symbol_info, req.symbol)
+        if info is None:
+            raise self._fail("REJECTED", f"unknown symbol {req.symbol}")
+        types = {
+            ("BUY", "LIMIT"): mt5.ORDER_TYPE_BUY_LIMIT,
+            ("SELL", "LIMIT"): mt5.ORDER_TYPE_SELL_LIMIT,
+            ("BUY", "STOP"): mt5.ORDER_TYPE_BUY_STOP,
+            ("SELL", "STOP"): mt5.ORDER_TYPE_SELL_STOP,
+        }
+        digits = int(info.digits)
+        request: dict[str, Any] = {
+            "action": mt5.TRADE_ACTION_PENDING,
+            "symbol": req.symbol,
+            "volume": float(req.lots),
+            "type": types[(req.side, req.kind)],
+            "price": round(float(req.price), digits),
+            "sl": round(float(req.stop_loss), digits),
+            "tp": round(float(req.take_profit), digits) if req.take_profit is not None else 0.0,
+            "magic": MAGIC,
+            "comment": req.reference,
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": await self._filling(req.symbol),
+        }
+        # The broker expires it on its own (even while this machine sleeps) where the symbol
+        # allows a date; otherwise it stays GTC and the monitor removes it on time.
+        if req.expires_at is not None and int(info.expiration_mode) & SYMBOL_EXPIRATION_SPECIFIED:
+            request |= {
+                "type_time": mt5.ORDER_TIME_SPECIFIED,
+                "expiration": server_epoch(req.expires_at),
+            }
+        try:
+            result = await self._send(request)
+        except BrokerError as exc:
+            # Some servers take only RETURN for resting orders.
+            if exc.details.get("retcode") != UNSUPPORTED_FILLING:
+                raise
+            request["type_filling"] = mt5.ORDER_FILLING_RETURN
+            result = await self._send(request)
+        ticket = str(result.order)
+        log.info("mt5_pending_placed", ticket=ticket, side=req.side, kind=req.kind)
+        return OrderResult(
+            ticket,
+            Decimal(str(request["price"])),
+            req.lots,
+            {"retcode": int(result.retcode), "request": request},
+        )
+
+    async def pending_orders(self, symbol: str) -> list[BrokerOrder]:
+        mt5 = self.mt5
+        found = await self._call(mt5.orders_get, symbol=symbol)
+        if found is None:
+            raise self._fail("BROKER_DISCONNECTED", "orders_get failed")
+        kinds = {
+            mt5.ORDER_TYPE_BUY_LIMIT: ("BUY", "LIMIT"),
+            mt5.ORDER_TYPE_SELL_LIMIT: ("SELL", "LIMIT"),
+            mt5.ORDER_TYPE_BUY_STOP: ("BUY", "STOP"),
+            mt5.ORDER_TYPE_SELL_STOP: ("SELL", "STOP"),
+        }
+        return [
+            BrokerOrder(
+                ticket=str(o.ticket),
+                side=kinds[o.type][0],  # type: ignore[arg-type]
+                kind=kinds[o.type][1],  # type: ignore[arg-type]
+                price=Decimal(str(o.price_open)),
+                lots=Decimal(str(o.volume_current)),
+                reference=str(o.comment),
+            )
+            for o in found
+            if int(o.magic) == MAGIC and o.type in kinds
+        ]
+
+    async def cancel_order(self, ticket: str) -> None:
+        await self._send({"action": self.mt5.TRADE_ACTION_REMOVE, "order": int(ticket)})
+
     async def _position(self, ticket: str) -> Any:
         found = await self._call(self.mt5.positions_get, ticket=int(ticket))
         if not found:
@@ -205,16 +303,22 @@ class MT5Broker(BrokerExecution):
 
     async def modify(self, ticket: str, stop_loss: Decimal, take_profit: Decimal | None) -> None:
         p = await self._position(ticket)
-        await self._send(
-            {
-                "action": self.mt5.TRADE_ACTION_SLTP,
-                "symbol": p.symbol,
-                "position": int(ticket),
-                "sl": float(stop_loss),
-                "tp": float(take_profit) if take_profit is not None else 0.0,
-                "magic": MAGIC,
-            }
-        )
+        try:
+            await self._send(
+                {
+                    "action": self.mt5.TRADE_ACTION_SLTP,
+                    "symbol": p.symbol,
+                    "position": int(ticket),
+                    "sl": float(stop_loss),
+                    "tp": float(take_profit) if take_profit is not None else 0.0,
+                    "magic": MAGIC,
+                }
+            )
+        except BrokerError as exc:
+            # The position already has these levels: nothing to do. Raising here would take
+            # the whole worker down (the monitor treats a BrokerError as a lost connection).
+            if exc.details.get("retcode") != NO_CHANGES:
+                raise
 
     async def close(self, ticket: str, lots: Decimal | None = None) -> OrderResult:
         mt5 = self.mt5
@@ -261,14 +365,145 @@ class MT5Broker(BrokerExecution):
         ]
 
     async def realized_pnl(self, ticket: str) -> Decimal | None:
-        deals = await self._call(self.mt5.history_deals_get, position=int(ticket))
+        """None until the position is closed in the history: the deals that closed volume add up
+        to the volume that opened it. Right after a stop-out the closing deal can lag; summing
+        what is there then gave 0 (only the entry) or only the TP1 half, which was stored as the
+        final P/L and hid the loss from the daily limit."""
+        mt5 = self.mt5
+        deals = await self._call(mt5.history_deals_get, position=int(ticket))
         if not deals:
             return None
+        entry_in = getattr(mt5, "DEAL_ENTRY_IN", 0)
+        exits = (getattr(mt5, "DEAL_ENTRY_OUT", 1), getattr(mt5, "DEAL_ENTRY_OUT_BY", 3))
+        opened = sum((Decimal(str(d.volume)) for d in deals if d.entry == entry_in), Decimal(0))
+        closed = sum((Decimal(str(d.volume)) for d in deals if d.entry in exits), Decimal(0))
+        if opened <= 0 or closed < opened:
+            return None  # still open, or the closing deal is not in the history yet
         total = sum(
-            Decimal(str(d.profit)) + Decimal(str(d.commission)) + Decimal(str(d.swap))
-            for d in deals
-        ) + Decimal(0)
+            (
+                Decimal(str(d.profit))
+                + Decimal(str(d.commission))
+                + Decimal(str(d.swap))
+                + Decimal(str(getattr(d, "fee", 0)))
+                for d in deals
+            ),
+            Decimal(0),
+        )
         return total.quantize(Decimal("0.01"))
+
+    async def position_traded(self, ticket: str) -> bool:
+        return bool(await self._call(self.mt5.history_deals_get, position=int(ticket)))
+
+    async def symbol_spec(self, symbol: str) -> SymbolSpec:
+        """The broker's lot steps and what one lot is worth per 1.0 of price in the account
+        currency, priced by the terminal itself (order_calc_profit), so a 1 or 10 oz contract or
+        a EUR account is sized right."""
+        mt5 = self.mt5
+        info = await self._call(mt5.symbol_info, symbol)
+        if info is None:
+            raise self._fail("REJECTED", f"unknown symbol {symbol}")
+        q = await self.quote(symbol)
+        value = await self._call(
+            mt5.order_calc_profit, mt5.ORDER_TYPE_BUY, symbol, 1.0, q.ask, q.ask + 1.0
+        )
+        if value is None or value <= 0:
+            raise self._fail("REJECTED", f"cannot price {symbol} in the account currency")
+        default = SymbolSpec()
+        return SymbolSpec(
+            contract_size=Decimal(str(value)).quantize(Decimal("0.000001")),
+            lot_step=Decimal(str(info.volume_step)),
+            min_lot=Decimal(str(info.volume_min)),
+            max_lot=min(Decimal(str(info.volume_max)), default.max_lot),
+        )
+
+    async def exposure(self) -> tuple[Decimal | None, list[str]]:
+        mt5 = self.mt5
+        found = await self._call(mt5.positions_get)
+        if found is None:
+            raise self._fail("BROKER_DISCONNECTED", "positions_get failed")
+        risk: Decimal | None = Decimal(0)
+        for p in found:
+            # The broker prices the move from here to the stop (contract size, account currency).
+            buy = p.type == mt5.POSITION_TYPE_BUY
+            at_stop = (
+                await self._call(
+                    mt5.order_calc_profit,
+                    mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL,
+                    p.symbol,
+                    p.volume,
+                    p.price_current,
+                    p.sl,
+                )
+                if p.sl
+                else None
+            )
+            if at_stop is None or risk is None:
+                risk = None
+                continue
+            risk += max(Decimal(0), -Decimal(str(at_stop)))
+        return risk, [str(p.ticket) for p in found]
+
+    async def external_positions(self) -> list[BrokerPosition]:
+        from app.data.market_hours import server_wall_to_utc
+
+        mt5 = self.mt5
+        found = await self._call(mt5.positions_get)
+        if found is None:
+            raise self._fail("BROKER_DISCONNECTED", "positions_get failed")
+        return [
+            BrokerPosition(
+                ticket=str(p.ticket),
+                symbol=str(p.symbol),
+                side="BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL",
+                lots=Decimal(str(p.volume)),
+                open_price=Decimal(str(p.price_open)),
+                stop_loss=Decimal(str(p.sl)) if p.sl else None,
+                take_profit=Decimal(str(p.tp)) if p.tp else None,
+                profit=Decimal(str(p.profit)) + Decimal(str(p.swap)),
+                reference=str(p.comment),
+                # Position times are the server's wall clock written as epoch seconds.
+                opened_at=server_wall_to_utc(
+                    datetime.fromtimestamp(int(p.time), UTC).replace(tzinfo=None)
+                ),
+            )
+            for p in found
+            if int(p.magic) != MAGIC
+        ]
+
+    async def closed_pnl_since(self, start: datetime) -> Decimal:
+        since = server_epoch(start)  # deal times are the server's wall clock as epoch seconds
+        mt5 = self.mt5
+        deals = await self._call(
+            mt5.history_deals_get, since - 86_400, int(datetime.now(UTC).timestamp()) + 172_800
+        )
+        if deals is None:
+            raise self._fail("BROKER_DISCONNECTED", "history_deals_get failed")
+        total = sum(
+            (
+                Decimal(str(d.profit))
+                + Decimal(str(d.commission))
+                + Decimal(str(d.swap))
+                + Decimal(str(getattr(d, "fee", 0)))
+                for d in deals
+                if d.time >= since and d.type in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL)
+            ),
+            Decimal(0),
+        )
+        return total.quantize(Decimal("0.01"))
+
+    async def trading_days(self) -> set[date]:
+        mt5 = self.mt5
+        deals = await self._call(
+            mt5.history_deals_get, 0, int(datetime.now(UTC).timestamp()) + 172_800
+        )
+        if deals is None:
+            raise self._fail("BROKER_DISCONNECTED", "history_deals_get failed")
+        # Deal times are the server's wall clock written as epoch seconds: the date is the day.
+        return {
+            datetime.fromtimestamp(int(d.time), UTC).date()
+            for d in deals
+            if d.type in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL) and d.entry == mt5.DEAL_ENTRY_IN
+        }
 
     async def shutdown(self) -> None:
         if self._mt5 is not None:

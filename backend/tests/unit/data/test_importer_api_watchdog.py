@@ -9,7 +9,7 @@ from app.data.importer import import_candles, rebuild_timeframes
 from app.data.repository import last_candle_time, load_candles, upsert_candles
 from app.data.sources.base import PriceSource
 from app.data.types import Candle, Timeframe
-from app.data.watchdog import STALE_FLAG, evaluate, last_tick_key, run_watchdog
+from app.data.watchdog import STALE_FLAG, candle_gap, evaluate, last_tick_key, run_watchdog
 from app.db import get_session
 from app.models.market import CandleRow, EconomicEvent
 from tests.unit.data.helpers import dukascopy_day, utc
@@ -206,6 +206,29 @@ async def test_watchdog_sets_flag_and_publishes_once() -> None:
         messages.append(json.loads(m["data"])["type"])
     assert messages == ["data.stale", "data.recovered"]
     await redis.aclose()
+
+
+def _minutes(start: datetime, end: datetime) -> list[datetime]:
+    return [start + timedelta(minutes=i) for i in range(int((end - start).total_seconds() // 60))]
+
+
+def test_candle_gap_finds_the_hours_missed_while_asleep() -> None:
+    start, end = utc(2024, 1, 3, 0), utc(2024, 1, 3, 12)  # Wednesday, market open
+    hole = (utc(2024, 1, 3, 2), utc(2024, 1, 3, 9))
+    stored = [t for t in _minutes(start, end) if not hole[0] <= t < hole[1]]
+    gap = candle_gap(stored, start, end)
+    assert gap == {"from": hole[0].isoformat(), "to": hole[1].isoformat(), "minutes": 7 * 60}
+
+
+def test_candle_gap_ignores_quiet_minutes_and_closures() -> None:
+    start, end = utc(2024, 1, 3, 0), utc(2024, 1, 3, 12)
+    quiet = [t for t in _minutes(start, end) if t.minute % 10 not in (1, 2, 3, 4)]  # 4-min holes
+    assert candle_gap(quiet, start, end) is None
+    saturday = utc(2024, 1, 6, 0)
+    assert candle_gap([], saturday, saturday + timedelta(hours=12)) is None
+    # Wednesday 22:00-23:00 UTC is the daily break (17:00 NY in winter): not a hole.
+    around_break = [t for t in _minutes(utc(2024, 1, 3, 20), utc(2024, 1, 3, 23)) if t.hour != 22]
+    assert candle_gap(around_break, utc(2024, 1, 3, 20), utc(2024, 1, 3, 23)) is None
 
 
 def test_utc_helper_is_aware() -> None:

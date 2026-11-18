@@ -11,6 +11,7 @@ from app.risk.limits import (
     trading_day_start,
     trading_week_start,
 )
+from app.risk.profit_lock import ProfitLock
 from app.signals.aggregator import WeightedVote, aggregate
 from app.signals.filters import NewsEvent, news_filter, spread_filter
 from app.signals.health import rolling_health
@@ -245,6 +246,7 @@ def run(
     tps=(101.5, 103),
     stop=99.0,
     spread=0.0,
+    lock=None,
 ):  # type: ignore[no-untyped-def]
     state = OutcomeState()
     for i, (o, h, lo, c) in enumerate(bars):
@@ -260,6 +262,7 @@ def run(
             lo=lo,
             c=c,
             spread=spread,
+            lock=lock,
         )
         if res:
             return res, state
@@ -275,6 +278,58 @@ def test_outcome_tp1_then_breakeven() -> None:
     res, state = run([(100, 101.6, 99.9, 101.4), (101.4, 101.5, 99.9, 100.1)])
     assert res and res.outcome == "be" and res.result_r == pytest.approx(0.75)
     assert [e["reason"] for e in state.exits] == ["tp1", "be"]
+
+
+BE = {"lock": ProfitLock(((1.25, 0.5),))}
+
+
+def test_outcome_profit_locked_before_tp1() -> None:
+    # +1.3 R without TP1 (1.5 R), then back: the stop locked at +0.5 R closes it
+    res, state = run([(100, 101.3, 99.9, 101.2), (101.2, 101.2, 100.3, 100.4)], **BE)
+    assert res and res.outcome == "be" and res.result_r == pytest.approx(0.5)
+    assert state.exits[0]["price"] == 100.5
+    # the same candles without the rule: still running
+    assert run([(100, 101.3, 99.9, 101.2), (101.2, 101.2, 100.3, 100.4)])[0] is None
+
+
+def test_outcome_tp1_keeps_the_locked_stop() -> None:
+    bars = [(100, 101.3, 99.9, 101.2), (101.2, 101.6, 100.9, 101.4), (101.4, 101.5, 100.4, 100.45)]
+    res, _ = run(bars, **BE)
+    assert res and res.outcome == "be"
+    assert res.result_r == pytest.approx(0.5 * 1.5 + 0.5 * 0.5)  # not back to break-even
+
+
+def test_outcome_profit_lock_short() -> None:
+    bars = [(100, 100.1, 98.7, 98.8), (98.8, 99.6, 98.8, 99.5)]
+    res, _ = run(bars, direction="SELL", tps=(98.5, 97), stop=101.0, **BE)
+    assert res and res.outcome == "be" and res.result_r == pytest.approx(0.5)
+
+
+def test_outcome_profit_lock_in_pips() -> None:
+    # 12 pips ($1.2) in profit → stop to +6 pips ($0.6): +0.6 R on a $1 risk
+    bars = [(100, 101.25, 99.9, 101.2), (101.2, 101.2, 100.5, 100.55)]
+    res, _ = run(bars, lock=ProfitLock(((12, 6),), "pips"))
+    assert res and res.outcome == "be" and res.result_r == pytest.approx(0.6)
+
+
+def test_profit_lock_levels_and_steps() -> None:
+    lock = ProfitLock(((50, 0), (100, 50)), "pips", trail=True)
+    assert [lock.locked(p) for p in (49, 50, 99, 100, 149, 150, 260)] == [
+        None,
+        0,
+        0,
+        50,
+        50,
+        100,
+        200,
+    ]
+    assert ProfitLock(((50, 0), (100, 50)), "pips").locked(400) == 50  # no steps: level 2 only
+    assert ProfitLock(((60, 20),), "pips", trail=True).locked(150) == 100  # 1 level: step 40
+    for bad in [((50, 50),), ((100, 50), (80, 60)), ((50, 20), (100, 10))]:
+        with pytest.raises(ValueError):
+            ProfitLock(bad, "pips")
+    old = ProfitLock.from_dict({"trigger": 400, "amount": 200, "unit": "pips"})  # 1-level format
+    assert old == ProfitLock(((400, 200),), "pips")
 
 
 def test_outcome_tp2_same_bar_and_single_target() -> None:

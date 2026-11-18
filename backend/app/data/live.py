@@ -325,6 +325,21 @@ async def missing_minutes(
     return [c.time for c in broker if c.time not in stored]
 
 
+async def publish_account(source: "MT5Source", redis: Redis, every: float = 60.0) -> None:
+    """Keep the attached account's facts (no credentials) in Redis for the admin page. A
+    failure here is logged and retried; it never stops the price feed."""
+    from app.data.sources.mt5 import ACCOUNT_KEY, ACCOUNT_TTL
+
+    while True:
+        try:
+            snap = await source.account_snapshot()
+            if snap is not None:
+                await redis.set(ACCOUNT_KEY, json.dumps(snap), ex=ACCOUNT_TTL)
+        except Exception as exc:  # informational only: never stop the price feed
+            log.warning("mt5_account_snapshot_failed", error=str(exc))
+        await asyncio.sleep(every)
+
+
 async def run_mt5(symbol: str) -> None:
     """Live MT5 feed with gap filling and automatic reconnection (5 s → 60 s backoff)."""
     from app.config import get_settings
@@ -343,6 +358,7 @@ async def run_mt5(symbol: str) -> None:
         symbol=settings.mt5_symbol,
         path=settings.mt5_path,
         auto_launch=settings.mt5_auto_launch,
+        utc_offset=settings.mt5_server_utc_offset,
     )
     sessions, redis = get_sessionmaker(), get_redis()
     delay = 5.0
@@ -369,7 +385,10 @@ async def run_mt5(symbol: str) -> None:
 
             feed = asyncio.create_task(run(source, builder, config.symbol))
             watcher = asyncio.create_task(guard())
-            done, pending = await asyncio.wait({feed, watcher}, return_when=asyncio.FIRST_COMPLETED)
+            account = asyncio.create_task(publish_account(source, redis))
+            done, pending = await asyncio.wait(
+                {feed, watcher, account}, return_when=asyncio.FIRST_COMPLETED
+            )
             for task in pending:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

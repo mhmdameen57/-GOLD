@@ -65,6 +65,14 @@
       "min_range_atr": 0.3,
       "max_range_atr": 1.5,
       "min_asia_bars": 16
+    },
+    "profit_lock": {
+      "levels": [
+        [1.25, 0.5],
+        [2, 1]
+      ],
+      "unit": "R",
+      "trail": true
     }
   },
   {
@@ -133,6 +141,7 @@
       "sl_buffer_atr": 0.5,
       "min_sl_atr": 0.5,
       "max_sl_atr": 3.0
-    }
+    },
+    "profit_lock": null
   }
 ]

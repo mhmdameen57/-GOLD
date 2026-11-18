@@ -13,7 +13,13 @@ MAX_RISK_PERCENT = Decimal("2")  # hard cap, not configurable (FR-RSK-01)
 
 @dataclass(frozen=True)
 class SymbolSpec:
-    contract_size: Decimal = Decimal("100")  # XAUUSD: 100 oz per lot
+    """The defaults are XAUUSD at 100 oz per lot in a USD account. Live, the broker's own spec
+    replaces them (BrokerExecution.symbol_spec): brokers sell gold in 1, 10 or 100 oz lots and
+    accounts are not always in USD."""
+
+    # Account money one lot gains or loses when the price moves by 1.0: the contract size times
+    # the conversion to the account currency (100 for 100 oz in a USD account).
+    contract_size: Decimal = Decimal("100")
     lot_step: Decimal = Decimal("0.01")
     min_lot: Decimal = Decimal("0.01")
     max_lot: Decimal = Decimal("50")

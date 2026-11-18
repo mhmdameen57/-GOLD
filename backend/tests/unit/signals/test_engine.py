@@ -52,7 +52,8 @@ async def test_approved_signal_is_stored_audited_and_published(sessions, redis, 
     assert sig["entry"] == 2004.0 and sig["take_profits"] == [2010.0, 2016.0]  # 1.5R and 3R
     # Sizing on the paper account: $10,000 × 0.5% = $50 at $4 risk × 100 oz → 0.12 lots.
     assert sig["lots"] == 0.12 and sig["risk_amount"] == pytest.approx(48.0)
-    assert sig["valid_until"] == (BREAK_BAR + timedelta(minutes=15 * 4)).isoformat()
+    # Actionable for ttl_bars (4) entry bars after the close of the break bar.
+    assert sig["valid_until"] == (BREAK_BAR + timedelta(minutes=15 * 5)).isoformat()
     assert sig["reasons"][0] == {"code": "asian_range_break", "params": {"side": "high"}}
 
     published = await events()

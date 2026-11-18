@@ -9,7 +9,10 @@ import {
   formatPrice,
   formatR,
   formatRelative,
+  formatUtcHour,
   setFormatLanguage,
+  setFormatTimeZone,
+  zonedDayStart,
 } from '../../assets/js/core/format.js';
 import { _setDictionary, getDirection, interpolate, lookup, t } from '../../assets/js/core/i18n.js';
 
@@ -69,4 +72,16 @@ test('relative time picks a sensible unit', () => {
   assert.equal(formatRelative(now + 5 * 60_000, now), 'in 5 minutes');
   assert.equal(formatRelative(now - 3 * 3600_000, now), '3 hours ago');
   assert.equal(formatRelative('not a date', now), '—');
+});
+
+test('date filters cover whole days in the display zone, DST included', () => {
+  setFormatTimeZone('Asia/Damascus'); // UTC+3 all year
+  assert.equal(zonedDayStart('2026-10-05'), '2026-10-04T21:00:00.000Z');
+  assert.equal(zonedDayStart('2026-10-05', { nextDay: true }), '2026-10-05T21:00:00.000Z');
+  assert.equal(formatUtcHour(21), '00:00');
+  setFormatTimeZone('America/New_York');
+  assert.equal(zonedDayStart('2026-11-01'), '2026-11-01T04:00:00.000Z'); // still summer time
+  assert.equal(zonedDayStart('2026-03-08'), '2026-03-08T05:00:00.000Z'); // still winter time
+  assert.equal(zonedDayStart('not-a-date'), undefined);
+  setFormatTimeZone(undefined);
 });

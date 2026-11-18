@@ -99,6 +99,54 @@ test('compare two runs', async ({ page }) => {
   await expect(card.locator('.equity-legend span')).toHaveCount(2);
 });
 
+test('profit lock: strategy rule, pips or off, shown per run and compared', async ({ page }) => {
+  await open(page);
+  const lock = page.locator('#bt-lock');
+  const hint = page.locator('[data-lock-hint]');
+  await expect(lock).toHaveValue('strategy'); // the settings page's choice
+  await page.locator('#bt-strategy').selectOption('trend_pullback');
+  await expect(hint).toHaveText('هذه الاستراتيجية بلا قاعدة تأمين خاصة بها');
+  await page.locator('#bt-strategy').selectOption('london_breakout');
+  await expect(hint).toContainText(
+    'عند ربح 1.25R ← الوقف على ربح 0.5R · عند ربح 2R ← الوقف على ربح 1R',
+  );
+  await expect(hint).toContainText('ثم كل 0.75R إضافية');
+  await runOnce(page);
+  await expect(page.locator('[data-result] [data-locked="true"]')).toContainText('0.5R');
+
+  // Two pip levels with steps: 50 → entry, 100 → +50, then +50 per 50 more.
+  await lock.selectOption('pips');
+  await expect(page.locator('[data-lock-pips]')).toBeVisible();
+  await expect(page.locator('#bt-lock2-trigger')).toBeDisabled();
+  await page.locator('#bt-lock-trigger').fill('50');
+  await page.locator('#bt-lock-amount').fill('0');
+  await page.locator('input[name="lock2_on"]').check();
+  await page.locator('#bt-lock2-trigger').fill('100');
+  await page.locator('#bt-lock2-amount').fill('60');
+  await page.locator('#bt-lock2-amount').fill('100'); // not below its trigger
+  await page.locator('[data-submit]').click();
+  await expect(page.locator('[data-form-error]')).toContainText('المستوى 2');
+  await page.locator('#bt-lock2-amount').fill('50');
+  await page.locator('input[name="lock_trail"]').check();
+  await expect(hint).toHaveText(
+    'عند ربح 50 pip ($5.00) ← الوقف عند سعر الدخول · عند ربح 100 pip ($10.00) ← الوقف على ربح 50 pip ($5.00) · ثم كل 50 pip ($5.00) إضافية يرتفع الوقف 50 pip ($5.00)',
+  );
+  await runOnce(page);
+  await expect(page.locator('[data-result] [data-lock="pips"]')).toContainText('ثم كل 50 pip');
+
+  await lock.selectOption('off');
+  await expect(page.locator('[data-lock-pips]')).toBeHidden();
+  await runOnce(page);
+  await expect(page.locator('[data-result] [data-locked="false"]')).toContainText('متوقف');
+
+  const boxes = page.locator('[data-history] tbody input[type="checkbox"]');
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await page.locator('[data-compare]').click();
+  const row = page.locator('[data-compare-card] tbody tr', { hasText: 'تأمين الأرباح' });
+  await expect(row.locator('td')).toHaveText([/متوقف/, /50 pip/]);
+});
+
 test('switching language re-renders results', async ({ page, isMobile }) => {
   await open(page);
   await runOnce(page);

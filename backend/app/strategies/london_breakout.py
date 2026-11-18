@@ -43,6 +43,15 @@ class LondonBreakout(Strategy):
     timeframe: ClassVar[Timeframe] = "M15"
     higher_timeframes: ClassVar[tuple[Timeframe, ...]] = ("D1",)
     warmup = 96  # one day of M15 bars
+    # Profit lock: +1.25 R → stop +0.5 R, +2 R → +1 R, then +0.75 R per 0.75 R more (TP1 is
+    # 1.5 R). 2022-01 → 2026-10, 0.5 % risk, exits on M1: PF 1.27 / +25 % either way, max DD
+    # 11.8 % → 7.9 %, 2022–23 −10.4 R → +1.8 R. Neighbours (1.1–1.4 R, 1.75–2.25 R) PF 1.26–1.28.
+    # Early locks cut the winners: 0.5 R → BE PF 1.07; 50 → 0, 100 → 50 pips PF 0.92 (the stop
+    # here is ~60–900 pips, median ~200, so fixed pips are 0.1–3 R).
+    engine_overrides: ClassVar[dict[str, Any]] = {
+        "lock_levels": ((1.25, 0.5), (2.0, 1.0)),
+        "lock_trail": True,
+    }
 
     class Params(Strategy.Params):
         asia_start: int = 0

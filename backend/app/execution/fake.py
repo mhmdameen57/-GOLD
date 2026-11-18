@@ -1,19 +1,23 @@
-"""In-memory broker (P5-T01) for tests and chaos scenarios: prices are set by the test, stops
-and targets trigger on `set_price`, and failures can be injected per call."""
+"""In-memory broker (P5-T01) for tests and chaos scenarios: prices are set by the test, resting
+orders, stops and targets trigger on `set_price`, and failures can be injected per call."""
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
+from app.data.market_hours import server_date
 from app.execution.base import (
     BrokerAccount,
     BrokerError,
     BrokerExecution,
+    BrokerOrder,
     BrokerPosition,
     OrderRequest,
     OrderResult,
     Quote,
+    touched,
 )
+from app.risk.sizing import XAUUSD, SymbolSpec
 
 CONTRACT = Decimal(100)
 
@@ -38,9 +42,15 @@ class FakeBroker(BrokerExecution):
     trade_allowed: bool = True
     demo: bool = True
     fail_next: list[str] = field(default_factory=list)  # BrokerError codes for the next orders
+    fail_close: list[str] = field(default_factory=list)  # ... for the next closes
+    fail_modify: list[str] = field(default_factory=list)  # ... for the next modifications
+    spec: SymbolSpec = XAUUSD  # the contract the broker reports (sizing)
     orders: list[OrderRequest] = field(default_factory=list)
     open: dict[str, _Pos] = field(default_factory=dict)
+    resting: dict[str, OrderRequest] = field(default_factory=dict)  # LIMIT/STOP orders
     closed_pnl: dict[str, Decimal] = field(default_factory=dict)
+    days_traded: set[date] = field(default_factory=set)  # broker days a position was opened
+    external: list[BrokerPosition] = field(default_factory=list)  # opened outside the platform
     _seq: int = 1000
 
     def _check(self) -> None:
@@ -83,19 +93,45 @@ class FakeBroker(BrokerExecution):
             raise BrokerError(code, f"injected {code}")
         if not self.trade_allowed:
             raise BrokerError("TRADE_DISABLED", "trading is disabled for this account")
-        price = Decimal(str(self.bid + self.spread if req.side == "BUY" else self.bid))
         self._seq += 1
         ticket = str(self._seq)
-        self.open[ticket] = _Pos(ticket, req, req.lots, price, req.stop_loss, req.take_profit)
+        if req.kind != "MARKET":
+            assert req.price is not None  # noqa: S101
+            self.resting[ticket] = req
+            return OrderResult(ticket, req.price, req.lots)
+        price = Decimal(str(self.bid + self.spread if req.side == "BUY" else self.bid))
+        self._fill(ticket, req, price)
         return OrderResult(ticket, price, req.lots)
+
+    def _fill(self, ticket: str, req: OrderRequest, price: Decimal) -> None:
+        self.open[ticket] = _Pos(ticket, req, req.lots, price, req.stop_loss, req.take_profit)
+        self.days_traded.add(server_date(datetime.now(UTC)))
+
+    async def pending_orders(self, symbol: str) -> list[BrokerOrder]:
+        self._check()
+        return [
+            BrokerOrder(t, r.side, r.kind, r.price, r.lots, r.reference)  # type: ignore[arg-type]
+            for t, r in self.resting.items()
+        ]
+
+    async def cancel_order(self, ticket: str) -> None:
+        self._check()
+        if self.resting.pop(ticket, None) is None:
+            raise BrokerError("REJECTED", f"order {ticket} not found")
 
     async def modify(self, ticket: str, stop_loss: Decimal, take_profit: Decimal | None) -> None:
         self._check()
+        if self.fail_modify:
+            code = self.fail_modify.pop(0)
+            raise BrokerError(code, f"injected {code}")
         p = self.open[ticket]
         p.sl, p.tp = stop_loss, take_profit
 
     async def close(self, ticket: str, lots: Decimal | None = None) -> OrderResult:
         self._check()
+        if self.fail_close:
+            code = self.fail_close.pop(0)
+            raise BrokerError(code, f"injected {code}")
         p = self.open[ticket]
         amount = min(lots or p.lots, p.lots)
         profit = self._profit(p, amount)
@@ -126,9 +162,41 @@ class FakeBroker(BrokerExecution):
     async def realized_pnl(self, ticket: str) -> Decimal | None:
         return self.closed_pnl.get(ticket)
 
+    async def symbol_spec(self, symbol: str) -> SymbolSpec:
+        self._check()
+        return self.spec
+
+    async def exposure(self) -> tuple[Decimal | None, list[str]]:
+        self._check()
+        risk: Decimal | None = Decimal(0)
+        for p in self.open.values():
+            if p.sl is None or risk is None:
+                risk = None
+                continue
+            buy = p.req.side == "BUY"
+            now = Decimal(str(self.bid if buy else self.bid + self.spread))
+            risk += max(Decimal(0), (now - p.sl if buy else p.sl - now) * CONTRACT * p.lots)
+        return risk, list(self.open)
+
+    async def external_positions(self) -> list[BrokerPosition]:
+        self._check()
+        return list(self.external)
+
+    async def closed_pnl_since(self, start: datetime) -> Decimal:
+        return sum(self.closed_pnl.values(), Decimal(0))  # a test runs within one day
+
+    async def trading_days(self) -> set[date]:
+        return set(self.days_traded)
+
     def set_price(self, bid: float) -> None:
-        """Move the market; the broker's own stops and targets fire like on a real server."""
+        """Move the market; resting orders, the broker's own stops and targets fire like on a
+        real server (a resting order fills at its price)."""
         self.bid = bid
+        for ticket, req in list(self.resting.items()):
+            assert req.price is not None  # noqa: S101
+            if touched(req.side, req.kind, bid, bid + self.spread, float(req.price)):
+                del self.resting[ticket]
+                self._fill(ticket, req, req.price)
         for p in list(self.open.values()):
             buy = p.req.side == "BUY"
             exit_price = bid if buy else bid + self.spread

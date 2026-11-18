@@ -77,6 +77,81 @@
               </div>
             </div>
 
+            <div class="field">
+              <label for="bt-lock" data-i18n="backtest.lock"></label>
+              <select id="bt-lock" class="select" name="profit_lock" aria-describedby="bt-lock-hint">
+                <option value="strategy" data-i18n="backtest.lock_strategy"></option>
+                <option value="pips" data-i18n="backtest.lock_pips"></option>
+                <option value="off" data-i18n="backtest.lock_off"></option>
+              </select>
+              <p id="bt-lock-hint" class="muted text-xs" data-lock-hint></p>
+            </div>
+
+            <div class="stack-sm" data-lock-pips hidden>
+              <div class="bt-row">
+                <div class="field">
+                  <label for="bt-lock-trigger" data-i18n="backtest.lock_trigger"></label>
+                  <input
+                    id="bt-lock-trigger"
+                    class="input num"
+                    type="number"
+                    name="lock_trigger_pips"
+                    min="1"
+                    max="10000"
+                    step="1"
+                    value="200"
+                  />
+                </div>
+                <div class="field">
+                  <label for="bt-lock-amount" data-i18n="backtest.lock_amount"></label>
+                  <input
+                    id="bt-lock-amount"
+                    class="input num"
+                    type="number"
+                    name="lock_pips"
+                    min="0"
+                    max="10000"
+                    step="1"
+                    value="100"
+                  />
+                </div>
+              </div>
+              <label class="checkbox"
+                ><input type="checkbox" name="lock2_on" /><span data-i18n="settings.lock_level2"></span
+              ></label>
+              <div class="bt-row" data-lock2>
+                <div class="field">
+                  <label for="bt-lock2-trigger" data-i18n="backtest.lock_trigger"></label>
+                  <input
+                    id="bt-lock2-trigger"
+                    class="input num"
+                    type="number"
+                    name="lock2_trigger_pips"
+                    min="1"
+                    max="10000"
+                    step="1"
+                    value="400"
+                  />
+                </div>
+                <div class="field">
+                  <label for="bt-lock2-amount" data-i18n="backtest.lock_amount"></label>
+                  <input
+                    id="bt-lock2-amount"
+                    class="input num"
+                    type="number"
+                    name="lock2_pips"
+                    min="0"
+                    max="10000"
+                    step="1"
+                    value="200"
+                  />
+                </div>
+              </div>
+              <label class="checkbox"
+                ><input type="checkbox" name="lock_trail" /><span data-i18n="settings.lock_trail"></span
+              ></label>
+            </div>
+
             <div class="bt-row" data-wf-only hidden>
               <div class="field">
                 <label for="bt-train" data-i18n="backtest.train_months"></label>

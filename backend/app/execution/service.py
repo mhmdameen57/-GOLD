@@ -4,15 +4,21 @@ Checks, in this order — the first failure refuses the order and is audited wit
   KILL_SWITCH → EXECUTION_DISABLED (mode) → NOT_ELIGIBLE (auto only) → SIGNAL_NOT_ACTIVE /
   SIGNAL_EXPIRED → BROKER_DISCONNECTED → LIVE_NOT_ALLOWED (demo only unless configured) →
   TRADE_DISABLED → PRICE_MOVED (entry drifted > max_deviation_r × stop distance) →
-  every risk limit again on the LIVE account (daily/weekly loss, open trades, R:R, size)
+  every risk limit again on the LIVE account (daily/weekly loss, open trades, size; R:R of
+  the plan, at the signal's entry) →
+  the funded-account limits on the worst case, when configured (PROP_*, app.risk.prop)
 Then one executions row is inserted — its UNIQUE signal_id makes a second request return the
 first execution instead of a second order — and the order is sent with its stop loss.
 
 A result the broker never confirmed (UNKNOWN) leaves the execution `pending`: reconciliation
 (app.execution.monitor) looks for the position by its reference before anything is retried.
+
+A LIMIT/STOP signal waiting at the broker (app.execution.pending) is placed as a resting order
+instead: the checks are the same, judged at its entry instead of the quote, and the quote must
+not have reached the entry yet. The execution stays `pending` until the order fills.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -25,15 +31,33 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.audit import audit
 from app.core.events import publish
+from app.data.market_hours import server_date
 from app.data.types import as_utc
-from app.execution.base import BrokerError, BrokerExecution, OrderRequest
+from app.execution.base import BrokerError, BrokerExecution, OrderRequest, touched
 from app.execution.modes import strategy_eligibility
 from app.execution.mt5 import reference_of
+from app.execution.pending import is_resting, resting_risk, trigger_of
 from app.models.execution import Execution
 from app.models.signals import Signal
 from app.risk.kill_switch import get_state
-from app.risk.limits import AccountSnapshot, check_signal, trading_day_start, trading_week_start
-from app.signals.config import load_configs, load_settings, risk_settings
+from app.risk.limits import (
+    AccountSnapshot,
+    RiskDecision,
+    check_signal,
+    explain,
+    trading_day_start,
+    trading_week_start,
+)
+from app.risk.prop import (
+    PropRules,
+    PropState,
+    check_new_trade,
+    day_profit_cap,
+    losses,
+    needs_trading_day,
+)
+from app.risk.sizing import XAUUSD, SymbolSpec, risk_amount
+from app.signals.config import load_configs, load_settings, risk_settings, settings_lock
 from app.signals.lifecycle import check_transition
 from app.signals.serialize import signal_to_dict
 from app.strategies import REGISTRY
@@ -54,6 +78,25 @@ class ExecutionConfig:
     symbol: str = "XAUUSD"
     max_deviation_r: float = 0.3  # of the stop distance (P5-T04: price drift allowed)
     allow_live: bool = False  # real-money accounts refused unless explicitly allowed (P7)
+    min_lot_max_risk_percent: float = 0.0  # see Settings.execution_min_lot_max_risk_percent
+    live_unproven: tuple[str, ...] = ()  # owner opt-in: auto execution before proof, live too
+    prop: PropRules | None = None  # funded-account loss limits (app.risk.prop)
+
+
+def min_lot_decision(
+    account: AccountSnapshot,
+    entry: Decimal,
+    stop: Decimal,
+    max_percent: float,
+    spec: SymbolSpec = XAUUSD,
+) -> RiskDecision | None:
+    """The minimum lot for an account too small for the risk budget, when the money it risks
+    stays within `max_percent` of equity; None = the RISK_BELOW_MIN_LOT refusal stands."""
+    equity = account.balance + account.floating
+    risk = risk_amount(spec.min_lot, entry, stop, spec)
+    if max_percent <= 0 or equity <= 0 or risk > equity * Decimal(str(max_percent)) / 100:
+        return None
+    return RiskDecision(True, None, spec.min_lot, risk)
 
 
 def execution_to_dict(e: Execution) -> dict[str, Any]:
@@ -72,6 +115,7 @@ def execution_to_dict(e: Execution) -> dict[str, Any]:
         "lots": num(e.lots),
         "remaining_lots": num(e.remaining_lots),
         "risk_amount": num(e.risk_amount),
+        "risk_budget": (e.details or {}).get("risk_budget"),  # risk_percent of the equity
         "requested_price": num(e.requested_price),
         "fill_price": num(e.fill_price),
         "stop_loss": num(e.stop_loss),
@@ -84,6 +128,10 @@ def execution_to_dict(e: Execution) -> dict[str, Any]:
         "pnl": num(e.pnl),
         "error_code": e.error_code,
         "error_message": e.error_message,
+        # A LIMIT/STOP order waiting at the broker: its type and when it is removed.
+        "resting": is_resting(e),
+        "order_kind": (e.details or {}).get("kind"),
+        "expires_at": (e.details or {}).get("expires_at"),
     }
 
 
@@ -93,6 +141,14 @@ async def live_snapshot(
     """The risk manager's view of the real account: balance/equity from the broker, realized
     P/L of today and this week from our closed executions, open positions we manage."""
     account = await broker.account_info()
+    return await broker_snapshot(session, account.balance, account.equity, now), account
+
+
+async def broker_snapshot(
+    session: AsyncSession, balance: Decimal, equity: Decimal, now: datetime
+) -> AccountSnapshot:
+    """Broker balance/equity plus today's and this week's realized P/L of our closed executions
+    and the positions we manage (also what the dashboard shows while a broker is connected)."""
     day, week = trading_day_start(now), trading_week_start(now)
     rows = (
         await session.execute(select(Execution.status, Execution.pnl, Execution.closed_at))
@@ -108,14 +164,29 @@ async def live_snapshot(
                 week_pnl += Decimal(str(pnl))
             if at >= day:
                 today += Decimal(str(pnl))
-    snapshot = AccountSnapshot(
-        balance=account.balance,
+    return AccountSnapshot(
+        balance=balance,
         realized_today=today,
         realized_week=week_pnl,
-        floating=account.equity - account.balance,
+        floating=equity - balance,
         open_positions=open_count,
     )
-    return snapshot, account
+
+
+async def prop_state(broker: BrokerExecution, now: datetime) -> PropState:
+    """The funded-account view: the broker's balance, equity, today's closed deals, the worst
+    case of every open position and the days traded (app.risk.prop)."""
+    account = await broker.account_info()
+    open_risk, _ = await broker.exposure()
+    days = await broker.trading_days()
+    return PropState(
+        balance=account.balance,
+        equity=account.equity,
+        closed_today=await broker.closed_pnl_since(trading_day_start(now)),
+        open_risk=open_risk,
+        trading_days=len(days),
+        traded_today=server_date(now) in days,
+    )
 
 
 class ExecutionService:
@@ -173,11 +244,13 @@ class ExecutionService:
             if actor == "auto":
                 cfg = (await load_configs(s)).get(signal.strategy)
                 elig = await strategy_eligibility(s, self.redis, cfg) if cfg else None
+                opted_in = signal.strategy in self.config.live_unproven
                 if (
                     settings.execution_mode != "auto"
                     or cfg is None
                     or not cfg.execution_enabled
-                    or not (elig and elig["eligible"])
+                    or elig is None
+                    or not (elig["eligible"] or (opted_in and elig["eligible_unproven"]))
                 ):
                     raise await self._refuse(
                         s, signal_id, actor, "NOT_ELIGIBLE", "strategy not eligible for auto"
@@ -192,10 +265,12 @@ class ExecutionService:
 
             try:
                 snapshot, account = await live_snapshot(s, self.broker, now)
-                quote = await self.broker.quote(signal.symbol)
+                quote = await self.broker.quote(self.config.symbol)
+                # The broker's contract, steps and account currency: lots are sized on it.
+                spec = await self.broker.symbol_spec(self.config.symbol)
             except BrokerError as exc:
                 raise await self._refuse(s, signal_id, actor, exc.code, exc.message) from exc
-            if demo_only and not account.demo:
+            if demo_only and not account.demo and signal.strategy not in self.config.live_unproven:
                 raise await self._refuse(
                     s,
                     signal_id,
@@ -222,11 +297,24 @@ class ExecutionService:
             entry, stop = Decimal(str(signal.entry)), Decimal(str(signal.stop_loss))
             stop_distance = abs(entry - stop)
             drift = abs(price - entry)
-            if (buy and price <= stop) or (not buy and price >= stop):
+            resting = trigger_of(signal) == "broker"
+            if resting:
+                # Judged where it will fill; refused if the quote is already there.
+                if touched(signal.direction, signal.entry_type, quote.bid, quote.ask, float(entry)):
+                    raise await self._refuse(
+                        s,
+                        signal_id,
+                        actor,
+                        "PRICE_MOVED",
+                        f"price {float(price)} already reached the {signal.entry_type} entry "
+                        f"{float(entry)}",
+                    )
+                price = entry
+            elif (buy and price <= stop) or (not buy and price >= stop):
                 raise await self._refuse(
                     s, signal_id, actor, "PRICE_MOVED", "price is already beyond the stop"
                 )
-            if drift > Decimal(str(self.config.max_deviation_r)) * stop_distance:
+            elif drift > Decimal(str(self.config.max_deviation_r)) * stop_distance:
                 raise await self._refuse(
                     s,
                     signal_id,
@@ -235,23 +323,78 @@ class ExecutionService:
                     f"price moved {float(drift):.2f} from the entry (max "
                     f"{self.config.max_deviation_r:.0%} of the {float(stop_distance):.2f} stop)",
                 )
+            # R:R of the plan, as the engine judged it (the signal's risk_reward): the drift
+            # allowed above already bounds the fill, and measured at the quote the spread alone
+            # refuses every signal whose target sits exactly at the minimum. A partial-exit
+            # strategy is judged on the blend of both targets (Strategy.signal_risk_reward):
+            # recomputing on TP1 alone here refused every approved ai_scalper trade.
             tps = [Decimal(str(t)) for t in signal.take_profits.get("values", [])]
-            rr = abs((tps[0] if tps else price) - price) / abs(price - stop)
+            rr = (
+                Decimal(str(signal.risk_reward))
+                if signal.risk_reward is not None
+                else abs((tps[0] if tps else entry) - entry) / stop_distance
+            )
+            limits = risk_settings(settings)
             decision = check_signal(
                 snapshot,
-                risk_settings(settings),
+                limits,
                 entry=price,
                 stop=stop,
                 risk_reward=rr.quantize(Decimal("0.01")),
                 kill_switch=False,
+                spec=spec,
             )
+            min_lot = not decision.approved and decision.reason == "RISK_BELOW_MIN_LOT"
+            if min_lot:
+                forced = min_lot_decision(
+                    snapshot, price, stop, self.config.min_lot_max_risk_percent, spec
+                )
+                decision = forced or decision
             if not decision.approved:
                 raise await self._refuse(
-                    s, signal_id, actor, decision.reason or "RISK", "risk check on the live account"
+                    s,
+                    signal_id,
+                    actor,
+                    decision.reason or "RISK",
+                    "live account: "
+                    + explain(
+                        decision.reason,
+                        snapshot,
+                        limits,
+                        now=now,
+                        entry=price,
+                        stop=stop,
+                        risk_reward=rr.quantize(Decimal("0.01")),
+                        spec=spec,
+                    ),
                 )
+            prop = self.config.prop
+            if prop is not None and prop.enabled:
+                try:
+                    state = await prop_state(self.broker, now)
+                except BrokerError as exc:
+                    raise await self._refuse(s, signal_id, actor, exc.code, exc.message) from exc
+                if state.open_risk is not None:  # resting orders may all fill: count them
+                    state = replace(state, open_risk=state.open_risk + await resting_risk(s))
+                if needs_trading_day(prop, state):  # target reached: only make the day count
+                    lot = spec.min_lot
+                    decision = RiskDecision(True, None, lot, risk_amount(lot, price, stop, spec))
+                if code := check_new_trade(prop, state, decision.risk_amount):
+                    loss = losses(prop, state)
+                    raise await self._refuse(
+                        s,
+                        signal_id,
+                        actor,
+                        code,
+                        f"funded account: daily loss {loss['daily']} of {prop.daily_cap}, total "
+                        f"loss {loss['total']} of {prop.total_cap}, open risk {state.open_risk}, "
+                        f"this trade {decision.risk_amount}, today's profit cap "
+                        f"{day_profit_cap(prop, state)}",
+                    )
 
             strategy_cls = REGISTRY.get(signal.strategy)
             trails = bool(strategy_cls and strategy_cls.trail_after_tp1)
+            lock = settings_lock(settings, strategy_cls)
             execution = Execution(
                 signal_id=signal.id,
                 actor=actor,
@@ -291,48 +434,84 @@ class ExecutionService:
                     "risk_amount": float(decision.risk_amount),
                     "price": float(price),
                     "account": account.label,
+                    "min_lot_override": min_lot,  # more than risk_percent, within the opt-in
                 },
             )
             await s.commit()
 
             request = OrderRequest(
-                symbol=signal.symbol,
+                symbol=self.config.symbol,  # the broker's name for it (XAUUSD.e, GOLD, ...)
                 side=signal.direction,  # type: ignore[arg-type]
                 lots=decision.lots,
                 stop_loss=stop,
                 take_profit=execution.take_profit,
                 reference=reference_of(signal_id),
                 max_deviation=float(Decimal(str(self.config.max_deviation_r)) * stop_distance),
+                kind=signal.entry_type if resting else "MARKET",  # type: ignore[arg-type]
+                price=entry if resting else None,
+                expires_at=as_utc(signal.valid_until) if resting else None,
             )
             try:
                 result = await self.broker.place_order(request)
             except BrokerError as exc:
                 return await self._order_failed(s, execution, signal, exc)
 
-            execution.status = "open"
             execution.ticket = result.ticket
-            execution.fill_price = result.price
-            execution.lots = execution.remaining_lots = result.lots
-            execution.opened_at = datetime.now(UTC)
             execution.details = {
                 "order": _jsonable(result.details),
                 "risk": float(stop_distance),  # the trailing distance after TP1
                 "trail": trails,
+                # Money per lot per 1.0 of price at entry (the broker's contract and currency):
+                # how the trades page turns the realized P/L into R.
+                "value_per_lot": float(spec.contract_size),
+                "lot_step": float(spec.lot_step),
+                "min_lot": float(spec.min_lot),
+                # Profit lock fixed at entry from the settings (app.execution.monitor)
+                "profit_lock": lock.to_dict() if lock else None,
+                # What risk_percent asked for: the lot rounds down to its step, so risk_amount
+                # is usually a little less (shown to the user).
+                "risk_budget": float(
+                    round((snapshot.balance + snapshot.floating) * limits.risk_percent / 100, 2)
+                ),
             }
-            check_transition(signal.status, "open")
-            signal.status = "open"
-            await audit(
-                s,
-                actor=actor,
-                action="execution.opened",
-                entity="signal",
-                entity_id=signal_id,
-                payload={"ticket": result.ticket, "price": float(result.price)},
-            )
+            if resting:  # the monitor adopts the position when the order fills
+                execution.details |= {
+                    "resting": True,
+                    "kind": signal.entry_type,
+                    "expires_at": as_utc(signal.valid_until).isoformat(),
+                }
+                await audit(
+                    s,
+                    actor=actor,
+                    action="execution.order_placed",
+                    entity="signal",
+                    entity_id=signal_id,
+                    payload={
+                        "ticket": result.ticket,
+                        "kind": signal.entry_type,
+                        "price": float(entry),
+                        "expires_at": as_utc(signal.valid_until).isoformat(),
+                    },
+                )
+            else:
+                execution.status = "open"
+                execution.fill_price = result.price
+                execution.lots = execution.remaining_lots = result.lots
+                execution.opened_at = datetime.now(UTC)
+                check_transition(signal.status, "open")
+                signal.status = "open"
+                await audit(
+                    s,
+                    actor=actor,
+                    action="execution.opened",
+                    entity="signal",
+                    entity_id=signal_id,
+                    payload={"ticket": result.ticket, "price": float(result.price)},
+                )
             await s.commit()
             await s.refresh(execution)
             await s.refresh(signal)
-        await self._announce(execution, signal, opened=True)
+        await self._announce(execution, signal, opened=not resting)
         return execution
 
     async def _order_failed(
@@ -375,7 +554,7 @@ class ExecutionService:
             "execution.result",
             {
                 "signal_id": str(signal.id),
-                "ok": execution.status in ("open", "partial"),
+                "ok": execution.status in ("open", "partial") or is_resting(execution),
                 "code": execution.error_code,
                 "message": execution.error_message,
                 "execution": data,

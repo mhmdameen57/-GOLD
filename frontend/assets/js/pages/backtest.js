@@ -12,10 +12,12 @@ import {
   formatR,
 } from '../core/format.js';
 import { t } from '../core/i18n.js';
+import { describeLock, levelsProblem } from '../core/profit-lock.js';
 
 const MAX_GRID = 50;
 const MAX_COMPARE = 4;
 const POLL_MS = 1500;
+const MAX_POLL_RETRIES = 10; // consecutive timeouts/network errors before giving up on a run
 
 await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -64,11 +66,43 @@ function period(run) {
   return `${run.start.slice(0, 10)} → ${run.end.slice(0, 10)}`;
 }
 
+/** The run's profit lock, as stored in its config ("off" when it had none). */
+function lockOf(run) {
+  const c = run.config ?? {};
+  return describeLock({ levels: c.lock_levels, unit: c.lock_unit, trail: c.lock_trail });
+}
+
 // --- Form ------------------------------------------------------------------------------
+
+/** The pip levels typed in the form. */
+function formLock() {
+  const num = (name) => Number(form.elements[name].value);
+  const levels = [[num('lock_trigger_pips'), num('lock_pips')]];
+  if (form.elements.lock2_on.checked) levels.push([num('lock2_trigger_pips'), num('lock2_pips')]);
+  return { levels, unit: 'pips', trail: form.elements.lock_trail.checked };
+}
+
+function updateLock() {
+  const s = strategies.find((x) => x.name === strategySelect.value);
+  const mode = form.elements.profit_lock.value;
+  $('[data-lock-pips]').hidden = mode !== 'pips';
+  for (const name of ['lock2_trigger_pips', 'lock2_pips']) {
+    form.elements[name].disabled = !form.elements.lock2_on.checked;
+  }
+  $('[data-lock-hint]').textContent =
+    mode === 'pips'
+      ? describeLock(formLock())
+      : mode === 'strategy'
+        ? s?.profit_lock
+          ? describeLock(s.profit_lock)
+          : t('backtest.lock_none')
+        : '';
+}
 
 function renderParams() {
   const s = strategies.find((x) => x.name === strategySelect.value);
   if (!s) return;
+  updateLock();
   const props = s.params_schema.properties ?? {};
   paramsBox.replaceChildren(
     ...Object.entries(s.defaults).map(([key, value]) => {
@@ -177,6 +211,14 @@ async function submit(event) {
   const risk = Number(data.get('risk'));
   if (!start || !end || end <= start) return showFormError(t('backtest.invalid_dates'));
   if (!(risk >= 0.1 && risk <= 2)) return showFormError(t('backtest.invalid_risk'));
+  const lockMode = data.get('profit_lock');
+  const lock = formLock();
+  if (lockMode === 'pips') {
+    const problem = lock.levels.flat().some((v) => !Number.isFinite(v))
+      ? t('errors.LOCK_INCONSISTENT')
+      : levelsProblem(lock.levels);
+    if (problem) return showFormError(problem);
+  }
 
   let params;
   let grid;
@@ -195,7 +237,12 @@ async function submit(event) {
     start: `${start}T00:00:00Z`,
     end: `${end}T00:00:00Z`,
     params,
-    config: { risk_percent: risk, exit_mode: data.get('exit_mode') },
+    config: {
+      risk_percent: risk,
+      exit_mode: data.get('exit_mode'),
+      profit_lock: lockMode,
+      ...(lockMode === 'pips' ? { lock_levels: lock.levels, lock_trail: lock.trail } : {}),
+    },
   };
   if (mode === 'walk_forward') {
     Object.assign(body, {
@@ -421,6 +468,17 @@ async function renderResult(run) {
       `${strategyName(run.strategy)} · ${t(run.mode === 'walk_forward' ? 'backtest.mode_wf' : 'backtest.mode_single')} · `,
       h('span', { class: 'num' }, period(run)),
     ),
+    h(
+      'p',
+      {
+        class: 'text-sm',
+        dataset: {
+          lock: run.config?.lock_unit ?? 'R',
+          locked: String(Boolean(run.config?.lock_levels?.length)),
+        },
+      },
+      `${t('backtest.lock')}: ${lockOf(run)}`,
+    ),
     run.mode === 'walk_forward' ? h('p', { class: 'text-sm' }, t('backtest.oos_note')) : null,
     gateView(run),
     metricTiles(run.metrics),
@@ -448,7 +506,7 @@ async function renderResult(run) {
   }
 }
 
-async function showRun(id) {
+async function showRun(id, retries = 0) {
   clearTimeout(pollTimer);
   const url = new URL(location.href);
   url.searchParams.set('run', id);
@@ -467,6 +525,13 @@ async function showRun(id) {
       });
     }
   } catch (err) {
+    // A busy server (a long run loading data) or a dropped connection: keep waiting a while
+    // instead of abandoning a run that is still going.
+    const transient = err.code === 'TIMEOUT' || err.code === 'NETWORK_ERROR';
+    if (transient && retries < MAX_POLL_RETRIES) {
+      pollTimer = setTimeout(() => showRun(id, retries + 1), POLL_MS * 2);
+      return;
+    }
     resultBox.replaceChildren(h('p', { class: 'field-error', role: 'alert' }, err.message));
   }
 }
@@ -566,6 +631,7 @@ async function compare() {
 
   const rows = [
     ['backtest.h_period', (r) => period(r)],
+    ['backtest.lock', lockOf],
     ['backtest.m_trades', (r) => formatNumber(r.metrics.trades, { digits: 0 })],
     ['backtest.m_win_rate', (r) => formatPercent(r.metrics.win_rate)],
     [
@@ -575,6 +641,7 @@ async function compare() {
     ['backtest.m_avg_r', (r) => formatR(r.metrics.avg_r)],
     ['backtest.m_net_profit', (r) => formatMoney(r.metrics.net_profit, { sign: true })],
     ['backtest.m_max_dd', (r) => `${formatNumber(r.metrics.max_drawdown_pct, { digits: 1 })}%`],
+    ['backtest.m_streak', (r) => formatNumber(r.metrics.longest_losing_streak, { digits: 0 })],
     [
       'backtest.eligibility',
       (r) => t(r.eligibility?.passed ? 'backtest.eligible' : 'backtest.not_eligible'),
@@ -620,12 +687,40 @@ async function init() {
     new Date(today.getFullYear() - 2, today.getMonth(), today.getDate()),
   );
 
-  strategies = await api.get('/strategies');
+  const [list, settings] = await Promise.all([
+    api.get('/strategies'),
+    api.get('/settings').catch(() => null), // the profit lock defaults to the settings page's
+  ]);
+  strategies = list;
   strategySelect.replaceChildren(
     ...strategies.map((s) =>
       h('option', { value: s.name }, `${strategyName(s.name)} (${s.timeframe})`),
     ),
   );
+  if (settings) {
+    const el = form.elements;
+    el.profit_lock.value = settings.profit_lock_mode;
+    el.lock_trigger_pips.value = String(settings.profit_lock_trigger_pips);
+    el.lock_pips.value = String(settings.profit_lock_pips);
+    el.lock2_on.checked = settings.profit_lock2_trigger_pips !== null;
+    if (el.lock2_on.checked) {
+      el.lock2_trigger_pips.value = String(settings.profit_lock2_trigger_pips);
+      el.lock2_pips.value = String(settings.profit_lock2_pips);
+    }
+    el.lock_trail.checked = settings.profit_lock_trail;
+  }
+  for (const name of [
+    'profit_lock',
+    'lock_trigger_pips',
+    'lock_pips',
+    'lock2_on',
+    'lock2_trigger_pips',
+    'lock2_pips',
+    'lock_trail',
+  ]) {
+    form.elements[name].addEventListener('input', updateLock);
+    form.elements[name].addEventListener('change', updateLock);
+  }
   renderParams();
 
   strategySelect.addEventListener('change', renderParams);
@@ -640,6 +735,7 @@ async function init() {
     for (const opt of strategySelect.options)
       opt.textContent = `${strategyName(opt.value)} (${strategies.find((s) => s.name === opt.value)?.timeframe})`;
     updateCombos();
+    updateLock();
     renderHistory();
     if (current) renderResult(current);
   });

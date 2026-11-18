@@ -17,14 +17,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.backtest.costs import CostModel
 from app.backtest.engine import EngineConfig
 from app.backtest.metrics import eligibility
+from app.backtest.runner import lock_config
 from app.backtest.walk_forward import MAX_GRID, expand_grid
 from app.config import get_settings
 from app.core.errors import AppError
 from app.data.types import as_utc
 from app.db import get_session
 from app.models.backtest import BacktestRun
+from app.risk.profit_lock import LockMode, check_levels, resolve
 from app.risk.sizing import MAX_RISK_PERCENT
 from app.strategies import REGISTRY
+from app.strategies.base import Strategy
 
 router = APIRouter(tags=["backtests"])
 
@@ -66,6 +69,13 @@ class StrategyInfo(BaseModel):
     higher_timeframes: list[str]
     params_schema: dict[str, Any]
     defaults: dict[str, Any]
+    # The strategy's own profit lock in R (ProfitLock.to_dict), or None when it has none.
+    profit_lock: dict[str, Any] | None
+
+
+def _own_lock(cls: type[Strategy]) -> dict[str, Any] | None:
+    lock = cls.profit_lock()
+    return None if lock is None else lock.to_dict()
 
 
 @router.get("/strategies", response_model=list[StrategyInfo])
@@ -77,6 +87,7 @@ async def list_strategies() -> list[StrategyInfo]:
             higher_timeframes=list(cls.higher_timeframes),
             params_schema=cls.Params.model_json_schema(),
             defaults=cls.Params().model_dump(),
+            profit_lock=_own_lock(cls),
         )
         for name, cls in sorted(REGISTRY.items())
     ]
@@ -92,12 +103,31 @@ class CostsIn(BaseModel):
     max_slippage: float = Field(0.10, ge=0, le=10)
 
 
+Pips = Annotated[float, Field(ge=0, le=10_000)]
+
+
 class ConfigIn(BaseModel):
     initial_balance: float = Field(10_000, gt=0, le=100_000_000)
     risk_percent: float = Field(1.0, gt=0, le=float(MAX_RISK_PERCENT))
     exit_mode: Literal["partial", "tp1", "tp2"] = "partial"
     partial_fraction: float = Field(0.5, gt=0, lt=1)
     max_hold_bars: int | None = Field(None, ge=1)
+    # Profit lock (app.risk.profit_lock): the strategy's own rule in R, these pip levels
+    # ([trigger, locked], up to 2, optionally stepping on), or off.
+    profit_lock: LockMode = "strategy"
+    lock_levels: list[tuple[Pips, Pips]] = Field(
+        default_factory=lambda: [(200.0, 100.0)], min_length=1, max_length=2
+    )
+    lock_trail: bool = False
+    # Manage open positions minute by minute (M1) so a bar's high/low order is known.
+    intrabar: bool = True
+
+    @model_validator(mode="after")
+    def _levels(self) -> "ConfigIn":
+        problem = check_levels(self.lock_levels) if self.profit_lock == "pips" else None
+        if problem:
+            raise ValueError(problem)
+        return self
 
 
 class BacktestIn(BaseModel):
@@ -187,7 +217,13 @@ async def create_backtest(
     enqueue: Annotated[Enqueue, Depends(get_enqueuer)],
 ) -> dict[str, Any]:
     costs = {**CostModel().to_dict(), **body.costs.model_dump()}
-    config = {**EngineConfig().to_dict(), **body.config.model_dump()}
+    c = body.config
+    lock = resolve(c.profit_lock, c.lock_levels, c.lock_trail, REGISTRY[body.strategy])
+    config = {
+        **EngineConfig().to_dict(),
+        **c.model_dump(exclude={"profit_lock", "lock_levels", "lock_trail"}),
+        **lock_config(lock),
+    }
     run = BacktestRun(
         strategy=body.strategy,
         mode=body.mode,

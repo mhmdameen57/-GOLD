@@ -5,7 +5,8 @@ from typing import Final
 TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "candidate": frozenset({"rejected", "active"}),
     "active": frozenset({"expired", "cancelled", "executed"}),
-    "executed": frozenset({"open", "failed"}),
+    # cancelled: a LIMIT/STOP order resting at the broker removed before it filled
+    "executed": frozenset({"open", "failed", "cancelled"}),
     "open": frozenset({"partially_closed", "closed"}),
     "partially_closed": frozenset({"closed"}),
     "rejected": frozenset(),
