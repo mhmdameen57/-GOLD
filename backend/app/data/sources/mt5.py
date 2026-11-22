@@ -123,7 +123,10 @@ class MT5Source(LivePriceSource, PriceSource):
 
     async def _call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._executor, partial(fn, *args, **kwargs))
+        try:
+            return await loop.run_in_executor(self._executor, partial(fn, *args, **kwargs))
+        except ConnectionError as exc:  # the Linux bridge (app.mt5_bridge) is unreachable
+            raise MT5Error(str(exc)) from exc
 
     def _error(self, what: str) -> MT5Error:
         return MT5Error(f"{what}: {self.mt5.last_error()}")

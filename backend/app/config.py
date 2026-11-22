@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     # The broker's server clock when it is fixed all year (e.g. 2 for UTC+2). Empty = the common
     # NY+7 convention (UTC+2 winter / UTC+3 summer). The feed refuses to start on a mismatch.
     mt5_server_utc_offset: float | None = None
+    # Linux: the terminal runs under Wine in the `mt5` container and is reached over its RPyC
+    # bridge (app.mt5_bridge), e.g. "mt5:8001". Empty = the MetaTrader5 package on Windows.
+    mt5_bridge: str = ""
     # P5 execution: the MASTER password (orders); the investor password above is read-only.
     mt5_trading_password: str = ""
     execution_max_deviation_r: float = 0.3  # max entry drift, as a share of the stop distance

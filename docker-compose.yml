@@ -90,6 +90,37 @@ services:
         condition: service_completed_successfully
     command: ["python", "-m", "app.notifications.bot"]
 
+  # MetaTrader 5 under Wine (mt5/): live prices, and demo execution later, on a Linux server with
+  # no Windows machine. Only with the `mt5` profile (COMPOSE_PROFILES=mt5 in .env). Its bridge
+  # (8001) has no password: never publish it, only this network reaches it.
+  mt5:
+    profiles: ["mt5"]
+    build: ./mt5
+    image: localhost/gold-platform-mt5:wine-11.10
+    restart: unless-stopped
+    environment:
+      CUSTOM_USER: gold
+      PASSWORD: ${MT5_WEB_PASSWORD:-}
+    volumes:
+      - mt5-config:/config
+
+  # The live price feed from that terminal: candle closes for the engine, gap filling.
+  live:
+    <<: *backend
+    profiles: ["mt5"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mt5:
+        condition: service_started
+    command: ["python", "-m", "app.data.live", "mt5"]
+    environment:
+      MT5_BRIDGE: mt5:8001
+
   nginx:
     image: docker.io/library/nginx:1.27-alpine
     restart: unless-stopped
@@ -110,3 +141,7 @@ services:
 volumes:
   db-data:
   redis-data:
+  # The Wine prefix: terminal, Python, login. Named so the one created by hand on the server
+  # (podman run -v gold-mt5-config:/config) is reused as it is.
+  mt5-config:
+    name: gold-mt5-config

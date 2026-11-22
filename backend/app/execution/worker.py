@@ -241,12 +241,18 @@ async def _main() -> int:
             "Set MT5_LOGIN, MT5_SERVER and MT5_TRADING_PASSWORD (the MASTER password — the "
             "investor password cannot trade) in backend/.env"
         )
+    bridge = None
+    if s.mt5_bridge:  # Linux: the terminal under Wine in the `mt5` container
+        from app.mt5_bridge import BridgeModule
+
+        bridge = BridgeModule(s.mt5_bridge)
     broker = MT5Broker(
         s.mt5_login,
         s.mt5_trading_password,
         s.mt5_server,
         path=s.mt5_path,
         auto_launch=s.mt5_auto_launch,
+        mt5_module=bridge,
     )
     config = ExecutionConfig(
         symbol=s.mt5_symbol,

@@ -108,7 +108,10 @@ class MT5Broker(BrokerExecution):
         # request for a stray positional ("Unnamed arguments not allowed") and sends nothing.
         call = partial(fn, *args, **kwargs) if kwargs else (lambda: fn(*args))
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._executor, call)
+        try:
+            return await loop.run_in_executor(self._executor, call)
+        except ConnectionError as exc:  # the Linux bridge (app.mt5_bridge) is unreachable
+            raise BrokerError("BROKER_DISCONNECTED", str(exc)) from exc
 
     def _fail(self, code: str, what: str) -> BrokerError:
         return BrokerError(code, f"{what}: {self.mt5.last_error()}")
@@ -172,7 +175,13 @@ class MT5Broker(BrokerExecution):
         return int(mt5.ORDER_FILLING_RETURN)
 
     async def _send(self, request: dict[str, Any]) -> Any:
-        result = await self._call(self.mt5.order_send, request)
+        try:
+            result = await self._call(self.mt5.order_send, request)
+        except BrokerError as exc:
+            if exc.code != "BROKER_DISCONNECTED":
+                raise
+            # The bridge dropped while sending: the order may have reached the broker.
+            raise BrokerError("UNKNOWN", f"order_send: {exc.message}") from exc
         if result is None:  # the terminal did not answer: the order may or may not exist
             raise self._fail("UNKNOWN", "order_send returned no result")
         if result.retcode not in DONE:

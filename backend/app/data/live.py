@@ -363,7 +363,13 @@ async def run_mt5(symbol: str) -> None:
     sessions, redis = get_sessionmaker(), get_redis()
     delay = 5.0
     while True:
-        source = MT5Source(config)
+        # Linux: the terminal under Wine in the `mt5` container, over its bridge.
+        bridge = None
+        if settings.mt5_bridge:
+            from app.mt5_bridge import BridgeModule
+
+            bridge = BridgeModule(settings.mt5_bridge)
+        source = MT5Source(config, mt5_module=bridge)
         builder = LiveCandleBuilder(sessions, redis, symbol)
         try:
             await source.connect()
@@ -413,7 +419,9 @@ async def _main(argv: list[str]) -> int:
     rp.add_argument("--from", dest="start", required=True)
     rp.add_argument("--to", dest="end", required=True)
     rp.add_argument("--speed", type=float, default=3600.0)
-    sub.add_parser("mt5", help="real prices from a running MetaTrader 5 terminal (Windows)")
+    sub.add_parser(
+        "mt5", help="real prices from MetaTrader 5 (Windows, or the mt5 container via MT5_BRIDGE)"
+    )
     parser.add_argument("--symbol", default="XAUUSD", help="symbol name in our database")
     args = parser.parse_args(argv)
 

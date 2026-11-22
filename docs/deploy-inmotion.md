@@ -143,8 +143,37 @@ rm -rf /opt/gold-import /home/nowtzkara/xauusd-history.zip
 ```
 الفجوة من 2026-10-08 إلى اليوم تُملأ تلقائياً عند تشغيل مصدر MT5 اللحظي (الخطوة 9).
 
-## 9. الأسعار اللحظية والتنفيذ (لاحقاً)
-MT5 يعمل على Windows فقط. بدونه لا تصل شموع جديدة، فلا إشارات جديدة، لكن الواجهة والتحليل والتقارير تعمل. الطريق المقترح: شبكة خاصة مشفّرة (Tailscale أو WireGuard) بين جهازك والسيرفر، ونشر `db` و `redis` على عنوان تلك الشبكة فقط، ثم تشغيل `app.data.live mt5` و `app.execution.worker` على جهازك. خطوة منفصلة تُجهَّز عند الحاجة.
+## 9. الأسعار اللحظية: MT5 على السيرفر نفسه (الحاوية mt5)
+MT5 يعمل تحت Wine في الحاوية `mt5` (مجلد `mt5/`)، وتقرأ خدمة `live` الأسعار منه عبر جسر RPyC (`app.mt5_bridge`). لا حاجة لجهاز Windows.
+
+**ما جُرّب على هذا السيرفر (2026-11-19..23) وصار في الصورة:**
+| المشكلة | الحل |
+|---|---|
+| `A debugger has been found running in your system` | Wine 11.10. الإصدارات 10.x و 11.0 تسببها، و 11.11 حزمها ناقصة لـ bookworm |
+| `No IPC connection` | Python 64-bit داخل Wine. النسخة 32-bit لا تصل إلى `terminal64.exe` |
+| `SyntaxError` في الجسر | `mt5linux 0.1.9` و `rpyc 5.0.1` في الجهتين |
+| nginx الحاوية يدور على `[::]:3000` | `DISABLE_IPV6=true` |
+| نوافذ LiveUpdate ومعالج الحساب | `dismiss_dialogs.py` يجيبها كل دقيقة |
+
+**الأمان:** الجسر على 8001 بلا كلمة مرور، فلا يُنشر أي منفذ للحاوية، ولا يصل إليها إلا شبكة المنصة. الحساب **Demo**. للأسعار تكفي كلمة مرور المستثمر (قراءة فقط).
+
+**في `.env`:**
+```
+COMPOSE_PROFILES=mt5
+MT5_LOGIN=<رقم حساب Demo>
+MT5_SERVER=MetaQuotes-Demo
+MT5_SYMBOL=XAUUSD
+MT5_WEB_PASSWORD=<من /root/mt5-webui.txt>
+```
+`MT5_PASSWORD` اختياري: بدونه تتصل خدمة الأسعار بالحساب المسجّل في الطرفية. معه (كلمة مرور المستثمر) تسجّل الدخول بنفسها بعد كل انقطاع.
+
+**التشغيل:** `podman compose up -d --build`. أول بناء لصورة `mt5` يأخذ نحو 10 دقائق. التحقق:
+```bash
+podman compose logs --tail 20 live      # mt5_connected ثم backfill
+podman compose logs --tail 20 mt5 | grep '\[mt5\]'
+```
+
+**التنفيذ على Demo (لاحقاً، بقرار):** `MT5_TRADING_PASSWORD` = كلمة المرور الرئيسية، وخدمة `app.execution.worker` بالجسر نفسه. حينها احذف `MT5_PASSWORD` من `.env`. السبب: الطرفية واحدة، وتسجيل الدخول بكلمة المستثمر من خدمة الأسعار يسحب صلاحية التداول من عامل التنفيذ.
 
 ## 10. التحديث لاحقاً
 ```bash

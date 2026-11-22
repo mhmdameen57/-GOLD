@@ -1,0 +1,77 @@
+#!/bin/bash
+# Starts MetaTrader 5 under Wine and the RPyC bridge (port 8001) that app.mt5_bridge talks to.
+# Run by the desktop session (/defaults/autostart) at every container start. Idempotent: what
+# is already in the /config volume (prefix, terminal, Python, packages) is kept.
+# Based on gmag11/MetaTrader5-Docker's start.sh (MIT); see the Dockerfile for what changed.
+set -u
+export WINEPREFIX=/config/.wine WINEDEBUG=-all
+W=wine
+mt5file="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+mt5setup_url="https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
+# 64-bit: the terminal is 64-bit, and a 32-bit Python never reaches it ("No IPC connection").
+python_url="https://www.python.org/ftp/python/3.9.13/python-3.9.13-amd64.exe"
+python_md5="e7062b85c3624af82079794729618eca"  # as published on python.org
+port=8001
+
+log() { echo "[mt5] $*"; }
+
+# 1. Prefix: Windows 11, and no crash debugger — MT5 takes a running debugger for an attack
+#    ("A debugger has been found running in your system") and refuses to start.
+if [ ! -d "$WINEPREFIX/drive_c" ]; then
+    log "creating the Wine prefix"
+    WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -i >/dev/null 2>&1
+fi
+for args in \
+    'HKCU\Software\Wine|Version|REG_SZ|win11' \
+    'HKCU\Software\Wine\WineDbg|ShowCrashDialog|REG_DWORD|0' \
+    'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug|Debugger|REG_SZ|' \
+    'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug|Auto|REG_SZ|0'; do
+    IFS='|' read -r key name type data <<< "$args"
+    $W reg add "$key" /v "$name" /t "$type" /d "$data" /f >/dev/null 2>&1
+done
+
+# 2. The terminal (MetaQuotes' installer), then start it.
+if [ ! -e "$mt5file" ]; then
+    log "installing MetaTrader 5"
+    curl -fsSL -o /tmp/mt5setup.exe "$mt5setup_url" && $W /tmp/mt5setup.exe /auto
+    rm -f /tmp/mt5setup.exe
+fi
+if [ ! -e "$mt5file" ]; then
+    log "MetaTrader 5 is not installed: cannot start"
+    exit 1
+fi
+log "starting the terminal"
+$W "$mt5file" ${MT5_CMD_OPTIONS:-} &
+
+# 3. 64-bit Python in Wine (a 32-bit one from an older image is set aside, not deleted).
+if ! $W python -c "import struct, sys; sys.exit(struct.calcsize('P') != 8)" >/dev/null 2>&1; then
+    log "installing 64-bit Python 3.9.13 in Wine"
+    old="$WINEPREFIX/drive_c/Program Files (x86)/Python39-32"
+    [ -d "$old" ] && mv "$old" "$old.disabled"
+    curl -fsSL -o /tmp/python-amd64.exe "$python_url" \
+        && echo "$python_md5  /tmp/python-amd64.exe" | md5sum -c - \
+        && $W /tmp/python-amd64.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 Include_launcher=0
+    rm -f /tmp/python-amd64.exe
+fi
+
+# 4. Windows-side packages, the bridge pinned to the Linux side's versions.
+if ! $W python -c "import MetaTrader5, mt5linux, rpyc, sys; sys.exit(rpyc.__version__ != (5, 0, 1))" >/dev/null 2>&1; then
+    log "installing the Windows-side packages"
+    $W python -m pip install -q --no-cache-dir "MetaTrader5>=5.0.45" python-dateutil "rpyc==5.0.1"
+    $W python -m pip install -q --no-cache-dir --no-deps "mt5linux==0.1.9"
+fi
+
+# 5. The bridge (no password: the container's port is never published).
+log "starting the bridge on port $port"
+python3 -m mt5linux --host 0.0.0.0 -p "$port" -w "$W" python.exe &
+sleep 5
+if ss -tln | grep -q ":$port\b"; then log "bridge listening on $port"; else log "bridge NOT listening"; fi
+
+# 6. Answer the dialogs that would hold the terminal (updates, the first-run account wizard,
+#    Wine's Mono prompt) every minute, in the background.
+(
+    while true; do
+        sleep 60
+        $W python 'Z:\Metatrader\dismiss_dialogs.py' 2>/dev/null
+    done
+) &

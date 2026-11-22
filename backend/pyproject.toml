@@ -24,6 +24,7 @@ dependencies = [
     "cryptography>=43",
     "anthropic>=0.60",
     "mcp>=2",  # app.mcp_server: read-only analysis tools for Claude
+    "rpyc==5.0.1",
 ]
 
 [project.optional-dependencies]
