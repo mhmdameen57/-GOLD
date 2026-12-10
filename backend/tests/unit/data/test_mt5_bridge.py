@@ -3,6 +3,7 @@ crosses the wire is what crosses it in production (the mt5 container's mt5linux 
 
 import sys
 import threading
+import time
 import types
 from collections import namedtuple
 from collections.abc import Iterator
@@ -30,8 +31,10 @@ def fake_mt5() -> types.ModuleType:
     m.ORDER_TYPE_BUY = 0
     m.calls = []
     m.shut = False
+    m.hang = 0.0  # seconds every call sleeps: a terminal that stopped answering
 
     def symbol_info_tick(symbol: str) -> Tick:
+        time.sleep(m.hang)
         return Tick(1_795_215_540, 3525.78, 3526.01, 1_795_215_540_123)
 
     def copy_rates_from_pos(symbol: str, timeframe: int, start: int, count: int) -> Any:
@@ -51,6 +54,7 @@ def fake_mt5() -> types.ModuleType:
         return (Position(1001, "XAUUSD", 0.05, 2000.0), Position(1002, "XAUUSD", 0.1, 0.0))
 
     def order_send(request: Any) -> Result:
+        time.sleep(m.hang)
         if type(request) is not dict:  # exactly a dict, as the package requires
             raise TypeError("request must be a dict")
         return Result(10009, 555, Request(request["action"], request["symbol"], request["volume"]))
@@ -86,8 +90,8 @@ def server() -> Iterator[tuple[ThreadedServer, types.ModuleType]]:
         sys.modules["MetaTrader5"] = saved
 
 
-def bridge(srv: ThreadedServer) -> BridgeModule:
-    client = BridgeModule(f"127.0.0.1:{srv.port}")
+def bridge(srv: ThreadedServer, **kwargs: Any) -> BridgeModule:
+    client = BridgeModule(f"127.0.0.1:{srv.port}", **kwargs)
     _clients.append(client)
     return client
 
@@ -151,6 +155,89 @@ def test_unreachable_bridge_raises_a_connection_error() -> None:
 def test_parse_address() -> None:
     assert parse_address("mt5:8001") == ("mt5", 8001)
     assert parse_address("mt5") == ("mt5", 8001)
+
+
+# --- M1-T13: no network outside a call, and a hung terminal is a lost bridge -----------------
+
+
+def test_reading_a_function_crosses_nothing() -> None:
+    """`self._call(self.mt5.order_send, ...)` reads the attribute in the event loop's thread:
+    that must not connect (a 2-minute freeze of candles and Redis writes before)."""
+    attempts: list[tuple[str, int]] = []
+
+    def connect(host: str, port: int) -> Any:
+        attempts.append((host, port))
+        raise ConnectionRefusedError("down")
+
+    mt5 = BridgeModule("mt5:8001", connect=connect)
+    send, last_error = mt5.order_send, mt5.last_error
+    assert callable(send) and callable(last_error) and attempts == []
+    with pytest.raises(BridgeUnavailableError):  # the call itself connects, in its thread
+        send({"action": 1})
+    assert attempts == [("mt5", 8001)]
+
+
+def test_constants_arrive_with_the_connection_and_survive_a_reconnect(server) -> None:  # type: ignore[no-untyped-def]
+    srv, _ = server
+    mt5 = bridge(srv)
+    mt5.symbol_info_tick("XAUUSD")  # connects: the constants come in the same step
+    mt5.close()
+    assert mt5._conn is None
+    assert (mt5.TIMEFRAME_M1, mt5.ORDER_TYPE_BUY) == (1, 0)  # no reconnect needed
+    assert mt5._conn is None
+    with pytest.raises(AttributeError):
+        mt5.NO_SUCH_CONSTANT  # noqa: B018
+
+
+def test_a_call_that_hangs_is_a_lost_bridge_and_the_next_one_reconnects(server) -> None:  # type: ignore[no-untyped-def]
+    srv, module = server
+    mt5 = bridge(srv, timeout=0.3)
+    mt5.symbol_info_tick("XAUUSD")
+    module.hang = 1.0
+    started = time.monotonic()
+    with pytest.raises(BridgeUnavailableError, match="symbol_info_tick"):
+        mt5.symbol_info_tick("XAUUSD")
+    assert time.monotonic() - started < 0.9  # the limit, not the terminal, decides
+    assert mt5._conn is None  # never reused: a late reply could answer the next call
+    module.hang = 0.0
+    assert mt5.symbol_info_tick("XAUUSD").bid == 3525.78
+
+
+def test_each_kind_of_call_has_its_own_limit() -> None:
+    from app.mt5_bridge import call_timeout
+
+    assert call_timeout("initialize") == 120.0
+    assert call_timeout("order_send") == 10.0
+    assert call_timeout("symbol_info_tick") == 5.0
+    assert call_timeout("copy_rates_range") == call_timeout("history_deals_get") == 30.0
+    assert call_timeout("positions_get") == 10.0
+
+
+async def test_an_order_that_times_out_on_the_bridge_is_unknown(server) -> None:  # type: ignore[no-untyped-def]
+    from app.execution.base import BrokerError
+    from app.execution.mt5 import MT5Broker
+
+    srv, module = server
+    broker = MT5Broker(1, "x", "Demo", mt5_module=bridge(srv, timeout=0.3))
+    module.hang = 1.0
+    with pytest.raises(BrokerError) as info:
+        await broker._send({"action": 1, "symbol": "XAUUSD", "volume": 0.05})
+    assert info.value.code == "UNKNOWN"  # it may have reached the broker: reconcile first
+
+
+async def test_last_error_is_read_in_the_executor_thread() -> None:
+    from app.execution.base import BrokerError
+    from app.execution.mt5 import MT5Broker
+
+    threads: list[str] = []
+    module = SimpleNamespace(
+        symbol_info_tick=lambda symbol: None,  # no quote
+        last_error=lambda: threads.append(threading.current_thread().name) or (-1, "no tick"),
+    )
+    broker = MT5Broker(1, "x", "Demo", mt5_module=module)
+    with pytest.raises(BrokerError, match="no tick"):
+        await broker.quote("XAUUSD")
+    assert threads and threads[0].startswith("mt5-exec")
 
 
 # --- the platform's handling of a lost bridge ----------------------------------------------

@@ -113,8 +113,14 @@ class MT5Broker(BrokerExecution):
         except ConnectionError as exc:  # the Linux bridge (app.mt5_bridge) is unreachable
             raise BrokerError("BROKER_DISCONNECTED", str(exc)) from exc
 
-    def _fail(self, code: str, what: str) -> BrokerError:
-        return BrokerError(code, f"{what}: {self.mt5.last_error()}")
+    async def _fail(self, code: str, what: str) -> BrokerError:
+        # last_error() in the executor too: over the bridge it is a network call, and the
+        # package keeps the error of the thread that made the failed call.
+        try:
+            detail = await self._call(self.mt5.last_error)
+        except BrokerError as exc:
+            detail = exc.message
+        return BrokerError(code, f"{what}: {detail}")
 
     # --- Connection / account -----------------------------------------------------------------
 
@@ -132,7 +138,7 @@ class MT5Broker(BrokerExecution):
         if self.path:
             kwargs["path"] = self.path
         if not await self._call(self.mt5.initialize, **kwargs):
-            raise self._fail("BROKER_DISCONNECTED", "MT5 initialize failed")
+            raise await self._fail("BROKER_DISCONNECTED", "MT5 initialize failed")
         return await self.account_info()
 
     async def account_info(self) -> BrokerAccount:
@@ -140,7 +146,7 @@ class MT5Broker(BrokerExecution):
         acc = await self._call(mt5.account_info)
         term = await self._call(mt5.terminal_info)
         if acc is None or term is None or not term.connected:
-            raise self._fail("BROKER_DISCONNECTED", "terminal not connected")
+            raise await self._fail("BROKER_DISCONNECTED", "terminal not connected")
         return BrokerAccount(
             login=str(acc.login),
             server=str(acc.server),
@@ -157,7 +163,7 @@ class MT5Broker(BrokerExecution):
     async def quote(self, symbol: str) -> Quote:
         t = await self._call(self.mt5.symbol_info_tick, symbol)
         if t is None:
-            raise self._fail("BROKER_DISCONNECTED", "no quote")
+            raise await self._fail("BROKER_DISCONNECTED", "no quote")
         return Quote(float(t.bid), float(t.ask), datetime.fromtimestamp(int(t.time), UTC))
 
     # --- Orders ---------------------------------------------------------------------------------
@@ -166,7 +172,7 @@ class MT5Broker(BrokerExecution):
         mt5 = self.mt5
         info = await self._call(mt5.symbol_info, symbol)
         if info is None:
-            raise self._fail("REJECTED", f"unknown symbol {symbol}")
+            raise await self._fail("REJECTED", f"unknown symbol {symbol}")
         flags = int(info.filling_mode)
         if flags & 1:  # SYMBOL_FILLING_FOK
             return int(mt5.ORDER_FILLING_FOK)
@@ -183,7 +189,7 @@ class MT5Broker(BrokerExecution):
             # The bridge dropped while sending: the order may have reached the broker.
             raise BrokerError("UNKNOWN", f"order_send: {exc.message}") from exc
         if result is None:  # the terminal did not answer: the order may or may not exist
-            raise self._fail("UNKNOWN", "order_send returned no result")
+            raise await self._fail("UNKNOWN", "order_send returned no result")
         if result.retcode not in DONE:
             code = RETCODES.get(int(result.retcode), "REJECTED")
             raise BrokerError(
@@ -232,7 +238,7 @@ class MT5Broker(BrokerExecution):
             raise BrokerError("REJECTED", f"a {req.kind} order needs a price")
         info = await self._call(mt5.symbol_info, req.symbol)
         if info is None:
-            raise self._fail("REJECTED", f"unknown symbol {req.symbol}")
+            raise await self._fail("REJECTED", f"unknown symbol {req.symbol}")
         types = {
             ("BUY", "LIMIT"): mt5.ORDER_TYPE_BUY_LIMIT,
             ("SELL", "LIMIT"): mt5.ORDER_TYPE_SELL_LIMIT,
@@ -281,7 +287,7 @@ class MT5Broker(BrokerExecution):
         mt5 = self.mt5
         found = await self._call(mt5.orders_get, symbol=symbol)
         if found is None:
-            raise self._fail("BROKER_DISCONNECTED", "orders_get failed")
+            raise await self._fail("BROKER_DISCONNECTED", "orders_get failed")
         kinds = {
             mt5.ORDER_TYPE_BUY_LIMIT: ("BUY", "LIMIT"),
             mt5.ORDER_TYPE_SELL_LIMIT: ("SELL", "LIMIT"),
@@ -356,7 +362,7 @@ class MT5Broker(BrokerExecution):
         mt5 = self.mt5
         found = await self._call(mt5.positions_get, symbol=symbol)
         if found is None:
-            raise self._fail("BROKER_DISCONNECTED", "positions_get failed")
+            raise await self._fail("BROKER_DISCONNECTED", "positions_get failed")
         return [
             BrokerPosition(
                 ticket=str(p.ticket),
@@ -410,13 +416,13 @@ class MT5Broker(BrokerExecution):
         mt5 = self.mt5
         info = await self._call(mt5.symbol_info, symbol)
         if info is None:
-            raise self._fail("REJECTED", f"unknown symbol {symbol}")
+            raise await self._fail("REJECTED", f"unknown symbol {symbol}")
         q = await self.quote(symbol)
         value = await self._call(
             mt5.order_calc_profit, mt5.ORDER_TYPE_BUY, symbol, 1.0, q.ask, q.ask + 1.0
         )
         if value is None or value <= 0:
-            raise self._fail("REJECTED", f"cannot price {symbol} in the account currency")
+            raise await self._fail("REJECTED", f"cannot price {symbol} in the account currency")
         default = SymbolSpec()
         return SymbolSpec(
             contract_size=Decimal(str(value)).quantize(Decimal("0.000001")),
@@ -429,7 +435,7 @@ class MT5Broker(BrokerExecution):
         mt5 = self.mt5
         found = await self._call(mt5.positions_get)
         if found is None:
-            raise self._fail("BROKER_DISCONNECTED", "positions_get failed")
+            raise await self._fail("BROKER_DISCONNECTED", "positions_get failed")
         risk: Decimal | None = Decimal(0)
         for p in found:
             # The broker prices the move from here to the stop (contract size, account currency).
@@ -458,7 +464,7 @@ class MT5Broker(BrokerExecution):
         mt5 = self.mt5
         found = await self._call(mt5.positions_get)
         if found is None:
-            raise self._fail("BROKER_DISCONNECTED", "positions_get failed")
+            raise await self._fail("BROKER_DISCONNECTED", "positions_get failed")
         return [
             BrokerPosition(
                 ticket=str(p.ticket),
@@ -486,7 +492,7 @@ class MT5Broker(BrokerExecution):
             mt5.history_deals_get, since - 86_400, int(datetime.now(UTC).timestamp()) + 172_800
         )
         if deals is None:
-            raise self._fail("BROKER_DISCONNECTED", "history_deals_get failed")
+            raise await self._fail("BROKER_DISCONNECTED", "history_deals_get failed")
         total = sum(
             (
                 Decimal(str(d.profit))
@@ -506,7 +512,7 @@ class MT5Broker(BrokerExecution):
             mt5.history_deals_get, 0, int(datetime.now(UTC).timestamp()) + 172_800
         )
         if deals is None:
-            raise self._fail("BROKER_DISCONNECTED", "history_deals_get failed")
+            raise await self._fail("BROKER_DISCONNECTED", "history_deals_get failed")
         # Deal times are the server's wall clock written as epoch seconds: the date is the day.
         return {
             datetime.fromtimestamp(int(d.time), UTC).date()

@@ -128,8 +128,14 @@ class MT5Source(LivePriceSource, PriceSource):
         except ConnectionError as exc:  # the Linux bridge (app.mt5_bridge) is unreachable
             raise MT5Error(str(exc)) from exc
 
-    def _error(self, what: str) -> MT5Error:
-        return MT5Error(f"{what}: {self.mt5.last_error()}")
+    async def _error(self, what: str) -> MT5Error:
+        # last_error() in the executor too: over the bridge it is a network call, and the
+        # package keeps the error of the thread that made the failed call.
+        try:
+            detail = await self._call(self.mt5.last_error)
+        except MT5Error as exc:
+            detail = str(exc)
+        return MT5Error(f"{what}: {detail}")
 
     # --- Connection ------------------------------------------------------------------------
 
@@ -147,7 +153,7 @@ class MT5Source(LivePriceSource, PriceSource):
         if c.path:
             kwargs["path"] = c.path
         if not await self._call(mt5.initialize, **kwargs):
-            raise self._error("MT5 initialize failed")
+            raise await self._error("MT5 initialize failed")
         if not c.password:
             acc = await self._call(mt5.account_info)
             if acc is None or acc.login != c.login or (c.server and acc.server != c.server):
@@ -157,10 +163,10 @@ class MT5Source(LivePriceSource, PriceSource):
                     "log in to that account in MT5"
                 )
         if not await self._call(mt5.symbol_select, c.symbol, True):
-            raise self._error(f"symbol {c.symbol!r} not available")
+            raise await self._error(f"symbol {c.symbol!r} not available")
         info = await self._call(mt5.symbol_info, c.symbol)
         if info is None:
-            raise self._error(f"no info for {c.symbol!r}")
+            raise await self._error(f"no info for {c.symbol!r}")
         await self._check_clock()
         spec = {
             "symbol": c.symbol,
@@ -233,7 +239,7 @@ class MT5Source(LivePriceSource, PriceSource):
             utc_to_server_epoch(end, self.config.utc_offset),
         )
         if rates is None:
-            raise self._error("copy_rates_range failed")
+            raise await self._error("copy_rates_range failed")
         now = self._now()
         out = []
         for r in rates:
@@ -272,7 +278,7 @@ class MT5Source(LivePriceSource, PriceSource):
         mt5 = self.mt5
         first = await self._call(mt5.symbol_info_tick, symbol)
         if first is None:
-            raise self._error("no tick")
+            raise await self._error("no tick")
         last_ms = int(first.time_msc)
         seen: set[tuple[int, float, float]] = set()
         bid = ask = 0.0
@@ -294,7 +300,7 @@ class MT5Source(LivePriceSource, PriceSource):
                 mt5.COPY_TICKS_ALL,
             )
             if ticks is None:
-                raise self._error("copy_ticks_from failed")
+                raise await self._error("copy_ticks_from failed")
             for t in ticks:
                 ms = int(t["time_msc"])
                 key = (ms, float(t["bid"]), float(t["ask"]))

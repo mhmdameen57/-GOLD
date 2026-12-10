@@ -15,6 +15,15 @@ What crosses the bridge, and how:
   shutdown() closes this connection only: the bridge serves one MetaTrader5 session to every
              client (price feed and execution worker), and a remote shutdown would end theirs
 
+Where the network is touched (M1-T13): only inside a call, which the callers make in their
+executor thread. Reading `mt5.order_send` returns a local function without a round trip, and the
+constants (TIMEFRAME_M1, ORDER_TYPE_BUY...) arrive in one batch when the connection opens. So the
+event loop never waits on the bridge, and the connection is used from one thread only.
+
+A call that times out (each kind has its own limit) or loses the connection closes it and raises
+BridgeUnavailableError, a ConnectionError: the callers map it to MT5Error / BROKER_DISCONNECTED,
+and order_send's to UNKNOWN (the order may have reached the broker).
+
 Bridge versions must match the server (mt5/Containerfile): rpyc 5.0.1.
 """
 
@@ -28,7 +37,32 @@ from rpyc.core.netref import BaseNetref
 from rpyc.utils.classic import deliver, obtain
 
 DEFAULT_PORT = 8001
-CALL_TIMEOUT = 120.0  # seconds: initialize() can wait for the terminal for a minute
+
+# Seconds a call may take before the bridge counts as lost. initialize() can wait for the
+# terminal for a minute; an order must answer fast or be reconciled; a tick is polled every 0.2 s.
+CALL_TIMEOUTS: dict[str, float] = {
+    "initialize": 120.0,
+    "login": 120.0,
+    "symbol_info_tick": 5.0,
+    "order_send": 10.0,
+    "order_check": 10.0,
+}
+BULK_TIMEOUT = 30.0  # copy_rates_*, copy_ticks_*, history_*: a backfill moves a lot of data
+DEFAULT_TIMEOUT = 10.0
+
+# The package's constants, read in one round trip when a connection opens.
+_CONSTANTS = (
+    "{k: v for k, v in vars(__import__('MetaTrader5')).items()"
+    " if k.isupper() and type(v) in (int, float, str)}"
+)
+
+
+def call_timeout(name: str) -> float:
+    if name in CALL_TIMEOUTS:
+        return CALL_TIMEOUTS[name]
+    if name.startswith(("copy_", "history_")):
+        return BULK_TIMEOUT
+    return DEFAULT_TIMEOUT
 
 
 class BridgeUnavailableError(ConnectionError):
@@ -50,30 +84,31 @@ class BridgeModule:
         self,
         address: str,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float | None = None,
         connect: Callable[[str, int], Any] | None = None,
     ) -> None:
+        """`timeout`: one limit for every call instead of CALL_TIMEOUTS (tests)."""
         self.host, self.port = parse_address(address)
         self.timeout = timeout
         self._connect = connect or rpyc.classic.connect
         self._conn: Any = None
-        self._constants: dict[str, Any] = {}
+        self._constants: dict[str, Any] = {}  # kept across reconnects: they never change
 
     # --- connection ------------------------------------------------------------------------
 
     def _connection(self) -> Any:
         if self._conn is None or self._conn.closed:
             try:
-                self._conn = self._connect(self.host, self.port)
-            except OSError as exc:
+                conn = self._connect(self.host, self.port)
+                conn._config["sync_request_timeout"] = self.timeout or DEFAULT_TIMEOUT
+                if not self._constants:
+                    self._constants = dict(obtain(conn.eval(_CONSTANTS)))
+            except (EOFError, OSError) as exc:  # OSError: refused, reset and TimeoutError
                 raise BridgeUnavailableError(
-                    f"MT5 bridge {self.host}:{self.port} unreachable: {exc}"
+                    f"MT5 bridge {self.host}:{self.port} unreachable: {exc!r}"
                 ) from exc
-            self._conn._config["sync_request_timeout"] = self.timeout
+            self._conn = conn
         return self._conn
-
-    def _remote(self) -> Any:
-        return self._connection().modules.MetaTrader5
 
     def close(self) -> None:
         conn, self._conn = self._conn, None
@@ -87,30 +122,32 @@ class BridgeModule:
             raise AttributeError(name)
         if name == "shutdown":  # this client only, never the shared remote session
             return self.close
-        if name in self._constants:
-            return self._constants[name]
-        try:
-            value = getattr(self._remote(), name)
-        except (EOFError, ConnectionError) as exc:
-            self.close()
-            raise BridgeUnavailableError(f"MT5 bridge lost: {exc}") from exc
-        if isinstance(value, BaseNetref):  # a function (or object) of the remote package
-            return lambda *args, **kwargs: self._invoke(name, args, kwargs)
-        self._constants[name] = value  # TIMEFRAME_M1, ORDER_TYPE_BUY, ...: plain values
-        return value
+        if name.isupper():  # TIMEFRAME_M1, ORDER_TYPE_BUY...: plain values
+            if not self._constants:
+                # Only before the first call: every caller connects (in its executor) first.
+                self._connection()
+            try:
+                return self._constants[name]
+            except KeyError:
+                raise AttributeError(name) from None
+        # A function of the package: nothing crosses the bridge until it is called.
+        return lambda *args, **kwargs: self._invoke(name, args, kwargs)
 
     def _invoke(self, name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        conn = self._connection()
         try:
-            fn = getattr(self._remote(), name)
-            conn = self._connection()
+            conn._config["sync_request_timeout"] = self.timeout or call_timeout(name)
+            fn = getattr(conn.modules.MetaTrader5, name)
             result = fn(
                 *(self._argument(conn, a) for a in args),
                 **{k: self._argument(conn, v) for k, v in kwargs.items()},
             )
             return self._local(result)
-        except (EOFError, ConnectionError) as exc:
+        except (EOFError, OSError) as exc:
+            # TimeoutError (rpyc's sync_request_timeout) is an OSError, not a ConnectionError.
+            # The connection may still carry the late reply: never reuse it.
             self.close()
-            raise BridgeUnavailableError(f"MT5 bridge lost during {name}: {exc}") from exc
+            raise BridgeUnavailableError(f"MT5 bridge lost during {name}: {exc!r}") from exc
 
     @staticmethod
     def _argument(conn: Any, value: Any) -> Any:
