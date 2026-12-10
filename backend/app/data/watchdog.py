@@ -3,14 +3,14 @@
 The live feed (P1-T05) writes the last tick time to `market:last_tick:<SYMBOL>`. Every 30 s this
 job checks it: during market hours, no tick for > 120 s ⇒ set `system:data_stale` (the signal
 engine refuses to trade on stale data) and publish one `data.stale` alert; the first fresh tick
-publishes `data.recovered`. Market closures are never reported as stale.
+publishes `data.recovered`. Market closures are never reported as stale. Alerts go on the
+standard bus (`events:system`), which the Telegram dispatcher and the WebSocket consume.
 
 Ticks alone miss one failure: after the machine sleeps, ticks resume at once while the hours
 missed are only backfilled a few minutes later (app.data.live guard). `candle_gap` finds such a
 hole in the stored M1 history, so the analysis can say its candles are incomplete.
 """
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,13 +21,13 @@ import structlog
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.events import DATA_STALE_KEY, publish
 from app.data.market_hours import is_market_open, market_open_mask
 
 log = structlog.get_logger()
 
 STALE_AFTER = timedelta(seconds=120)
-STALE_FLAG = "system:data_stale"
-ALERT_CHANNEL = "system.alerts"
+STALE_FLAG = DATA_STALE_KEY
 
 GAP_WINDOW = timedelta(hours=24)  # how far back the M1 history is checked
 GAP_SETTLE = timedelta(minutes=3)  # the newest minutes may not be stored yet
@@ -71,14 +71,14 @@ async def run_watchdog(
     elif decision.transition == "recovered":
         await redis.delete(STALE_FLAG)
     if decision.transition:
+        event_type = f"data.{decision.transition}"
         payload = {
-            "type": f"data.{decision.transition}",
             "symbol": symbol,
             "last_tick": last_tick.isoformat() if last_tick else None,
             "at": now.isoformat(),
         }
-        await redis.publish(ALERT_CHANNEL, json.dumps(payload))
-        log.warning("data_watchdog", **payload)
+        await publish(redis, "system", event_type, payload)
+        log.warning("data_watchdog", alert=event_type, **payload)
     return decision
 
 

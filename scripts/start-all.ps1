@@ -51,6 +51,18 @@ function Wait-Until([scriptblock]$check, [int]$seconds, [string]$what) {
 
 Write-Host "Gold platform - starting" -ForegroundColor Cyan
 
+# This machine can place orders: the services refuse the public development SECRET_KEY
+# (app.config), and would only fail inside their hidden windows. Say it here instead.
+$secret = Get-EnvValue 'SECRET_KEY'
+if ((Get-EnvValue 'MT5_TRADING_PASSWORD') -and ($secret.Length -lt 32 -or $secret.StartsWith('dev-only'))) {
+  Write-Host "SECRET_KEY in backend/.env is missing or weak, and this machine can place orders." -ForegroundColor Red
+  Write-Host "Add a line SECRET_KEY=<value> with a value from:" -ForegroundColor Red
+  Write-Host "  python -c `"import secrets; print(secrets.token_urlsafe(48))`"" -ForegroundColor Yellow
+  Write-Host "Everyone is signed out, and 2FA must be set up again:" -ForegroundColor Red
+  Write-Host "  python -m app.users reset-password <email> --disable-2fa" -ForegroundColor Yellow
+  exit 1
+}
+
 # MetaTrader 5: prices and orders need the terminal open and logged in to the account in .env.
 if (-not (Get-Process terminal64 -ErrorAction SilentlyContinue)) {
   $mt5 = Get-EnvValue 'MT5_PATH'

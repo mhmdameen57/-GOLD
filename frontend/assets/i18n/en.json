@@ -435,7 +435,7 @@
     "have_account": "Already registered?",
     "login_link": "Sign in",
     "register_title": "Create account",
-    "register_subtitle": "The first account becomes the platform administrator",
+    "register_subtitle": "A viewer account for signals; the administrator grants management rights",
     "submit_register": "Create account",
     "disclaimer_title": "Risk disclaimer",
     "disclaimer_text": "Leveraged gold trading is high risk and you can lose all of your capital. Signals are a decision aid, not investment advice, and past performance does not guarantee future results. Always start on a demo account.",
@@ -910,7 +910,7 @@
     },
     "start": {
       "title": "First steps",
-      "i1": "Create an account on the registration page. The first account becomes the platform administrator, the only one who can change risk and strategies.",
+      "i1": "The administrator account is created on the server with python -m app.users create-admin; only it changes risk and strategies, sees the account and executes. Public registration is closed by default, and an account made there sees the signals only.",
       "i2": "Turn on two-step verification in Settings → Security and keep the backup codes somewhere safe.",
       "i3": "Set the paper account balance and the risk per trade in Settings → Risk management.",
       "i4": "Choose the trading hours and strategies, and link Telegram if you want signals sent to you.",

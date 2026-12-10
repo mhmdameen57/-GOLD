@@ -220,7 +220,7 @@ async def performance() -> dict[str, Any]:
     from app.redis_client import get_redis
 
     async with _session() as s:
-        res = await get_performance(s, get_redis(), from_=None, to=None)
+        res = await get_performance(s, get_redis(), MCP_USER, from_=None, to=None)  # type: ignore[arg-type]
     res.pop("equity", None)  # the curve is long; the summary carries its drawdown
     return _json(res)
 
@@ -265,8 +265,8 @@ async def account() -> dict[str, Any]:
     from app.redis_client import get_redis
 
     async with _session() as s:
-        acc = await get_account(s, get_redis())
-        execution = await get_execution_status(s, get_redis())
+        acc = await get_account(s, get_redis(), MCP_USER)  # type: ignore[arg-type]
+        execution = await get_execution_status(s, get_redis(), MCP_USER)  # type: ignore[arg-type]
     broker = execution["broker"]
     broker.pop("external", None)  # list_trades shows positions
     return _json(acc | {"execution_mode": execution["mode"], "broker": broker})
@@ -283,7 +283,12 @@ async def trades(
 
     async with _session() as s:
         res = await list_trades(
-            s, get_redis(), state=state, limit=min(max(limit, 1), 200), offset=0
+            s,
+            get_redis(),
+            MCP_USER,  # type: ignore[arg-type]
+            state=state,
+            limit=min(max(limit, 1), 200),
+            offset=0,
         )
     return _json(res)
 

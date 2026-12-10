@@ -8,6 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from starlette.testclient import TestClient
 
+from app.config import get_settings
 from app.core.security import create_token, password_problems, verify_password
 from app.models.audit import AuditLog
 from app.models.user import RefreshToken, User
@@ -18,11 +19,25 @@ pytestmark = pytest.mark.real_auth
 PASSWORD = "Gold-bars-2026"
 
 
+@pytest.fixture(autouse=True)
+def _open_registration(monkeypatch):  # type: ignore[no-untyped-def]
+    """Registration is closed by default (T0-2); these tests exercise the open form."""
+    monkeypatch.setattr(get_settings(), "registration_enabled", True)
+
+
 async def register(api: AsyncClient, email: str = "owner@example.com", **kw) -> dict:  # type: ignore[no-untyped-def, type-arg]
     body = {"email": email, "password": PASSWORD, "disclaimer_accepted": True, **kw}
     res = await api.post("/api/v1/auth/register", json=body)
     assert res.status_code == 201, res.text
     return res.json()["user"]  # type: ignore[no-any-return]
+
+
+async def promote(sessions, email: str = "owner@example.com") -> None:  # type: ignore[no-untyped-def]
+    """What python -m app.users create-admin does: registration never makes an admin."""
+    async with sessions() as s:
+        user = await s.scalar(select(User).where(User.email == email))
+        user.role = "admin"  # type: ignore[union-attr]
+        await s.commit()
 
 
 def test_password_rules() -> None:
@@ -34,7 +49,7 @@ def test_password_rules() -> None:
     assert verify_password(None, "anything") == (False, False)
 
 
-async def test_register_rules_first_user_is_admin_and_session_cookies(api, sessions) -> None:  # type: ignore[no-untyped-def]
+async def test_register_rules_never_an_admin_and_session_cookies(api, sessions) -> None:  # type: ignore[no-untyped-def]
     weak = await api.post(
         "/api/v1/auth/register",
         json={"email": "a@example.com", "password": "weak", "disclaimer_accepted": True},
@@ -48,7 +63,8 @@ async def test_register_rules_first_user_is_admin_and_session_cookies(api, sessi
     assert no_disclaimer.json()["error"]["code"] == "DISCLAIMER_REQUIRED"
 
     owner = await register(api, "Owner@Example.com")
-    assert owner["email"] == "owner@example.com" and owner["role"] == "admin"
+    # Not even the first account: an open form must not hand out the trading machine (T0-2).
+    assert owner["email"] == "owner@example.com" and owner["role"] == "user"
     assert {"access_token", "refresh_token", "csrf_token"} <= set(api.cookies.keys())
     me = await api.get("/api/v1/me")
     assert me.json()["email"] == "owner@example.com"
@@ -95,8 +111,18 @@ async def test_expired_or_forged_access_token_is_rejected(api) -> None:  # type:
     assert (await api.get("/api/v1/me")).status_code == 401
 
 
-async def test_csrf_double_submit(api, redis) -> None:  # type: ignore[no-untyped-def]
+async def test_registration_is_closed_by_default(api, sessions, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(get_settings(), "registration_enabled", False)
+    body = {"email": "a@example.com", "password": PASSWORD, "disclaimer_accepted": True}
+    res = await api.post("/api/v1/auth/register", json=body)
+    assert res.status_code == 403 and res.json()["error"]["code"] == "REGISTRATION_CLOSED"
+    async with sessions() as s:
+        assert await s.scalar(select(User)) is None
+
+
+async def test_csrf_double_submit(api, sessions, redis) -> None:  # type: ignore[no-untyped-def]
     await register(api)
+    await promote(sessions)
     missing = await api.post("/api/v1/kill-switch", json={"active": True})
     assert missing.status_code == 403 and missing.json()["error"]["code"] == "CSRF_FAILED"
     wrong = await api.post(

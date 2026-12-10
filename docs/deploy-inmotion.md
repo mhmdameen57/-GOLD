@@ -124,8 +124,12 @@ curl -sI https://gold.nowtzkara.com/api/v1/health | grep -i x-cache
 ```
 إذا ظهر `X-Cache-Status: HIT` في الطلب الثاني: **WHM ← NGINX Manager ← عطّل الكاش لحساب `nowtzkara`**.
 
-## 7. أول حساب = المدير (فوراً)
-افتح `https://gold.nowtzkara.com/register.html` وأنشئ حسابك **مباشرة بعد الخطوة 6**. أول حساب يصبح مدير المنصة. ثم فعّل التحقق بخطوتين من الإعدادات.
+## 7. حساب المدير (فوراً)
+التسجيل العام مغلق (`REGISTRATION_ENABLED=false`)، ولا يصبح أي حساب مسجَّل مديراً. أنشئ حسابك من الخادم **مباشرة بعد الخطوة 6**:
+```bash
+podman compose run --rm api python -m app.users create-admin you@example.com
+```
+يطلب كلمة المرور مرتين دون أن تظهر. الأمر نفسه يرقّي حساباً موجوداً إلى مدير. ثم ادخل من `/login.html` وفعّل التحقق بخطوتين من الإعدادات.
 
 ## 8. البيانات التاريخية (من ملف، لأن Dukascopy محجوب من السيرفر)
 على جهازك: `backend\.data\export\xauusd-history.zip` (27 MB): M1 من 2021-09 إلى 2026-10-08، و H1 من 2007.

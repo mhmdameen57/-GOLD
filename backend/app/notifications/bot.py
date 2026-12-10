@@ -3,8 +3,10 @@
     python -m app.notifications.bot
 
 Two concurrent loops:
-  • commands (long polling): /start <token> links a chat; /status /signals /stop /resume /help
-    work only for linked chats. /stop and /resume ask for confirmation with inline buttons.
+  • commands (long polling): /start <token> links a private chat to the admin who made the token;
+    /status /signals /stop /resume /help work only there, for the Telegram account that linked it,
+    while that platform account is active and an admin. /stop and /resume ask for confirmation
+    with inline buttons, which obey the same rule.
   • dispatcher: forwards bus events — approved signals, outcomes, system alerts, execution
     results — to linked chats. In semi-auto mode a signal carries a signed "execute" button.
     Identical alerts are sent at most once per 10 minutes; loss-limit alerts once per trading day.
@@ -13,6 +15,7 @@ Two concurrent loops:
 import asyncio
 import json
 import sys
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,6 +29,7 @@ from app.core.events import EVENT_PREFIX, heartbeat_forever
 from app.data.repository import dialect_insert
 from app.execution.worker import COMMANDS_KEY
 from app.models.signals import Signal, TelegramLink
+from app.models.user import User
 from app.notifications import actions
 from app.notifications import templates as tpl
 from app.notifications.telegram import TelegramClient, TelegramError, inline_keyboard
@@ -48,6 +52,14 @@ ALERT_TYPES = {
     "ai.budget_exceeded",
 }
 EXECUTE_LABEL = "⚡ تنفيذ على الحساب التجريبي"
+NOT_ALLOWED = "غير مسموح"
+PRIVATE_ONLY = "الربط متاح في المحادثة الخاصة مع البوت فقط."
+LINK_REFUSED = "رمز الربط غير صالح أو منتهي. أنشئ رمزاً جديداً من الإعدادات."
+
+
+def actor_of(user: User) -> str:
+    """Audit actor for an action taken from Telegram: the platform account behind the chat."""
+    return f"telegram:{user.email}"
 
 
 class BotService:
@@ -66,16 +78,36 @@ class BotService:
     # --- recipients -------------------------------------------------------------------------
 
     async def linked_chats(self) -> list[int]:
+        """Chats that receive signals and account news: linked by an account that is still an
+        active admin. A disabled or demoted admin's chat goes quiet at once."""
         async with self.sessions() as s:
             rows = await s.scalars(
-                select(TelegramLink.chat_id).where(TelegramLink.active.is_(True))
+                select(TelegramLink.chat_id)
+                .join(User, User.id == TelegramLink.user_id)
+                .where(
+                    TelegramLink.active.is_(True),
+                    User.is_active.is_(True),
+                    User.role == "admin",
+                )
             )
             return list(rows)
 
-    async def is_linked(self, chat_id: int) -> bool:
+    async def account_for(self, chat_id: int | None, telegram_user_id: int | None) -> User | None:
+        """The admin a chat acts for, checked again on every command and button (T0-1): the link
+        is active, the Telegram account is the one that linked it, and the platform account is
+        still active and an admin. None: refuse."""
+        if not chat_id or not telegram_user_id:
+            return None
         async with self.sessions() as s:
             link = await s.get(TelegramLink, chat_id)
-            return bool(link and link.active)
+            if link is None or not link.active or link.user_id is None:
+                return None
+            if link.telegram_user_id != telegram_user_id:
+                return None
+            user = await s.get(User, link.user_id)
+            if user is None or not user.is_active or user.role != "admin":
+                return None
+            return user
 
     async def send(self, chat_id: int, text: str, markup: dict[str, Any] | None = None) -> None:
         try:
@@ -112,10 +144,11 @@ class BotService:
         command, _, arg = text.partition(" ")
         command = command.split("@")[0].lower()
 
+        sender = message.get("from") or {}
         if command == "/start":
-            await self._link(chat_id, arg.strip(), (message.get("from") or {}).get("username"))
+            await self._link(chat_id, chat.get("type"), arg.strip(), sender)
             return
-        if not await self.is_linked(chat_id):
+        if await self.account_for(chat_id, sender.get("id")) is None:
             await self.send(
                 chat_id,
                 tpl.NOT_LINKED,
@@ -140,19 +173,41 @@ class BotService:
         else:
             await self.send(chat_id, tpl.HELP)
 
-    async def _link(self, chat_id: int, token: str, username: str | None) -> None:
-        owner = await self.redis.getdel(f"telegram:link:{token}") if token else None
-        if not owner:
-            await self.send(chat_id, "رمز الربط غير صالح أو منتهي. أنشئ رمزاً جديداً من الإعدادات.")
+    async def _link(
+        self, chat_id: int, chat_type: str | None, token: str, sender: dict[str, Any]
+    ) -> None:
+        # A group would hand the trading buttons to every member: private chats only. Checked
+        # before the token is used, so the admin can retry in the right chat.
+        if chat_type != "private" or not sender.get("id"):
+            await self.send(chat_id, PRIVATE_ONLY)
             return
+        owner = await self.redis.getdel(f"telegram:link:{token}") if token else None
+        try:
+            user_id = uuid.UUID(str(owner)) if owner else None
+        except ValueError:  # a token from before T0-1 held "user:<email>"
+            user_id = None
         async with self.sessions() as s:
-            stmt = dialect_insert(s, TelegramLink).values(
-                chat_id=chat_id, username=username, active=True
-            )
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["chat_id"], set_={"active": True, "username": username}
-            )
+            user = await s.get(User, user_id) if user_id else None
+            if user is None or not user.is_active or user.role != "admin":
+                await self.send(chat_id, LINK_REFUSED)
+                return
+            values = {
+                "user_id": user.id,
+                "telegram_user_id": sender["id"],
+                "username": sender.get("username"),
+                "active": True,
+            }
+            stmt = dialect_insert(s, TelegramLink).values(chat_id=chat_id, **values)
+            stmt = stmt.on_conflict_do_update(index_elements=["chat_id"], set_=values)
             await s.execute(stmt)
+            await audit(
+                s,
+                actor=actor_of(user),
+                action="telegram.linked",
+                entity="telegram_link",
+                entity_id=str(chat_id),
+                payload={"telegram_user_id": sender["id"], "username": sender.get("username")},
+            )
             await s.commit()
         await self.send(
             chat_id, "✅ تم ربط هذه المحادثة. ستصلك الإشارات والتنبيهات هنا.\n\n" + tpl.HELP
@@ -162,28 +217,29 @@ class BotService:
         data = cq.get("data", "")
         message = cq.get("message") or {}
         chat_id = (message.get("chat") or {}).get("id")
+        # Whoever pressed the button, not whoever the chat belongs to.
+        user = await self.account_for(chat_id, (cq.get("from") or {}).get("id"))
         if data.startswith(f"{actions.PREFIX}:"):
-            await self._execute_callback(cq["id"], chat_id, data)
+            await self._execute_callback(cq["id"], user, data)
+            return
+        if user is None or not chat_id:
+            await self.client.answer_callback(cq["id"], NOT_ALLOWED)
             return
         await self.client.answer_callback(cq["id"])
-        if not chat_id or not await self.is_linked(chat_id):
-            return
         if data in ("kill:on", "kill:off"):
             async with self.sessions() as s:
-                await set_state(
-                    self.redis, s, active=data == "kill:on", actor=f"telegram:{chat_id}"
-                )
+                await set_state(self.redis, s, active=data == "kill:on", actor=actor_of(user))
             text = "⛔ تم تفعيل إيقاف الطوارئ." if data == "kill:on" else "▶️ تم استئناف التداول."
         else:
             text = "تم الإلغاء."
         await self.client.edit_message(chat_id, message["message_id"], text)
 
-    async def _execute_callback(self, callback_id: str, chat_id: int | None, data: str) -> None:
+    async def _execute_callback(self, callback_id: str, user: User | None, data: str) -> None:
         """Semi-auto (P5-T08): queue the same command as the web button. The worker re-checks the
         mode, the signal, the broker and every risk limit, and reports back in this chat."""
         signal_id = actions.parse_execute_callback(self.secret, data, datetime.now(UTC))
-        if not chat_id or not await self.is_linked(chat_id):
-            await self.client.answer_callback(callback_id, "غير مسموح")
+        if user is None:
+            await self.client.answer_callback(callback_id, NOT_ALLOWED)
             return
         if signal_id is None:
             await self.client.answer_callback(callback_id, "انتهت صلاحية الزر أو أنه غير صالح")
@@ -195,7 +251,7 @@ class BotService:
                 return
             await audit(
                 s,
-                actor=f"telegram:{chat_id}",
+                actor=actor_of(user),
                 action="execution.queued",
                 entity="signal",
                 entity_id=signal_id,
@@ -203,7 +259,7 @@ class BotService:
             await s.commit()
         await self.redis.rpush(  # type: ignore[misc]
             COMMANDS_KEY,
-            json.dumps({"op": "execute", "signal_id": signal_id, "actor": f"telegram:{chat_id}"}),
+            json.dumps({"op": "execute", "signal_id": signal_id, "actor": actor_of(user)}),
         )
         await self.client.answer_callback(callback_id, "⏳ تم إرسال أمر التنفيذ")
 

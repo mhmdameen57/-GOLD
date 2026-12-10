@@ -53,7 +53,7 @@ async def queue_command(redis: Redis, command: dict[str, Any]) -> None:
 
 
 @router.get("/execution/status")
-async def get_execution_status(session: Session, redis: RedisDep) -> dict[str, Any]:
+async def get_execution_status(session: Session, redis: RedisDep, _: AdminUser) -> dict[str, Any]:
     settings = await load_settings(session)
     return {"mode": settings.execution_mode, "broker": await broker_status(redis)}
 
@@ -97,6 +97,7 @@ async def execute_signal(
 @router.get("/executions")
 async def list_executions(
     session: Session,
+    _: AdminUser,
     signal_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,

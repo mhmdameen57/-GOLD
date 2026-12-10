@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     Numeric,
@@ -194,6 +195,16 @@ class TelegramLink(Base):
         BigInteger().with_variant(Integer(), "sqlite"), primary_key=True
     )
     username: Mapped[str | None] = mapped_column(Text)
+    # The admin who created the link token (T0-1): the chat acts as this account, and stops
+    # working when it is disabled or no longer an admin. NULL only on links made before 0013,
+    # which that migration deactivated.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # The Telegram account that sent /start: only it may press this chat's buttons.
+    telegram_user_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite")
+    )
     language: Mapped[str] = mapped_column(Text, nullable=False, server_default="ar")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     linked_at: Mapped[datetime] = mapped_column(

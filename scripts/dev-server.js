@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'frontend');
 const PORT = Number(process.env.PORT ?? 5173);
+// Loopback only: this server also runs the trading machine's UI. HOST=0.0.0.0 opens it to the LAN.
+const HOST = process.env.HOST ?? '127.0.0.1';
 const API = new URL(process.env.API_URL ?? 'http://127.0.0.1:8000');
 
 const CSP =
@@ -27,9 +29,23 @@ const TYPES = {
   '.woff2': 'font/woff2',
 };
 
+// The API rate-limits logins by X-Real-IP: set it from the socket, never from the client.
+function proxiedHeaders(req) {
+  const headers = { ...req.headers };
+  delete headers['x-forwarded-for'];
+  headers['x-real-ip'] = req.socket.remoteAddress ?? '';
+  return headers;
+}
+
 function proxy(req, res) {
   const upstream = http.request(
-    { host: API.hostname, port: API.port, path: req.url, method: req.method, headers: req.headers },
+    {
+      host: API.hostname,
+      port: API.port,
+      path: req.url,
+      method: req.method,
+      headers: proxiedHeaders(req),
+    },
     (up) => {
       res.writeHead(up.statusCode ?? 502, up.headers);
       up.pipe(res);
@@ -47,11 +63,16 @@ function proxy(req, res) {
 }
 
 async function resolveFile(urlPath) {
-  const clean = decodeURIComponent(urlPath.split('?')[0]);
+  let clean;
+  try {
+    clean = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return null; // malformed escape such as /%E0: a 404, not a crash of the whole server
+  }
   const candidates = clean.endsWith('/') ? [`${clean}index.html`] : [clean, `${clean}.html`];
   for (const candidate of candidates) {
     const file = path.join(ROOT, path.normalize(candidate));
-    if (!file.startsWith(ROOT)) return null; // path traversal
+    if (!file.startsWith(ROOT + path.sep)) return null; // path traversal (and ../frontend-x)
     try {
       if ((await stat(file)).isFile()) return file;
     } catch {
@@ -81,8 +102,11 @@ server.on('upgrade', (req, socket, head) => {
   const upstream = net.connect(Number(API.port || 80), API.hostname, () => {
     const lines = [`GET /api/v1/ws HTTP/1.1`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i].toLowerCase();
+      if (name === 'x-real-ip' || name === 'x-forwarded-for') continue;
       lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
     }
+    lines.push(`X-Real-IP: ${req.socket.remoteAddress ?? ''}`);
     upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
     if (head?.length) upstream.write(head);
     socket.pipe(upstream).pipe(socket);
@@ -95,6 +119,6 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('error', close);
 });
 
-server.listen(PORT, () => {
-  console.log(`Frontend: http://localhost:${PORT}  (API proxied to ${API.origin})`);
+server.listen(PORT, HOST, () => {
+  console.log(`Frontend: http://${HOST}:${PORT}  (API proxied to ${API.origin})`);
 });

@@ -187,7 +187,7 @@ def test_watchdog_evaluate(last_tick, now, was_stale, stale, transition) -> None
 async def test_watchdog_sets_flag_and_publishes_once() -> None:
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     pubsub = redis.pubsub()
-    await pubsub.subscribe("system.alerts")
+    await pubsub.subscribe("events:system")  # the channel the Telegram bot and the WS listen to
     await pubsub.get_message(timeout=0.1)  # consume the subscribe confirmation
     await redis.set(last_tick_key("XAUUSD"), str((WED_NOON - timedelta(minutes=5)).timestamp()))
 
@@ -203,8 +203,10 @@ async def test_watchdog_sets_flag_and_publishes_once() -> None:
 
     messages = []
     while (m := await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1)) is not None:
-        messages.append(json.loads(m["data"])["type"])
-    assert messages == ["data.stale", "data.recovered"]
+        messages.append(json.loads(m["data"]))
+    assert [m["type"] for m in messages] == ["data.stale", "data.recovered"]
+    assert all(m["channel"] == "system" for m in messages)  # the standard bus envelope
+    assert messages[0]["data"]["last_tick"] == (WED_NOON - timedelta(minutes=5)).isoformat()
     await redis.aclose()
 
 

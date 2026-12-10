@@ -11,13 +11,13 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
-    baseURL: `http://localhost:${PORT}`,
+    baseURL: `http://127.0.0.1:${PORT}`,
     trace: 'retain-on-failure',
   },
   webServer: {
     command: 'node scripts/dev-server.js',
     env: { PORT: String(PORT) },
-    url: `http://localhost:${PORT}/404.html`,
+    url: `http://127.0.0.1:${PORT}/404.html`,
     reuseExistingServer: !process.env.CI,
   },
   projects: [

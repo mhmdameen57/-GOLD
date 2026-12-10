@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     telegram_bot_username: str = ""  # for deep links t.me/<username>?start=<token>
     telegram_admin_chat_ids: list[int] = []  # also receive system alerts
 
+    # Public sign-up (POST /auth/register). Off: accounts come from `python -m app.users
+    # create-admin` and the admin page. A sign-up is always a plain user, never an admin.
+    registration_enabled: bool = False
+
     # AI layer (P6). Without a provider every AI feature falls back to its non-AI version.
     # Provider "auto": Anthropic when ANTHROPIC_API_KEY is set, else any OpenAI-compatible server
     # when AI_BASE_URL is set (Groq, OpenRouter, Gemini, Together, DeepSeek, local Ollama…).
@@ -119,18 +123,45 @@ class Settings(BaseSettings):
     # Development only: run backtests inside the API process instead of Celery (no Redis needed).
     backtest_inline: bool = False
 
+    # The services are reachable beyond this machine's loopback. Set by the container image (the
+    # API listens on 0.0.0.0 there), so a server whose .env forgot APP_ENV=production still
+    # refuses the public development SECRET_KEY.
+    served_publicly: bool = False
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def can_place_orders(self) -> bool:
+        """This machine is set up to send real broker orders (demo or live)."""
+        return bool(self.mt5_trading_password) or self.execution_allow_live
 
     @model_validator(mode="after")
     def _production_secret(self) -> "Settings":
         if not self.secret_key and not self.is_production:  # `SECRET_KEY=` left empty in .env
             self.secret_key = DEV_SECRET_KEY
-        if self.is_production and (
-            len(self.secret_key) < 32 or self.secret_key.startswith("dev-only")
-        ):
+        weak = len(self.secret_key) < 32 or self.secret_key.startswith("dev-only")
+        if self.is_production and weak:
             raise ValueError("SECRET_KEY must be a random value of >= 32 chars in production")
+        # The development key is public (it is in the repository): with it anyone who can reach
+        # the API can sign a session, a Telegram execute button or decrypt TOTP secrets. A machine
+        # that can place orders, or that others can reach, must never run with it, whatever
+        # APP_ENV says.
+        if weak and self.served_publicly and self.app_env != "test":
+            raise ValueError(
+                "SECRET_KEY must be a random value of >= 32 chars when the services are reachable "
+                "from the network (SERVED_PUBLICLY, set by the container image). Generate one "
+                'with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+        if weak and self.can_place_orders and self.app_env != "test":
+            raise ValueError(
+                "SECRET_KEY must be a random value of >= 32 chars on a machine that can place "
+                "orders (MT5_TRADING_PASSWORD or EXECUTION_ALLOW_LIVE is set). Generate one with: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))" — changing the key '
+                "signs everyone out, and 2FA must be set up again "
+                "(python -m app.users reset-password <email> --disable-2fa)."
+            )
         return self
 
 

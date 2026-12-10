@@ -91,8 +91,10 @@ services:
     command: ["python", "-m", "app.notifications.bot"]
 
   # MetaTrader 5 under Wine (mt5/): live prices, and demo execution later, on a Linux server with
-  # no Windows machine. Only with the `mt5` profile (COMPOSE_PROFILES=mt5 in .env). Its bridge
-  # (8001) has no password: never publish it, only this network reaches it.
+  # no Windows machine. Only with the `mt5` profile (COMPOSE_PROFILES=mt5 in .env). Its RPyC
+  # bridge (8001) runs any Python sent to it, with no password: never publish it, and keep the
+  # container off the default network. Only the services on `mt5net` (live, and the execution
+  # worker later) can reach it; the API, nginx and the rest cannot.
   mt5:
     profiles: ["mt5"]
     build: ./mt5
@@ -100,9 +102,11 @@ services:
     restart: unless-stopped
     environment:
       CUSTOM_USER: gold
-      PASSWORD: ${MT5_WEB_PASSWORD:-}
+      PASSWORD: ${MT5_WEB_PASSWORD:-}  # required: mt5/start.sh refuses to run without it
     volumes:
       - mt5-config:/config
+    networks:
+      - mt5net
 
   # The live price feed from that terminal: candle closes for the engine, gap filling.
   live:
@@ -120,6 +124,9 @@ services:
     command: ["python", "-m", "app.data.live", "mt5"]
     environment:
       MT5_BRIDGE: mt5:8001
+    networks:
+      - default  # db, redis
+      - mt5net   # the bridge
 
   nginx:
     image: docker.io/library/nginx:1.27-alpine
@@ -137,6 +144,13 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+networks:
+  default: {}
+  # The MT5 terminal and the services that use its bridge, nothing else. Not `internal`: the
+  # terminal reaches the broker through it (a host firewall such as CSF must allow this bridge
+  # interface too, as it does gold-platform_default).
+  mt5net: {}
 
 volumes:
   db-data:

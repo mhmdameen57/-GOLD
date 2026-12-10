@@ -11,7 +11,7 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, RedisDep, Session, actor
+from app.api.deps import AdminUser, RedisDep, Session, actor
 from app.api.v1.execution import broker_status, queue_command
 from app.config import get_settings
 from app.core.audit import audit
@@ -54,7 +54,7 @@ async def account_mode(redis: Redis) -> tuple[str, dict[str, Any]]:
 
 
 @router.get("/account")
-async def get_account(session: Session, redis: RedisDep) -> dict[str, Any]:
+async def get_account(session: Session, redis: RedisDep, _: AdminUser) -> dict[str, Any]:
     """The account with the loss-limit headroom the dashboard shows (FR-RSK-03/04): the broker
     account while the execution worker is connected to one, otherwise the paper account."""
     now = datetime.now(UTC)
@@ -104,6 +104,7 @@ async def get_account(session: Session, redis: RedisDep) -> dict[str, Any]:
 async def list_trades(
     session: Session,
     redis: RedisDep,
+    _: AdminUser,
     state: Literal["open", "closed"] | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -136,7 +137,7 @@ async def list_trades(
 
 
 @router.get("/trades/external")
-async def list_external_trades(redis: RedisDep) -> dict[str, Any]:
+async def list_external_trades(redis: RedisDep, _: AdminUser) -> dict[str, Any]:
     """Open positions on the broker account that the platform did not open (by hand in the
     terminal, another robot), as the execution worker last saw them: shown, never managed."""
     mode, broker = await account_mode(redis)
@@ -151,7 +152,7 @@ async def list_external_trades(redis: RedisDep) -> dict[str, Any]:
 
 @router.post("/trades/{trade_id}/close")
 async def close_trade(
-    trade_id: uuid.UUID, session: Session, redis: RedisDep, user: CurrentUser
+    trade_id: uuid.UUID, session: Session, redis: RedisDep, user: AdminUser
 ) -> dict[str, Any]:
     s = await session.get(Signal, trade_id)
     if s is None:
@@ -221,6 +222,7 @@ async def close_trade(
 async def get_performance(
     session: Session,
     redis: RedisDep,
+    _: AdminUser,
     from_: Annotated[datetime | None, Query(alias="from")] = None,
     to: datetime | None = None,
 ) -> dict[str, Any]:

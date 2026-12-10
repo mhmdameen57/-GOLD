@@ -11,9 +11,11 @@ from sqlalchemy import select
 from app.api.v1.signals import redis_dep
 from app.db import get_session
 from app.models.signals import Signal, TelegramLink
+from app.models.user import User
 from app.notifications import templates as tpl
 from app.notifications.bot import BotService
 from app.notifications.telegram import TelegramClient, TelegramError
+from tests.conftest import TEST_ADMIN
 
 T0 = datetime(2024, 1, 3, 10, 0, tzinfo=UTC)
 I18N = Path(__file__).resolve().parents[4] / "frontend" / "assets" / "i18n" / "ar.json"
@@ -179,6 +181,8 @@ async def test_telegram_link_token(api, redis) -> None:  # type: ignore[no-untyp
     res = (await api.post("/api/v1/telegram/link")).json()
     assert len(res["token"]) >= 16 and res["expires_in"] == 600
     assert await redis.ttl(f"telegram:link:{res['token']}") > 590
+    # The admin's id, so the bot can tie the chat to this account (T0-1).
+    assert await redis.get(f"telegram:link:{res['token']}") == str(TEST_ADMIN.id)
     assert (await api.get("/api/v1/telegram/links")).json() == []
 
 
@@ -247,11 +251,48 @@ def telegram(sessions, redis):  # type: ignore[no-untyped-def]
     return fake, BotService(client, sessions, redis, admin_chat_ids=[999])
 
 
-def msg(chat_id: int, text: str) -> dict:  # type: ignore[type-arg]
+def msg(chat_id: int, text: str, *, sender: int | None = None, chat_type: str = "private") -> dict:  # type: ignore[type-arg]
+    """A message in a private chat, where Telegram's chat id is the sender's user id."""
     return {
         "update_id": 1,
-        "message": {"chat": {"id": chat_id}, "from": {"username": "ali"}, "text": text},
+        "message": {
+            "chat": {"id": chat_id, "type": chat_type},
+            "from": {"id": sender or chat_id, "username": "ali"},
+            "text": text,
+        },
     }
+
+
+def button(chat_id: int, data: str, *, sender: int | None = None) -> dict:  # type: ignore[type-arg]
+    cq = {
+        "id": "cb",
+        "data": data,
+        "from": {"id": sender or chat_id},
+        "message": {"message_id": 7, "chat": {"id": chat_id}},
+    }
+    return {"update_id": 2, "callback_query": cq}
+
+
+async def add_admin(sessions, email: str = "owner@example.com", **kw) -> User:  # type: ignore[no-untyped-def]
+    async with sessions() as s:
+        user = User(email=email, password_hash="x", role="admin", is_active=True, **kw)
+        s.add(user)
+        await s.commit()
+        return user
+
+
+async def add_links(sessions, *chat_ids: int, inactive: tuple[int, ...] = ()) -> User:  # type: ignore[no-untyped-def]
+    """Chats linked by one admin, each by the Telegram account with the chat's id."""
+    admin = await add_admin(sessions)
+    async with sessions() as s:
+        for c in (*chat_ids, *inactive):
+            s.add(
+                TelegramLink(
+                    chat_id=c, user_id=admin.id, telegram_user_id=c, active=c not in inactive
+                )
+            )
+        await s.commit()
+    return admin
 
 
 async def test_linking_requires_a_valid_one_time_token(telegram, sessions, redis) -> None:  # type: ignore[no-untyped-def]
@@ -261,13 +302,18 @@ async def test_linking_requires_a_valid_one_time_token(telegram, sessions, redis
     await bot.handle_update(msg(42, "/start wrong"))
     assert "غير صالح" in fake.sent()[-1][1]
 
-    await redis.set("telegram:link:tok123", "user:local", ex=600)
+    admin = await add_admin(sessions)
+    await redis.set("telegram:link:tok123", str(admin.id), ex=600)
+    await bot.handle_update(msg(-100, "/start tok123", sender=42, chat_type="group"))
+    assert "الخاصة" in fake.sent()[-1][1]  # never a group: every member would get the buttons
+    assert await redis.get("telegram:link:tok123")  # not used up: retry in the private chat
     await bot.handle_update(msg(42, "/start tok123"))
     assert "تم ربط" in fake.sent()[-1][1]
     assert await redis.get("telegram:link:tok123") is None  # single use
     async with sessions() as s:
         link = await s.get(TelegramLink, 42)
         assert link and link.active and link.username == "ali"
+        assert link.user_id == admin.id and link.telegram_user_id == 42
 
     await bot.handle_update(msg(42, "/status"))
     assert "حالة المنصة" in fake.sent()[-1][1] and "كسر افتتاح لندن" in fake.sent()[-1][1]
@@ -277,36 +323,65 @@ async def test_linking_requires_a_valid_one_time_token(telegram, sessions, redis
 
 async def test_stop_needs_confirmation_via_button(telegram, sessions, redis) -> None:  # type: ignore[no-untyped-def]
     fake, bot = telegram
-    async with sessions() as s:
-        s.add(TelegramLink(chat_id=42))
-        await s.commit()
+    await add_links(sessions, 42)
     await bot.handle_update(msg(42, "/stop"))
     keyboard = fake.calls[-1][1]["reply_markup"]["inline_keyboard"][0]
     assert [b["callback_data"] for b in keyboard] == ["kill:on", "kill:cancel"]
     from app.risk.kill_switch import is_active
 
     assert not await is_active(redis)  # nothing happens without the tap
-    cq = {"id": "cb1", "data": "kill:on", "message": {"message_id": 7, "chat": {"id": 42}}}
-    await bot.handle_update({"update_id": 2, "callback_query": cq})
+    await bot.handle_update(button(42, "kill:on"))
     assert await is_active(redis)
     assert fake.calls[-1][0] == "editMessageText" and "تفعيل" in fake.calls[-1][1]["text"]
     # A callback from an unlinked chat is ignored.
-    stranger = {"id": "cb2", "data": "kill:off", "message": {"message_id": 8, "chat": {"id": 7}}}
-    await bot.handle_update({"update_id": 3, "callback_query": stranger})
+    await bot.handle_update(button(7, "kill:off"))
     assert await is_active(redis)
+
+
+async def test_a_link_lasts_only_while_its_account_is_an_active_admin(
+    telegram, sessions, redis
+) -> None:  # type: ignore[no-untyped-def]
+    """T0-1: the chat acts for the admin who linked it, checked again at every command and tap."""
+    from app.risk.kill_switch import is_active
+
+    fake, bot = telegram
+    viewer = User(email="viewer@example.com", password_hash="x", role="user", is_active=True)
+    async with sessions() as s:
+        s.add(viewer)
+        await s.commit()
+    await redis.set("telegram:link:t1", str(viewer.id), ex=600)
+    await bot.handle_update(msg(50, "/start t1"))
+    assert "غير صالح" in fake.sent()[-1][1]  # a token of a non-admin links nothing
+    await redis.set("telegram:link:t2", "user:old-format@example.com", ex=600)
+    await bot.handle_update(msg(50, "/start t2"))
+    assert "غير صالح" in fake.sent()[-1][1]  # nor a token issued before T0-1
+
+    admin = await add_links(sessions, 42)
+    await bot.handle_update(msg(42, "/status", sender=43))  # someone else's account
+    assert "غير مرتبطة" in fake.sent()[-1][1]
+    await bot.broadcast("ping")
+    assert fake.sent()[-1] == (42, "ping")
+
+    async with sessions() as s:
+        (await s.get(User, admin.id)).role = "user"  # type: ignore[union-attr]
+        await s.commit()
+    await bot.handle_update(msg(42, "/status"))
+    assert "غير مرتبطة" in fake.sent()[-1][1]
+    await bot.handle_update(button(42, "kill:on"))
+    assert not await is_active(redis)
+    assert await bot.linked_chats() == []  # and the signals stop
+
+    async with sessions() as s:
+        user = await s.get(User, admin.id)
+        user.role, user.is_active = "admin", False  # type: ignore[union-attr]
+        await s.commit()
+    await bot.handle_update(button(42, "kill:on"))
+    assert not await is_active(redis) and await bot.linked_chats() == []
 
 
 async def test_dispatch_signals_outcomes_and_deduped_alerts(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
     fake, bot = telegram
-    async with sessions() as s:
-        s.add_all(
-            [
-                TelegramLink(chat_id=1),
-                TelegramLink(chat_id=2),
-                TelegramLink(chat_id=3, active=False),
-            ]
-        )
-        await s.commit()
+    await add_links(sessions, 1, 2, inactive=(3,))
     sid = await add_signal(sessions)
     from app.signals.serialize import signal_to_dict
 
@@ -335,11 +410,32 @@ async def test_dispatch_signals_outcomes_and_deduped_alerts(telegram, sessions) 
     assert sid
 
 
+async def test_watchdog_alert_reaches_telegram_through_the_bus(telegram, sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    """End to end: the watchdog publishes, the running dispatcher receives it, the admin gets it.
+    (The watchdog once published on a channel nobody listened to, so a dead feed was silent.)"""
+    import asyncio
+
+    from app.data.watchdog import last_tick_key, run_watchdog
+
+    fake, bot = telegram
+    task = asyncio.create_task(bot.dispatch_forever())
+    await asyncio.sleep(0.05)  # let the dispatcher subscribe
+    try:
+        wed_noon = datetime(2024, 1, 3, 12, tzinfo=UTC)
+        await redis.set(last_tick_key("XAUUSD"), str((wed_noon - timedelta(minutes=5)).timestamp()))
+        assert (await run_watchdog(redis, now=wed_noon)).transition == "stale"
+        for _ in range(50):
+            if fake.sent():
+                break
+            await asyncio.sleep(0.02)
+    finally:
+        task.cancel()
+    assert fake.sent() and fake.sent()[0][0] == 999 and "توقف تدفق الأسعار" in fake.sent()[0][1]
+
+
 async def test_blocked_chat_is_deactivated(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
     fake, bot = telegram
-    async with sessions() as s:
-        s.add(TelegramLink(chat_id=5))
-        await s.commit()
+    await add_links(sessions, 5)
     fake.fail[5] = 403
     await bot.broadcast("hi")
     async with sessions() as s:
@@ -423,9 +519,7 @@ async def test_semi_auto_signal_has_execute_button_that_queues(sessions, redis) 
         "123:ABC", httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
     )
     bot = BotService(client, sessions, redis, secret=SECRET)
-    async with sessions() as s:
-        s.add(TelegramLink(chat_id=42))
-        await s.commit()
+    await add_links(sessions, 42)
     signal = {
         "id": "7a4c9f9c-1047-417c-a7d8-a1a3d2f98cb2",
         "direction": "BUY",
@@ -447,31 +541,29 @@ async def test_semi_auto_signal_has_execute_button_that_queues(sessions, redis) 
         (await load_settings(s)).execution_mode = "semi_auto"
         await s.commit()
     await bot.dispatch({"type": "signal.created", "data": signal})
-    button = fake.calls[-1][1]["reply_markup"]["inline_keyboard"][0][0]
-    assert button["callback_data"].startswith(f"{PREFIX}:")
+    execute = fake.calls[-1][1]["reply_markup"]["inline_keyboard"][0][0]
+    assert execute["callback_data"].startswith(f"{PREFIX}:")
 
-    cq = {
-        "id": "cb",
-        "data": button["callback_data"],
-        "message": {"message_id": 5, "chat": {"id": 42}},
-    }
-    await bot.handle_update({"update_id": 9, "callback_query": cq})
+    await bot.handle_update(button(42, execute["callback_data"]))
     command = json.loads(await redis.lpop(COMMANDS_KEY))
-    assert command == {"op": "execute", "signal_id": signal["id"], "actor": "telegram:42"}
+    assert command == {
+        "op": "execute",
+        "signal_id": signal["id"],
+        "actor": "telegram:owner@example.com",
+    }
     assert fake.calls[-1][0] == "answerCallbackQuery"
 
-    # an unlinked chat or a forged button queues nothing
-    for chat, data in ((7, button["callback_data"]), (42, button["callback_data"][:-1] + "0")):
-        cq = {"id": "cb", "data": data, "message": {"message_id": 5, "chat": {"id": chat}}}
-        await bot.handle_update({"update_id": 10, "callback_query": cq})
+    # an unlinked chat, a forged button, or someone else pressing it queues nothing
+    good = execute["callback_data"]
+    await bot.handle_update(button(7, good))
+    await bot.handle_update(button(42, good[:-1] + "0"))
+    await bot.handle_update(button(42, good, sender=43))
     assert await redis.llen(COMMANDS_KEY) == 0
 
 
 async def test_execution_results_are_reported(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
     fake, bot = telegram
-    async with sessions() as s:
-        s.add(TelegramLink(chat_id=1))
-        await s.commit()
+    await add_links(sessions, 1)
     ex = {
         "side": "BUY",
         "account": "1@Demo",

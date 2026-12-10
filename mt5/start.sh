@@ -15,6 +15,13 @@ port=8001
 
 log() { echo "[mt5] $*"; }
 
+# 0. The web UI (KasmVNC) has no login when PASSWORD is empty, and the logged-in terminal behind
+#    it can trade: refuse to start the terminal and the bridge without one (MT5_WEB_PASSWORD).
+if [ -z "${PASSWORD:-}" ]; then
+    log "MT5_WEB_PASSWORD is empty: set it in .env (the web UI would have no login). Not starting."
+    exit 1
+fi
+
 # 1. Prefix: Windows 11, and no crash debugger — MT5 takes a running debugger for an attack
 #    ("A debugger has been found running in your system") and refuses to start.
 if [ ! -d "$WINEPREFIX/drive_c" ]; then

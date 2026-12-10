@@ -2,6 +2,10 @@
 
     uv run --extra mt5 python -m app.users list
     uv run --extra mt5 python -m app.users reset-password owner@example.com [--disable-2fa]
+    uv run --extra mt5 python -m app.users create-admin owner@example.com
+
+create-admin makes the account an administrator, creating it first (with a password typed the same
+way) when it does not exist: public registration is closed and never makes an admin.
 
 The new password is typed twice at a hidden prompt (never on the command line or in logs), must
 pass the same rules as registration, and every session of that user is signed out.
@@ -64,6 +68,54 @@ async def reset_password(
     return []
 
 
+async def create_admin(
+    sessions: async_sessionmaker[AsyncSession], email: str, password: str | None = None
+) -> tuple[bool, list[str]]:
+    """Make `email` an active administrator; create it when `password` is given and no account
+    has that e-mail. Returns (created, password rule violations). LookupError: no such account
+    and no password to create one with."""
+    email = email.strip().lower()
+    async with sessions() as s:
+        user = await s.scalar(select(User).where(User.email == email))
+        if user is None:
+            if password is None:
+                raise LookupError(email)
+            problems = password_problems(password, email)
+            if problems:
+                return False, problems
+            # The server's operator, who runs this, accepts the risk disclaimer for the account.
+            user = User(
+                email=email,
+                password_hash=hash_password(password),
+                role="admin",
+                disclaimer_accepted=True,
+            )
+            s.add(user)
+            await s.flush()
+            created = True
+        else:
+            user.role = "admin"
+            user.is_active = True
+            created = False
+        await audit(
+            s,
+            actor="system:cli",
+            action="user.created_admin" if created else "user.promoted_admin",
+            entity="user",
+            entity_id=str(user.id),
+        )
+        await s.commit()
+    return created, []
+
+
+def _ask_password() -> str | None:
+    first = getpass.getpass("New password: ")
+    if first != getpass.getpass("Repeat it: "):
+        print("The two entries differ; nothing changed.")
+        return None
+    return first
+
+
 async def _main(argv: list[str]) -> int:
     from app.db import dispose_engine, get_sessionmaker
 
@@ -73,6 +125,8 @@ async def _main(argv: list[str]) -> int:
     reset = sub.add_parser("reset-password", help="set a new password for an account")
     reset.add_argument("email")
     reset.add_argument("--disable-2fa", action="store_true", help="also turn off 2FA")
+    admin = sub.add_parser("create-admin", help="make an account admin (created if missing)")
+    admin.add_argument("email")
     args = parser.parse_args(argv)
     sessions = get_sessionmaker()
     try:
@@ -82,9 +136,10 @@ async def _main(argv: list[str]) -> int:
                 state = "active" if u.is_active else "disabled"
                 print(f"{u.email:32} {u.role:6} {twofa:8} {state}")
             return 0
-        first = getpass.getpass("New password: ")
-        if first != getpass.getpass("Repeat it: "):
-            print("The two entries differ; nothing changed.")
+        if args.command == "create-admin":
+            return await _create_admin(sessions, args.email)
+        first = _ask_password()
+        if first is None:
             return 1
         try:
             problems = await reset_password(
@@ -101,6 +156,25 @@ async def _main(argv: list[str]) -> int:
         return 0
     finally:
         await dispose_engine()
+
+
+async def _create_admin(sessions: async_sessionmaker[AsyncSession], email: str) -> int:
+    try:
+        await create_admin(sessions, email)
+    except LookupError:
+        print(f"No account {email!r}: creating it.")
+        password = _ask_password()
+        if password is None:
+            return 1
+        _, problems = await create_admin(sessions, email, password)
+        if problems:
+            print("Password refused: " + ", ".join(problems))
+            print("Rules: at least 10 characters, a letter and a digit, not the e-mail name.")
+            return 1
+        print(f"Administrator {email} created.")
+        return 0
+    print(f"{email} is now an administrator.")
+    return 0
 
 
 if __name__ == "__main__":

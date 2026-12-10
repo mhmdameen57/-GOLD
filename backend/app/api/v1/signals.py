@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AdminUser, CurrentUser, RedisDep, Session, actor, redis_dep
+from app.api.deps import AdminUser, RedisDep, Session, actor, redis_dep
 from app.core.audit import audit
 from app.core.errors import AppError
 from app.core.events import publish
@@ -105,7 +105,7 @@ async def get_signal(signal_id: uuid.UUID, session: Session) -> dict[str, Any]:
 
 @router.post("/signals/{signal_id}/cancel")
 async def cancel_signal(
-    signal_id: uuid.UUID, session: Session, redis: RedisDep, user: CurrentUser
+    signal_id: uuid.UUID, session: Session, redis: RedisDep, user: AdminUser
 ) -> dict[str, Any]:
     s = await _signal(session, signal_id)
     if not can_transition(s.status, "cancelled"):
@@ -261,7 +261,7 @@ async def get_kill_switch(session: Session, redis: RedisDep) -> dict[str, Any]:
 
 @router.post("/kill-switch")
 async def post_kill_switch(
-    body: KillSwitchIn, session: Session, redis: RedisDep, user: CurrentUser
+    body: KillSwitchIn, session: Session, redis: RedisDep, user: AdminUser
 ) -> dict[str, Any]:
     state = await set_state(
         redis, session, active=body.active, actor=actor(user), close_positions=body.close_positions
@@ -308,12 +308,16 @@ async def get_audit(
 
 
 @router.post("/telegram/link")
-async def create_telegram_link(redis: RedisDep, user: CurrentUser) -> dict[str, Any]:
-    """One-time token: send `/start <token>` to the bot, or open the deep link, within 10 min."""
+async def create_telegram_link(redis: RedisDep, user: AdminUser) -> dict[str, Any]:
+    """One-time token: send `/start <token>` to the bot, or open the deep link, within 10 min.
+
+    Admins only: a linked chat can execute signals and stop the engine. The token carries the
+    user's id, so the bot ties the chat to this account and drops it when the account is
+    disabled or demoted (T0-1)."""
     from app.config import get_settings
 
     token = secrets.token_urlsafe(16)
-    await redis.set(f"telegram:link:{token}", actor(user), ex=TELEGRAM_TOKEN_TTL)
+    await redis.set(f"telegram:link:{token}", str(user.id), ex=TELEGRAM_TOKEN_TTL)
     bot = get_settings().telegram_bot_username
     return {
         "token": token,
@@ -323,7 +327,7 @@ async def create_telegram_link(redis: RedisDep, user: CurrentUser) -> dict[str, 
 
 
 @router.get("/telegram/links")
-async def list_telegram_links(session: Session) -> list[dict[str, Any]]:
+async def list_telegram_links(session: Session, _: AdminUser) -> list[dict[str, Any]]:
     rows = await session.scalars(select(TelegramLink).order_by(TelegramLink.linked_at))
     return [
         {

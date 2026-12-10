@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from app.api.deps import (
     ACCESS_COOKIE,
@@ -221,6 +221,11 @@ async def _complete_login(
 async def register(
     body: RegisterIn, request: Request, response: Response, session: Session
 ) -> dict[str, Any]:
+    # Closed by default: an open form let anyone on the internet make an account, and the very
+    # first one became the admin of a trading machine. Admins come from the CLI
+    # (python -m app.users create-admin) and promote others on the admin page.
+    if not get_settings().registration_enabled:
+        raise AppError("REGISTRATION_CLOSED", "Registration is closed", 403)
     if not body.disclaimer_accepted:
         raise AppError("DISCLAIMER_REQUIRED", "The risk disclaimer must be accepted", 422)
     problems = password_problems(body.password, body.email)
@@ -229,12 +234,10 @@ async def register(
     if await session.scalar(select(User.id).where(User.email == body.email)):
         raise AppError("EMAIL_TAKEN", "An account with this e-mail already exists", 409)
 
-    # The first account administers the platform (single-account deployment).
-    is_first = not await session.scalar(select(func.count()).select_from(User))
     user = User(
         email=body.email,
         password_hash=hash_password(body.password),
-        role="admin" if is_first else "user",
+        role="user",  # never admin from a public form
         disclaimer_accepted=True,
     )
     session.add(user)

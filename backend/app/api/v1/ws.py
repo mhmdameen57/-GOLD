@@ -21,14 +21,19 @@ from app.models.user import User
 router = APIRouter()
 log = structlog.get_logger()
 
+# The broker account's orders and positions (execution.*, trade.*): what the account routes
+# show admins only, so the socket does the same.
+ADMIN_CHANNELS = frozenset({"trades"})
+
 
 @router.websocket("/ws")
 async def websocket_events(
     websocket: WebSocket,
     redis: Redis = Depends(redis_dep),
-    _: User = Depends(ws_user),
+    user: User = Depends(ws_user),
 ) -> None:
     await websocket.accept()
+    allowed = set(CHANNELS) if user.role == "admin" else set(CHANNELS) - ADMIN_CHANNELS
     subscribed: set[str] = set()
     pubsub = redis.pubsub()
     await pubsub.psubscribe(f"{EVENT_PREFIX}*")
@@ -50,7 +55,7 @@ async def websocket_events(
             except json.JSONDecodeError:
                 continue  # ignore garbage rather than dropping the connection
             op = msg.get("op")
-            requested = {c for c in msg.get("channels", []) if c in CHANNELS}
+            requested = {c for c in msg.get("channels", []) if c in allowed}
             if op == "ping":
                 await websocket.send_json({"type": "pong"})
             elif op == "subscribe":
