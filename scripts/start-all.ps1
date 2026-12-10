@@ -1,7 +1,8 @@
 # One-click local start on Windows (no Docker): Redis (Garnet), API, live MT5 prices, signal
 # engine, Celery worker + beat, the execution worker (real orders) and the frontend, each in a
-# hidden window with its log in backend/.data/logs. A service already running is left alone, so
-# running this twice is safe. Stop everything with stop.bat.
+# hidden window with its log in backend/.data/logs, and started again if it exits (supervise.ps1).
+# A service already running is left alone, so running this twice is safe. Stop everything with
+# stop.bat.
 #
 #   start.bat                       (or: powershell -File scripts/start-all.ps1)
 #   start.bat -NoExecution          everything except the execution worker: no orders are sent
@@ -29,16 +30,18 @@ function Test-Port([int]$port) {
   [bool](Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
 }
 
+# Each service runs under scripts/supervise.ps1, which starts it again when it exits (R4): a
+# crash no longer stops prices or order management until someone notices.
+$supervisor = Join-Path $PSScriptRoot 'supervise.ps1'
 function Start-Component([string]$name, [string]$pattern, [string]$file, [string]$arguments, [string]$dir) {
   if (Test-Running $pattern) {
     Write-Host ("  {0,-15} already running" -f $name) -ForegroundColor DarkGray
     return
   }
-  $p = Start-Process -FilePath $file -ArgumentList $arguments -WorkingDirectory $dir `
-    -WindowStyle Hidden -PassThru `
-    -RedirectStandardOutput (Join-Path $logs "$name.out.log") `
-    -RedirectStandardError (Join-Path $logs "$name.err.log")
-  Write-Host ("  {0,-15} started (pid {1})" -f $name, $p.Id) -ForegroundColor Green
+  $supervised = "-NoProfile -ExecutionPolicy Bypass -File `"$supervisor`" -Name $name -Exe $file " +
+    "-Arguments `"$arguments`" -Dir `"$dir`" -Logs `"$logs`""
+  $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $supervised -WindowStyle Hidden -PassThru
+  Write-Host ("  {0,-15} started (supervisor pid {1})" -f $name, $p.Id) -ForegroundColor Green
 }
 
 function Wait-Until([scriptblock]$check, [int]$seconds, [string]$what) {

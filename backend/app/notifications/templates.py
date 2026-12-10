@@ -197,6 +197,12 @@ def alert_message(event_type: str, data: dict[str, Any]) -> str | None:
     if event_type == "execution.orphan":
         tickets = "، ".join(f"#{t}" for t in data.get("tickets") or [])
         return f"⚠️ <b>صفقة على الحساب لا تعرفها المنصة</b>: {e(tickets)}\nلن تُدار آلياً — راجعها في MT5."
+    if event_type == "execution.worker_error":
+        return (
+            "⚠️ <b>خطأ غير متوقع في عامل التنفيذ</b>\n"
+            f"<code>{e(str(data.get('error', ''))[:300])}</code>\n"
+            "يعيد الاتصال ويطابق الصفقات تلقائياً. إن تكرر التنبيه فراجع السجلات والصفقات المفتوحة في MT5."
+        )
     if event_type == "risk.limit_reached":
         return f"🛑 <b>{e(REJECT.get(data.get('reason', ''), data.get('reason', '')))}</b>\nلن تُعتمد إشارات جديدة حتى بداية الفترة التالية."
     return None

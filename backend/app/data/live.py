@@ -403,8 +403,13 @@ async def run_mt5(symbol: str) -> None:
                 task.result()  # re-raise MT5Error (or anything else) from the finished task
         except MT5Error as exc:
             log.error("mt5_feed_error", error=str(exc), retry_in=delay)
+        except Exception:
+            # R6: a Postgres or Redis restart (or a bug) used to end the price process, and
+            # nothing restarted it. Start over instead; the backfill closes any hole.
+            log.exception("mt5_feed_crashed", retry_in=delay)
         finally:
-            await source.close()
+            with contextlib.suppress(Exception):  # closing a lost bridge must not escape
+                await source.close()
         await asyncio.sleep(delay)
         delay = min(delay * 2, 60.0)
 

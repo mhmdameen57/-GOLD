@@ -47,8 +47,12 @@ if [ ! -e "$mt5file" ]; then
     log "MetaTrader 5 is not installed: cannot start"
     exit 1
 fi
-log "starting the terminal"
-$W "$mt5file" ${MT5_CMD_OPTIONS:-} &
+start_terminal() {
+    log "starting the terminal"
+    $W "$mt5file" ${MT5_CMD_OPTIONS:-} &
+}
+terminal_running() { pgrep -f 'terminal64\.exe' >/dev/null; }
+terminal_running || start_terminal
 
 # 3. 64-bit Python in Wine (a 32-bit one from an older image is set aside, not deleted).
 if ! $W python -c "import struct, sys; sys.exit(struct.calcsize('P') != 8)" >/dev/null 2>&1; then
@@ -69,10 +73,12 @@ if ! $W python -c "import MetaTrader5, mt5linux, rpyc, sys; sys.exit(rpyc.__vers
 fi
 
 # 5. The bridge (no password: the container's port is never published).
-log "starting the bridge on port $port"
-python3 -m mt5linux --host 0.0.0.0 -p "$port" -w "$W" python.exe &
-sleep 5
-if ss -tln | grep -q ":$port\b"; then log "bridge listening on $port"; else log "bridge NOT listening"; fi
+bridge_listening() { ss -tln | grep -q ":$port\b"; }
+start_bridge() {
+    log "starting the bridge on port $port"
+    python3 -m mt5linux --host 0.0.0.0 -p "$port" -w "$W" python.exe &
+}
+bridge_listening || start_bridge
 
 # 6. Answer the dialogs that would hold the terminal (updates, the first-run account wizard,
 #    Wine's Mono prompt) every minute, in the background.
@@ -80,5 +86,30 @@ if ss -tln | grep -q ":$port\b"; then log "bridge listening on $port"; else log 
     while true; do
         sleep 60
         $W python 'Z:\Metatrader\dismiss_dialogs.py' 2>/dev/null
+    done
+) &
+
+# 7. Supervision (R4): a terminal or bridge that dies is started again, instead of leaving a
+#    container that looks up while prices and orders have stopped. Checked by process and port,
+#    not by waiting on them: the terminal restarts itself after an update, and a second copy
+#    would be refused anyway. A bridge that listens but no longer answers is what the
+#    healthcheck (healthcheck.py) reports.
+(
+    sleep 90  # the first start (Wine Python, the bridge's server) can take a minute
+    misses=0
+    while true; do
+        terminal_running || start_terminal
+        if bridge_listening; then
+            misses=0
+        else
+            misses=$((misses + 1))
+            if [ "$misses" -ge 2 ]; then  # twice in a row: not a restart already under way
+                log "bridge not listening on $port"
+                start_bridge
+                misses=0
+                sleep 60
+            fi
+        fi
+        sleep 15
     done
 ) &

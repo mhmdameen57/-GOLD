@@ -128,6 +128,7 @@ class ExecutionWorker:
         self.sessions, self.redis, self.broker = sessions, redis, broker
         self.service = ExecutionService(sessions, redis, broker, config)
         self.monitor = Monitor(self.service)
+        self.retry_delay = 5.0  # first wait before reconnecting; doubles up to 60 s
 
     async def handle(self, command: dict[str, Any]) -> None:
         op, actor = command.get("op"), str(command.get("actor", "unknown"))
@@ -177,10 +178,15 @@ class ExecutionWorker:
         async for message in pubsub.listen():
             if message.get("type") != "message":
                 continue
-            event = json.loads(message["data"])
-            data = event.get("data") or {}
-            if event.get("type") == "signal.created" and data.get("status") == "active":
-                await self.handle({"op": "execute", "signal_id": data["id"], "actor": "auto"})
+            try:
+                event = json.loads(message["data"])
+                data = event.get("data") or {}
+                if event.get("type") == "signal.created" and data.get("status") == "active":
+                    await self.handle({"op": "execute", "signal_id": data["id"], "actor": "auto"})
+            except BrokerError:
+                raise  # the connection is gone: reconnect (run)
+            except Exception:  # one bad event must not stop automatic execution
+                log.exception("execution_auto_failed", raw=message.get("data"))
 
     async def monitor_forever(self) -> None:
         while True:
@@ -193,40 +199,50 @@ class ExecutionWorker:
             await asyncio.sleep(MONITOR_INTERVAL)
 
     async def run(self) -> None:
-        delay = 5.0
+        delay = self.retry_delay
         while True:
             try:
                 account = await self.broker.connect()
                 log.info("execution_connected", account=account.label, demo=account.demo)
                 await self.monitor.run_once()  # reconcile before accepting anything new
                 await write_status(self.redis, self.broker)
-                delay = 5.0
+                delay = self.retry_delay
                 tasks = [
                     asyncio.create_task(self.commands_forever()),
                     asyncio.create_task(self.auto_forever()),
                     asyncio.create_task(self.monitor_forever()),
                     asyncio.create_task(heartbeat_forever(self.redis, "execution")),
                 ]
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
-                for t in pending:
-                    t.cancel()
+                try:
+                    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+                finally:
+                    for t in tasks:
+                        t.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
                 for t in done:
                     t.result()
             except BrokerError as exc:
                 log.error("execution_disconnected", error=exc.message, retry_in=delay)
-                await self.redis.set(
-                    STATUS_KEY,
-                    json.dumps(
-                        {
-                            "connected": False,
-                            "error": exc.message,
-                            "at": datetime.now(UTC).isoformat(),
-                        }
-                    ),
-                    ex=STATUS_TTL,
-                )
+                await self._report_down(exc.message)
+            except Exception as exc:
+                # Anything else (Redis or Postgres restarting, a bug in the monitor) used to end
+                # the process with a position open and nothing managing it (E10). Reconnect
+                # instead: reconciliation runs first, as after any disconnection.
+                log.exception("execution_worker_error", retry_in=delay)
+                await self._report_down(f"{type(exc).__name__}: {exc}", alert=True)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60.0)
+
+    async def _report_down(self, error: str, *, alert: bool = False) -> None:
+        """Status for the dashboard, and a system alert for an unexpected error. Best effort:
+        Redis may be the reason we are here."""
+        try:
+            status = {"connected": False, "error": error, "at": datetime.now(UTC).isoformat()}
+            await self.redis.set(STATUS_KEY, json.dumps(status), ex=STATUS_TTL)
+            if alert:
+                await publish(self.redis, "system", "execution.worker_error", {"error": error})
+        except Exception as exc:
+            log.warning("execution_status_unwritable", error=repr(exc))
 
 
 async def _main() -> int:

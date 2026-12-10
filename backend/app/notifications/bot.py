@@ -49,6 +49,7 @@ ALERT_TYPES = {
     "strategy.recovered",
     "risk.limit_reached",
     "execution.orphan",
+    "execution.worker_error",
     "ai.budget_exceeded",
 }
 EXECUTE_LABEL = "⚡ تنفيذ على الحساب التجريبي"

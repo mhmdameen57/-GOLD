@@ -93,8 +93,8 @@ services:
   # MetaTrader 5 under Wine (mt5/): live prices, and demo execution later, on a Linux server with
   # no Windows machine. Only with the `mt5` profile (COMPOSE_PROFILES=mt5 in .env). Its RPyC
   # bridge (8001) runs any Python sent to it, with no password: never publish it, and keep the
-  # container off the default network. Only the services on `mt5net` (live, and the execution
-  # worker later) can reach it; the API, nginx and the rest cannot.
+  # container off the default network. Only the services on `mt5net` (live, and execution when
+  # its profile is on) can reach it; the API, nginx and the rest cannot.
   mt5:
     profiles: ["mt5"]
     build: ./mt5
@@ -107,6 +107,14 @@ services:
       - mt5-config:/config
     networks:
       - mt5net
+    healthcheck:
+      # The bridge answers and the terminal is connected to the broker (mt5/healthcheck.py).
+      # Inside the container, start.sh restarts a terminal or bridge that died.
+      test: ["CMD", "python3", "/Metatrader/healthcheck.py"]
+      interval: 60s
+      timeout: 45s
+      retries: 3
+      start_period: 300s  # the first start installs the terminal and Wine Python
 
   # The live price feed from that terminal: candle closes for the engine, gap filling.
   live:
@@ -127,6 +135,28 @@ services:
     networks:
       - default  # db, redis
       - mt5net   # the bridge
+
+  # The execution worker (the only process that sends orders) on the same terminal. Opt-in
+  # with its own profile, on top of `mt5`: COMPOSE_PROFILES=mt5,execution. Needs
+  # MT5_TRADING_PASSWORD (the master password) and a strong SECRET_KEY in .env.
+  execution:
+    <<: *backend
+    profiles: ["execution"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mt5:
+        condition: service_started
+    command: ["python", "-m", "app.execution.worker"]
+    environment:
+      MT5_BRIDGE: mt5:8001
+    networks:
+      - default
+      - mt5net
 
   nginx:
     image: docker.io/library/nginx:1.27-alpine

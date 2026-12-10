@@ -22,7 +22,7 @@ ENV TITLE=MetaTrader5 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        python3 python3-pip curl gnupg ca-certificates iproute2 \
+        python3 python3-pip curl gnupg ca-certificates iproute2 procps \
     && mkdir -pm755 /etc/apt/keyrings \
     && curl -fsSL https://dl.winehq.org/wine-builds/winehq.key \
         | gpg --dearmor -o /etc/apt/keyrings/winehq-archive.key \
@@ -38,7 +38,7 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-COPY start.sh dismiss_dialogs.py /Metatrader/
+COPY start.sh dismiss_dialogs.py healthcheck.py /Metatrader/
 COPY autostart /defaults/autostart
 RUN chmod +x /Metatrader/start.sh
 

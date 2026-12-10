@@ -177,7 +177,13 @@ podman compose logs --tail 20 live      # mt5_connected ثم backfill
 podman compose logs --tail 20 mt5 | grep '\[mt5\]'
 ```
 
-**التنفيذ على Demo (لاحقاً، بقرار):** `MT5_TRADING_PASSWORD` = كلمة المرور الرئيسية، وخدمة `app.execution.worker` بالجسر نفسه. حينها احذف `MT5_PASSWORD` من `.env`. السبب: الطرفية واحدة، وتسجيل الدخول بكلمة المستثمر من خدمة الأسعار يسحب صلاحية التداول من عامل التنفيذ.
+**الصحة والإعادة التلقائية:** `start.sh` داخل الحاوية يعيد تشغيل الطرفية أو الجسر إذا توقف أحدهما. وفحص الصحة (`mt5/healthcheck.py`) يتأكد أن الجسر يجيب وأن الطرفية متصلة بالوسيط:
+```bash
+podman compose ps mt5                                                  # (healthy)
+podman compose exec mt5 python3 /Metatrader/healthcheck.py; echo $?   # 0 = سليم
+```
+
+**التنفيذ على Demo (بقرار):** `MT5_TRADING_PASSWORD` = كلمة المرور الرئيسية، و`COMPOSE_PROFILES=mt5,execution` لتشغيل خدمة `execution` بالجسر نفسه. حينها احذف `MT5_PASSWORD` من `.env`، لأن الطرفية واحدة، وتسجيل الدخول بكلمة المستثمر من خدمة الأسعار يسحب صلاحية التداول من عامل التنفيذ. الخدمة ترفض الإقلاع بلا `SECRET_KEY` قوي.
 
 ## 10. التحديث لاحقاً
 ```bash
