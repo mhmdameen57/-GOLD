@@ -1,0 +1,40 @@
+{
+  "id": "/",
+  "name": "منصة الذهب",
+  "short_name": "منصة الذهب",
+  "description": "إشارات الذهب (XAU/USD)، المخاطر، التنفيذ والتقارير في مكان واحد.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#16140f",
+  "theme_color": "#16140f",
+  "categories": ["finance", "business"],
+  "icons": [
+    {
+      "src": "/assets/icons/app-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/app-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/app-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    { "name": "الإشارات", "url": "/signals.html" },
+    { "name": "الصفقات", "url": "/trades.html" },
+    { "name": "الأداء", "url": "/performance.html" }
+  ]
+}

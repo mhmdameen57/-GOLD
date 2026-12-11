@@ -1,0 +1,48 @@
+/* Offline page of the installable app (sw.js): shown when there is no network. */
+
+.offline {
+  display: grid;
+  place-items: center;
+  min-block-size: 100vh;
+  padding: var(--space-6) var(--space-4);
+  background: var(--color-nav-bg);
+}
+
+.offline-card {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  inline-size: min(100%, 460px);
+  padding: var(--space-8) var(--space-6);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.offline-card .brand-mark {
+  display: grid;
+  place-items: center;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: var(--radius-md);
+  background: var(--color-nav-accent);
+  color: var(--color-nav-bg);
+  font-weight: var(--fw-bold);
+}
+
+.offline-card h1 {
+  font-size: var(--fs-xl);
+}
+
+.offline-card p {
+  color: var(--color-text-muted);
+}
+
+.offline-safety {
+  font-size: var(--fs-sm);
+}
+
+.offline-en {
+  font-size: var(--fs-xs);
+}

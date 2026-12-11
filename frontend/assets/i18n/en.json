@@ -5,7 +5,8 @@
     "skip_to_content": "Skip to content",
     "mock_banner": "Mock data mode — prices and signals are not real",
     "disclaimer": "Leveraged gold trading is high risk. This platform supports decisions and does not guarantee profit.",
-    "mock_exit": "Use real data"
+    "mock_exit": "Use real data",
+    "install": "Install app"
   },
   "nav": {
     "label": "Main navigation",

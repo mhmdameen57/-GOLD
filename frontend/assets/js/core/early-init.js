@@ -16,3 +16,23 @@
     root.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }
 })();
+
+// Installable app (PWA, sw.js). Registered on the HTTPS site only: local development and the
+// end-to-end tests run on plain http and keep no worker. The browser's install offer is kept for
+// the "Install app" button in the shell (app-shell.js), which may be built after it fires.
+(() => {
+  if (location.protocol === 'https:' && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    window.__installPrompt = event;
+    document.dispatchEvent(new Event('installready'));
+  });
+  window.addEventListener('appinstalled', () => {
+    window.__installPrompt = null;
+    document.dispatchEvent(new Event('installready'));
+  });
+})();

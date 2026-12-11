@@ -178,6 +178,29 @@ export class AppShell extends HTMLElement {
     const account = h('p', { class: 'sidebar-email', 'data-account': '' });
     const avatar = h('span', { class: 'avatar', 'aria-hidden': 'true' });
 
+    // Installable app: shown only when the browser offers it (early-init.js keeps the offer).
+    const installBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'nav-link install-btn',
+        hidden: true,
+        onClick: async () => {
+          const offer = window.__installPrompt;
+          if (!offer) return;
+          offer.prompt();
+          await offer.userChoice.catch(() => null);
+          window.__installPrompt = null;
+          renderInstall();
+        },
+      },
+      icon('external'),
+      label('app.install'),
+    );
+    const renderInstall = () => {
+      installBtn.hidden = !window.__installPrompt;
+    };
+
     this.#nav = h(
       'nav',
       {
@@ -188,6 +211,7 @@ export class AppShell extends HTMLElement {
       },
       h('div', { class: 'sidebar-head' }, brand('sidebar-brand'), this.#railBtn),
       h('div', { class: 'nav-groups' }, groups),
+      installBtn,
       h('div', { class: 'sidebar-account' }, avatar, account),
     );
 
@@ -519,11 +543,13 @@ export class AppShell extends HTMLElement {
     };
 
     document.addEventListener('keydown', onKey);
+    document.addEventListener('installready', renderInstall);
     document.addEventListener('themechange', renderTheme);
     document.addEventListener('languagechange', onLanguage);
     desktop.addEventListener('change', onViewport);
     this.#disposers.push(
       () => document.removeEventListener('keydown', onKey),
+      () => document.removeEventListener('installready', renderInstall),
       () => document.removeEventListener('themechange', renderTheme),
       () => document.removeEventListener('languagechange', onLanguage),
       () => desktop.removeEventListener('change', onViewport),
@@ -535,6 +561,7 @@ export class AppShell extends HTMLElement {
       store.subscribe('mock', (on) => (mockBanner.hidden = !on)),
     );
     this.#setRail(load(RAIL_KEY) === 'collapsed');
+    renderInstall();
     renderTheme();
     this.setAttribute('data-ready', '');
   }
