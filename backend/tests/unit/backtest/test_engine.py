@@ -227,6 +227,19 @@ def test_signal_on_the_exit_bar_is_allowed_but_not_overlapping() -> None:
     assert [t.signal_time for t in res.trades] == [res.trades[0].signal_time, bars(rows).index[1]]
 
 
+def test_entries_until_lets_an_open_trade_run_to_its_exit() -> None:
+    """B2: a window boundary stops new entries, not a trade already running."""
+    rows = [FLAT, FLAT, FLAT, (100, 101.6, 99.9, 101.4), (101.4, 103.1, 101, 103), FLAT]
+    df = bars(rows)
+    config = EngineConfig(initial_balance=10_000)
+    votes = {0: buy(), 4: buy(entry=103, sl=102, tps=(104.5, 106))}
+    res = run_backtest(Scripted(votes), df, FREE, config, entries_until=df.index[2])
+    [t] = res.trades  # the signal at bar 4 is after the boundary: no second trade
+    assert t.exit_reason == "tp1+tp2" and t.exit_time == df.index[4]
+    cut = run_backtest(Scripted(votes), df, FREE, config, end=df.index[2])
+    assert cut.trades[0].exit_reason == "end"  # what the old window edge did to it
+
+
 def test_max_hold_time_exit() -> None:
     [t] = run([FLAT, FLAT, FLAT, FLAT], {0: buy()}, max_hold_bars=2).trades
     assert t.exit_reason == "time" and t.exit_time == bars([FLAT] * 4).index[2]

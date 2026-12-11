@@ -168,8 +168,11 @@ async def test_walk_forward_run(api) -> None:  # type: ignore[no-untyped-def]
     detail = (await api.get(f"/api/v1/backtests/{run_id}")).json()
     assert detail["status"] == "done", detail["error"]
     assert detail["mode"] == "walk_forward"
-    assert len(detail["windows"]) == 1
-    assert detail["windows"][0]["test_start"] == "2024-01-02"
+    # A full month, then the shorter one up to the end: both out of sample.
+    assert [(w["test_start"], w["test_end"]) for w in detail["windows"]] == [
+        ("2024-01-02", "2024-02-02"),
+        ("2024-02-02", "2024-02-25"),
+    ]
     assert detail["grid"] == {"values": {"rsi_low": [35, 40]}, "train_months": 12, "test_months": 1}
 
 

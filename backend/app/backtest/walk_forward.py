@@ -3,10 +3,15 @@
 Rolling windows: optimise on `train_months`, then trade the next `test_months` with the chosen
 parameters, and slide forward by `test_months`. Only the out-of-sample (OOS) trades count toward
 the verdict. The grid is capped at MAX_GRID combinations to limit overfitting.
+
+The test windows form one account (B2): the balance carries from window to window, a trade
+still open at a window's end runs to its own exit (a trend trade is not cut at the boundary),
+and the final, shorter window is traded too.
 """
 
 import itertools
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pandas as pd
@@ -48,10 +53,14 @@ def expand_grid(grid: dict[str, list[Any]]) -> list[dict[str, Any]]:
 
 
 def _score(m: Metrics, min_trades: int) -> tuple[float, int]:
-    """Objective: profit factor with enough trades; ties broken by trade count."""
+    """Objective: profit factor with enough trades; ties broken by trade count. No losing trade
+    (PF undefined) ranks first if it made money and last if it did not, rather than as an
+    arbitrary PF of 10 (B12)."""
     if m.trades < min_trades:
         return (-1.0, m.trades)
-    pf = m.profit_factor if m.profit_factor is not None else 10.0
+    pf = m.profit_factor
+    if pf is None:
+        pf = math.inf if m.gross_profit > 0 else 0.0
     return (pf, m.trades)
 
 
@@ -82,12 +91,14 @@ def walk_forward(
 
     windows: list[WindowResult] = []
     oos: list[Trade] = []
+    balance = config.initial_balance
     t0 = start
-    while True:
+    while balance > 0:
         train_end = t0 + pd.DateOffset(months=train_months)
-        test_end = train_end + pd.DateOffset(months=test_months)
-        if test_end > end:
+        if train_end >= end:
             break
+        # The last window may be shorter: its months are out of sample too.
+        test_end = min(train_end + pd.DateOffset(months=test_months), end)
         best: tuple[tuple[float, int], dict[str, Any], Strategy, pd.DataFrame, Metrics] | None = (
             None
         )
@@ -101,17 +112,28 @@ def walk_forward(
                 best = (score, params, strat, feats, m)
         assert best is not None  # noqa: S101 - combos is never empty
         _, params, strat, feats, train_m = best
+        # One continuous account: the balance carries over, a trade open at the window's end
+        # runs to its own exit, and the next window enters only once that trade has closed.
+        opens = max(train_end, oos[-1].exit_time) if oos else train_end
         test = run_backtest(
-            strat, feats, costs, config, start=train_end, end=test_end, intrabar=intrabar
+            strat,
+            feats,
+            costs,
+            replace(config, initial_balance=balance),
+            start=opens,
+            end=end,
+            entries_until=test_end,
+            intrabar=intrabar,
         )
         test_m = compute_metrics(test.trades, test.equity, test.initial_balance)
         oos.extend(test.trades)
+        balance += sum(t.pnl for t in test.trades)
         windows.append(
             WindowResult(
                 train_start=t0.date().isoformat(),
                 train_end=train_end.date().isoformat(),
                 test_start=train_end.date().isoformat(),
-                test_end=test_end.date().isoformat(),
+                test_end=pd.Timestamp(test_end).date().isoformat(),
                 params=params,
                 train_metrics=train_m.to_dict(),
                 test_metrics=test_m.to_dict(),

@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -167,12 +169,41 @@ def test_walk_forward_windows_and_oos_only() -> None:
         test_months=3,
         min_trades=1,
     )
-    assert [w.test_start for w in res.windows] == ["2023-01-03", "2023-04-03"]
+    # The last window is shorter (it ends with the data) and still counts (B2).
+    assert [w.test_start for w in res.windows] == ["2023-01-03", "2023-04-03", "2023-07-03"]
+    assert res.windows[-1].test_end == h1.index[-1].date().isoformat()
     # OOS trades all come from test windows.
     first_test = pd.Timestamp(res.windows[0].test_start, tz="UTC")
     assert all(t.signal_time >= first_test for t in res.oos_trades)
     assert res.oos_metrics.trades == len(res.oos_trades)
     assert all(w.params["rsi_low"] in (35.0, 40.0) for w in res.windows)
+    # One account: never two trades at once, and no trade cut at a window edge.
+    for a, b in itertools.pairwise(res.oos_trades):
+        assert b.entry_time >= a.exit_time
+    assert all("end" not in t.exit_reason for t in res.oos_trades[:-1])
+
+
+def test_walk_forward_carries_the_balance_between_windows() -> None:
+    h1 = random_walk(24 * 30 * 20, seed=9)
+    frames = {"H1": h1, "H4": resample(h1, "H4")}
+    res = walk_forward(
+        TrendPullback,
+        frames,
+        {"rsi_low": [35.0, 40.0]},
+        start=h1.index[0],
+        end=h1.index[-1],
+        min_trades=1,
+    )
+    first = [t for t in res.oos_trades if t.signal_time < pd.Timestamp("2023-04-03", tz="UTC")]
+    second = [t for t in res.oos_trades if t.signal_time >= pd.Timestamp("2023-04-03", tz="UTC")]
+    assert first and second
+    balance = 10_000 + sum(t.pnl for t in first)
+    assert res.windows[1].test_metrics["return_pct"] == pytest.approx(
+        sum(t.pnl for t in second if t.signal_time < pd.Timestamp("2023-07-03", tz="UTC"))
+        / balance
+        * 100,
+        abs=1e-3,
+    )
 
 
 def test_full_history_run_is_fast_enough() -> None:

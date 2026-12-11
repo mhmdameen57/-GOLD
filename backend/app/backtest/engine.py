@@ -163,8 +163,13 @@ def run_backtest(
     start: pd.Timestamp | None = None,
     end: pd.Timestamp | None = None,
     intrabar: pd.DataFrame | None = None,
+    entries_until: pd.Timestamp | None = None,
 ) -> BacktestResult:
-    """`intrabar`: M1 OHLC (bid) to manage open positions minute by minute inside each bar."""
+    """`intrabar`: M1 OHLC (bid) to manage open positions minute by minute inside each bar.
+
+    `entries_until`: no signal at or after it opens a trade, but a trade already open is still
+    managed to its own exit (up to `end`). A walk-forward test window uses it, so its boundary
+    does not cut a trade the strategy would have let run."""
     costs = costs or CostModel()
     config = config or EngineConfig()
     view = FeatureView(features)
@@ -195,8 +200,9 @@ def run_backtest(
         sub_start = m_times.searchsorted(times)
         sub_end = np.append(sub_start[1:], len(m_times))
 
+    last_entry = hi if entries_until is None else min(hi, int(times.searchsorted(entries_until)))
     candidates = np.flatnonzero(strategy.candidates(features))
-    candidates = candidates[(candidates >= lo) & (candidates < hi)]
+    candidates = candidates[(candidates >= lo) & (candidates < last_entry)]
 
     equity = config.initial_balance
     curve_t: list[pd.Timestamp] = [times[lo] if lo < len(times) else pd.Timestamp.now(tz="UTC")]
