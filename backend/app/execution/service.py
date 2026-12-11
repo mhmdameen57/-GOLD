@@ -3,7 +3,8 @@
 Checks, in this order — the first failure refuses the order and is audited with its code:
   KILL_SWITCH → EXECUTION_DISABLED (mode) → NOT_ELIGIBLE (auto only) → SIGNAL_NOT_ACTIVE /
   SIGNAL_EXPIRED → BROKER_DISCONNECTED → LIVE_NOT_ALLOWED (demo only unless configured) →
-  TRADE_DISABLED → PRICE_MOVED (entry drifted > max_deviation_r × stop distance) →
+  TRADE_DISABLED → ACCOUNT_NETTING (hedging accounts only) →
+  PRICE_MOVED (entry drifted > max_deviation_r × stop distance) →
   every risk limit again on the LIVE account (daily/weekly loss, open trades, size; R:R of
   the plan, at the signal's entry) →
   the funded-account limits on the worst case, when configured (PROP_*, app.risk.prop)
@@ -18,6 +19,11 @@ instead: the checks are the same, judged at its entry instead of the quote, and 
 not have reached the entry yet. The execution stays `pending` until the order fills.
 """
 
+import asyncio
+import time
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -65,6 +71,9 @@ from app.strategies import REGISTRY
 log = structlog.get_logger()
 
 OPEN_STATUSES = ("pending", "open", "partial")
+LOCK_KEY = "execution:lock"  # E8: held from the checks to the order
+LOCK_TTL = 60  # s: outlives an order_send timeout; a crashed holder frees it by itself
+LOCK_WAIT = 30.0  # s a second request waits before it is refused (EXECUTION_BUSY)
 
 
 class ExecutionRefusedError(Exception):
@@ -199,6 +208,7 @@ class ExecutionService:
     ) -> None:
         self.sessions, self.redis, self.broker = sessions, redis, broker
         self.config = config or ExecutionConfig()
+        self._lock = asyncio.Lock()
 
     async def _refuse(
         self, session: AsyncSession, signal_id: str, actor: str, code: str, message: str
@@ -222,6 +232,31 @@ class ExecutionService:
         return ExecutionRefusedError(code, message)
 
     async def execute(self, signal_id: str, actor: str) -> Execution:
+        """E8: one execution at a time, from the checks to the order. Two at once (the button
+        and auto, or two workers by mistake) both passed the open-trade and loss limits before
+        either was recorded, and both opened. In-process lock for this worker's tasks, and a
+        Redis lease against a second worker process."""
+        async with self._lock, self._lease():
+            return await self._execute(signal_id, actor)
+
+    @asynccontextmanager
+    async def _lease(self) -> AsyncIterator[None]:
+        token = uuid.uuid4().hex
+        deadline = time.monotonic() + LOCK_WAIT
+        while not await self.redis.set(LOCK_KEY, token, nx=True, ex=LOCK_TTL):
+            if time.monotonic() > deadline:
+                raise ExecutionRefusedError(
+                    "EXECUTION_BUSY", "another execution is still in progress; try again"
+                )
+            await asyncio.sleep(0.1)
+        try:
+            yield
+        finally:
+            held = await self.redis.get(LOCK_KEY)
+            if (held.decode() if isinstance(held, bytes) else held) == token:
+                await self.redis.delete(LOCK_KEY)
+
+    async def _execute(self, signal_id: str, actor: str) -> Execution:
         now = datetime.now(UTC)
         async with self.sessions() as s:
             existing = await s.scalar(
@@ -290,6 +325,17 @@ class ExecutionService:
                     "TRADE_DISABLED",
                     "the account or terminal does not allow trading (investor password? "
                     "Algo Trading off?)",
+                )
+            if not account.hedging:
+                # E5: on a netting account a second order merges into the first position (one
+                # ticket, one stop), and closing "this trade" closes the others with it.
+                raise await self._refuse(
+                    s,
+                    signal_id,
+                    actor,
+                    "ACCOUNT_NETTING",
+                    "netting account: the platform manages each trade as its own position and "
+                    "needs a hedging account",
                 )
 
             buy = signal.direction == "BUY"
@@ -451,6 +497,15 @@ class ExecutionService:
                 price=entry if resting else None,
                 expires_at=as_utc(signal.valid_until) if resting else None,
             )
+            # E13: the checks above took a few broker round trips; the kill switch is read
+            # again right before the order goes out.
+            if (await get_state(self.redis, s)).active:
+                return await self._order_failed(
+                    s,
+                    execution,
+                    signal,
+                    BrokerError("KILL_SWITCH", "kill switch turned on before the order was sent"),
+                )
             try:
                 result = await self.broker.place_order(request)
             except BrokerError as exc:
@@ -497,6 +552,9 @@ class ExecutionService:
                 execution.status = "open"
                 execution.fill_price = result.price
                 execution.lots = execution.remaining_lots = result.lots
+                # E9: the money at risk is from the real fill and volume, not the quote the
+                # checks saw (slippage within max_deviation_r, a partial fill).
+                execution.risk_amount = risk_amount(result.lots, result.price, stop, spec)
                 execution.opened_at = datetime.now(UTC)
                 check_transition(signal.status, "open")
                 signal.status = "open"
@@ -564,8 +622,6 @@ class ExecutionService:
 
 
 def _uuid(value: str) -> Any:
-    import uuid
-
     try:
         return uuid.UUID(str(value))
     except ValueError:

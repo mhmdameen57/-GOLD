@@ -34,7 +34,7 @@ from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.audit import audit
 from app.core.events import publish
@@ -91,10 +91,20 @@ class Monitor:
         self.partial_fraction = partial_fraction
         self.prop_report: dict[str, Any] | None = None  # last funded-account numbers (status)
         self._pnl_asked_at: datetime | None = None
+        # The broker account connected now (BrokerAccount.label), set by the worker on connect.
+        # E7: executions of another account are left alone. Their positions are not on this one,
+        # so they used to be marked closed (and their P/L lost) when the owner switched accounts.
+        self.account: str | None = None
 
     @property
     def broker(self) -> Any:
         return self.service.broker
+
+    def _this_account(self) -> list[Any]:
+        """Conditions limiting executions to the connected account (E7); none before connect."""
+        if not self.account:
+            return []
+        return [or_(Execution.account == self.account, Execution.account.is_(None))]
 
     async def run_once(self) -> dict[str, int]:
         svc = self.service
@@ -125,7 +135,11 @@ class Monitor:
         by_ref = {p.reference: p for p in positions.values()}
         async with svc.sessions() as s:
             rows = (
-                await s.scalars(select(Execution).where(Execution.status.in_(OPEN_STATUSES)))
+                await s.scalars(
+                    select(Execution).where(
+                        Execution.status.in_(OPEN_STATUSES), *self._this_account()
+                    )
+                )
             ).all()
             known = {e.ticket for e in rows if e.ticket}
             changed: dict[str, Execution] = {}  # only these are announced
@@ -617,6 +631,7 @@ class Monitor:
                     Execution.pnl.is_(None),
                     Execution.ticket.is_not(None),
                     Execution.closed_at >= now - PNL_LOOKBACK,
+                    *self._this_account(),  # another account's deals are not in this history
                 )
             )
         ).all()

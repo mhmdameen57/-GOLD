@@ -188,6 +188,37 @@ class ExecutionWorker:
             except Exception:  # one bad event must not stop automatic execution
                 log.exception("execution_auto_failed", raw=message.get("data"))
 
+    async def auto_catch_up(self) -> int:
+        """M1-T16 (R7): signal.created is pub/sub, so a signal published while this worker was
+        disconnected never reached auto_forever. In `auto` mode, every signal still active and
+        valid with no execution is offered to the service as `auto` (which re-checks
+        eligibility, expiry and how far the price moved). Returns how many were offered."""
+        from sqlalchemy import select
+
+        from app.models.signals import Signal
+        from app.signals.config import load_settings
+
+        now = datetime.now(UTC)
+        async with self.sessions() as s:
+            if (await load_settings(s)).execution_mode != "auto":
+                return 0
+            executed = select(Execution.signal_id)
+            ids = (
+                await s.scalars(
+                    select(Signal.id)
+                    .where(
+                        Signal.status == "active",
+                        Signal.valid_until > now,
+                        Signal.id.not_in(executed),
+                    )
+                    .order_by(Signal.created_at)
+                )
+            ).all()
+        for sid in ids:
+            log.info("execution_auto_catch_up", signal=str(sid))
+            await self.handle({"op": "execute", "signal_id": str(sid), "actor": "auto"})
+        return len(ids)
+
     async def monitor_forever(self) -> None:
         while True:
             try:
@@ -204,8 +235,10 @@ class ExecutionWorker:
             try:
                 account = await self.broker.connect()
                 log.info("execution_connected", account=account.label, demo=account.demo)
+                self.monitor.account = account.label  # manage this account's trades only (E7)
                 await self.monitor.run_once()  # reconcile before accepting anything new
                 await write_status(self.redis, self.broker)
+                await self.auto_catch_up()
                 delay = self.retry_delay
                 tasks = [
                     asyncio.create_task(self.commands_forever()),
@@ -269,6 +302,7 @@ async def _main() -> int:
         path=s.mt5_path,
         auto_launch=s.mt5_auto_launch,
         mt5_module=bridge,
+        utc_offset=s.mt5_server_utc_offset,
     )
     config = ExecutionConfig(
         symbol=s.mt5_symbol,

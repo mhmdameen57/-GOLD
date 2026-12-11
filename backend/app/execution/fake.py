@@ -41,6 +41,7 @@ class FakeBroker(BrokerExecution):
     connected: bool = True
     trade_allowed: bool = True
     demo: bool = True
+    hedging: bool = True  # False: a netting account (one position per symbol)
     fail_next: list[str] = field(default_factory=list)  # BrokerError codes for the next orders
     fail_close: list[str] = field(default_factory=list)  # ... for the next closes
     fail_modify: list[str] = field(default_factory=list)  # ... for the next modifications
@@ -73,7 +74,7 @@ class FakeBroker(BrokerExecution):
             free_margin=self.balance,
             trade_allowed=self.trade_allowed,
             demo=self.demo,
-            hedging=True,
+            hedging=self.hedging,
         )
 
     async def quote(self, symbol: str) -> Quote:

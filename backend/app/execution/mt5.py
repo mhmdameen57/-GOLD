@@ -64,13 +64,20 @@ UNSUPPORTED_FILLING = 10030
 SYMBOL_EXPIRATION_SPECIFIED = 4  # symbol_info.expiration_mode flag: an order may carry a date
 
 
-def server_epoch(t: datetime) -> int:
-    """An aware time as the server's wall clock written as epoch seconds (NY + 7h), the way
-    MT5 reads an order's expiration."""
-    from app.data.market_hours import NEW_YORK, SERVER_OFFSET
+def server_epoch(t: datetime, utc_offset: float | None = None) -> int:
+    """An aware time as the server's wall clock written as epoch seconds, the way MT5 reads an
+    order's expiration and a history query. `utc_offset`: the broker's fixed clock in hours from
+    UTC (MT5_SERVER_UTC_OFFSET); None = the NY+7 convention (E12)."""
+    from app.data.sources.mt5 import utc_to_server_epoch
 
-    wall = t.astimezone(NEW_YORK).replace(tzinfo=None) + SERVER_OFFSET
-    return int(wall.replace(tzinfo=UTC).timestamp())
+    return int(utc_to_server_epoch(t, utc_offset).timestamp())
+
+
+def server_time_to_utc(seconds: int, utc_offset: float | None = None) -> datetime:
+    """A time MT5 reports (server wall clock as epoch seconds) → aware UTC."""
+    from app.data.sources.mt5 import server_ms_to_utc
+
+    return server_ms_to_utc(int(seconds) * 1000, utc_offset)
 
 
 def reference_of(signal_id: str) -> str:
@@ -89,9 +96,12 @@ class MT5Broker(BrokerExecution):
         path: str = "",
         auto_launch: bool = False,
         mt5_module: Any = None,
+        utc_offset: float | None = None,
     ) -> None:
         self.login, self.password, self.server, self.path = login, password, server, path
         self.auto_launch = auto_launch
+        self.utc_offset = utc_offset  # the broker's clock (MT5_SERVER_UTC_OFFSET), None = NY+7
+        self._digits: dict[str, int] = {}  # price decimals per symbol, for rounding (E13)
         self._mt5 = mt5_module
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mt5-exec")
 
@@ -164,7 +174,7 @@ class MT5Broker(BrokerExecution):
         t = await self._call(self.mt5.symbol_info_tick, symbol)
         if t is None:
             raise await self._fail("BROKER_DISCONNECTED", "no quote")
-        return Quote(float(t.bid), float(t.ask), datetime.fromtimestamp(int(t.time), UTC))
+        return Quote(float(t.bid), float(t.ask), server_time_to_utc(int(t.time), self.utc_offset))
 
     # --- Orders ---------------------------------------------------------------------------------
 
@@ -208,14 +218,18 @@ class MT5Broker(BrokerExecution):
         info = await self._call(mt5.symbol_info, req.symbol)
         q = await self.quote(req.symbol)
         buy = req.side == "BUY"
+        # Prices at the symbol's decimals (E13): a level with more digits than the symbol
+        # allows is refused by some servers as an invalid price or stops.
+        digits = int(info.digits) if info is not None else 2
+        self._digits[req.symbol] = digits
         request = {
             "action": mt5.TRADE_ACTION_DEAL,
             "symbol": req.symbol,
             "volume": float(req.lots),
             "type": mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL,
-            "price": q.ask if buy else q.bid,
-            "sl": float(req.stop_loss),
-            "tp": float(req.take_profit) if req.take_profit is not None else 0.0,
+            "price": round(q.ask if buy else q.bid, digits),
+            "sl": round(float(req.stop_loss), digits),
+            "tp": round(float(req.take_profit), digits) if req.take_profit is not None else 0.0,
             "deviation": max(1, int(req.max_deviation / float(info.point))) if info else 20,
             "magic": MAGIC,
             "comment": req.reference,
@@ -264,7 +278,7 @@ class MT5Broker(BrokerExecution):
         if req.expires_at is not None and int(info.expiration_mode) & SYMBOL_EXPIRATION_SPECIFIED:
             request |= {
                 "type_time": mt5.ORDER_TIME_SPECIFIED,
-                "expiration": server_epoch(req.expires_at),
+                "expiration": server_epoch(req.expires_at, self.utc_offset),
             }
         try:
             result = await self._send(request)
@@ -316,16 +330,25 @@ class MT5Broker(BrokerExecution):
             raise BrokerError("REJECTED", f"position {ticket} not found")
         return found[0]
 
+    async def _symbol_digits(self, symbol: str) -> int:
+        if symbol not in self._digits:
+            info = await self._call(self.mt5.symbol_info, symbol)
+            if info is None:
+                raise await self._fail("REJECTED", f"unknown symbol {symbol}")
+            self._digits[symbol] = int(info.digits)
+        return self._digits[symbol]
+
     async def modify(self, ticket: str, stop_loss: Decimal, take_profit: Decimal | None) -> None:
         p = await self._position(ticket)
+        digits = await self._symbol_digits(str(p.symbol))  # a trailed stop has many decimals
         try:
             await self._send(
                 {
                     "action": self.mt5.TRADE_ACTION_SLTP,
                     "symbol": p.symbol,
                     "position": int(ticket),
-                    "sl": float(stop_loss),
-                    "tp": float(take_profit) if take_profit is not None else 0.0,
+                    "sl": round(float(stop_loss), digits),
+                    "tp": round(float(take_profit), digits) if take_profit is not None else 0.0,
                     "magic": MAGIC,
                 }
             )
@@ -459,8 +482,6 @@ class MT5Broker(BrokerExecution):
         return risk, [str(p.ticket) for p in found]
 
     async def external_positions(self) -> list[BrokerPosition]:
-        from app.data.market_hours import server_wall_to_utc
-
         mt5 = self.mt5
         found = await self._call(mt5.positions_get)
         if found is None:
@@ -477,16 +498,15 @@ class MT5Broker(BrokerExecution):
                 profit=Decimal(str(p.profit)) + Decimal(str(p.swap)),
                 reference=str(p.comment),
                 # Position times are the server's wall clock written as epoch seconds.
-                opened_at=server_wall_to_utc(
-                    datetime.fromtimestamp(int(p.time), UTC).replace(tzinfo=None)
-                ),
+                opened_at=server_time_to_utc(int(p.time), self.utc_offset),
             )
             for p in found
             if int(p.magic) != MAGIC
         ]
 
     async def closed_pnl_since(self, start: datetime) -> Decimal:
-        since = server_epoch(start)  # deal times are the server's wall clock as epoch seconds
+        # Deal times are the server's wall clock as epoch seconds.
+        since = server_epoch(start, self.utc_offset)
         mt5 = self.mt5
         deals = await self._call(
             mt5.history_deals_get, since - 86_400, int(datetime.now(UTC).timestamp()) + 172_800

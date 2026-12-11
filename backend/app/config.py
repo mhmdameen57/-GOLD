@@ -5,6 +5,9 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET_KEY = "dev-only-insecure-secret-change-me-0000"  # noqa: S105 — refused in production
+# Most of the equity the minimum-lot opt-in may risk on one trade: above the 2 % the risk
+# settings allow, as that opt-in intends, but never a fraction of the account (E9).
+MIN_LOT_RISK_CAP = 3.0
 
 
 class Settings(BaseSettings):
@@ -94,7 +97,8 @@ class Settings(BaseSettings):
     # minimum lot when its risk stays within this % of equity (0 = refuse, RISK_BELOW_MIN_LOT),
     # and strategies the owner allows to execute automatically before they are proven — on a
     # real account too (normally demo only, or not at all); every other criterion still applies.
-    execution_min_lot_max_risk_percent: float = 0.0
+    # E9: capped. It was open-ended, so a typo (50 for 0.5) let one trade risk half the account.
+    execution_min_lot_max_risk_percent: float = Field(default=0.0, ge=0.0, le=MIN_LOT_RISK_CAP)
     execution_live_unproven: list[str] = []
     # Funded (prop-firm) account: the firm's loss limits in account currency, 0 = off. Judged on
     # the broker's numbers, every position on the account included, stopping `prop_buffer_percent`

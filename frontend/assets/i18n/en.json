@@ -420,7 +420,9 @@
     "MARKET_CLOSED": "Market closed",
     "REJECTED": "The broker rejected the order",
     "UNKNOWN": "Unknown result — reconciling with the broker",
-    "KILL_SWITCH": "Kill switch is on"
+    "KILL_SWITCH": "Kill switch is on",
+    "ACCOUNT_NETTING": "Netting account: the platform manages each trade as its own position and needs a hedging account",
+    "EXECUTION_BUSY": "Another execution is being sent; try again in a moment"
   },
   "auth": {
     "login_title": "Sign in",

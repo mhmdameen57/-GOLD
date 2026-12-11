@@ -88,6 +88,9 @@ OUTCOME = {
 }
 EXEC_ERROR = {
     "BROKER_DISCONNECTED": "لا يوجد اتصال بالوسيط",
+    "ACCOUNT_NETTING": "حساب netting: المنصة تدير كل صفقة كمركز مستقل وتحتاج حساب hedging",
+    "EXECUTION_BUSY": "تنفيذ آخر قيد الإرسال الآن، أعد المحاولة بعد لحظات",
+    "KILL_SWITCH": "إيقاف الطوارئ مفعّل",
     "TRADE_DISABLED": "التداول غير مسموح على الحساب (كلمة مرور المستثمر؟ Algo Trading مغلق؟)",
     "MARKET_CLOSED": "السوق مغلق",
     "INVALID_STOPS": "وقف الخسارة أو الهدف قريب جداً من السعر",
