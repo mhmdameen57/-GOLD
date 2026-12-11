@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     # NY+7 convention (UTC+2 winter / UTC+3 summer). The feed refuses to start on a mismatch.
     mt5_server_utc_offset: float | None = None
     # Linux: the terminal runs under Wine in the `mt5` container and is reached over its RPyC
-    # bridge (app.mt5_bridge), e.g. "mt5:8001". Empty = the MetaTrader5 package on Windows.
+    # bridge (app.mt5_bridge), e.g. "10.250.77.10:8001" (docker-compose.yml). Empty = the MetaTrader5 package on Windows.
     mt5_bridge: str = ""
     # The bridge's shared secret (M1-T17): the same value for the mt5 container and its clients.
     mt5_bridge_token: str = ""

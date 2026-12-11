@@ -109,7 +109,11 @@ services:
     volumes:
       - mt5-config:/config
     networks:
-      - mt5net
+      mt5net:
+        # A fixed address, used by live and execution: under podman with the CNI backend a
+        # container on two networks asks only its first network's DNS, which does not know `mt5`
+        # (the server answered "Name or service not known", 2026-12-11).
+        ipv4_address: 10.250.77.10
     healthcheck:
       # The bridge answers and the terminal is connected to the broker (mt5/healthcheck.py).
       # Inside the container, start.sh restarts a terminal or bridge that died.
@@ -134,7 +138,7 @@ services:
         condition: service_started
     command: ["python", "-m", "app.data.live", "mt5"]
     environment:
-      MT5_BRIDGE: mt5:8001
+      MT5_BRIDGE: 10.250.77.10:8001  # mt5 on mt5net (see the mt5 service)
     networks:
       - default  # db, redis
       - mt5net   # the bridge
@@ -156,7 +160,7 @@ services:
         condition: service_started
     command: ["python", "-m", "app.execution.worker"]
     environment:
-      MT5_BRIDGE: mt5:8001
+      MT5_BRIDGE: 10.250.77.10:8001  # mt5 on mt5net (see the mt5 service)
     networks:
       - default
       - mt5net
@@ -183,7 +187,10 @@ networks:
   # The MT5 terminal and the services that use its bridge, nothing else. Not `internal`: the
   # terminal reaches the broker through it (a host firewall such as CSF must allow this bridge
   # interface too, as it does gold-platform_default).
-  mt5net: {}
+  mt5net:
+    ipam:
+      config:
+        - subnet: 10.250.77.0/24
 
 volumes:
   db-data:
