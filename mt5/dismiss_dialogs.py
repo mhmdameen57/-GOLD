@@ -12,6 +12,10 @@ RULES = [
     ("Welcome to LiveUpdate", None, "Restart"),  # install the downloaded terminal update
     (None, "Find your company", "Cancel"),  # first-run "open an account" wizard
     ("Wine Mono Installer", None, "&Install"),  # Wine's .NET runtime prompt
+    # After an update (build 6380, 2026-12-11) the terminal asked for the password again and the
+    # modal dialog froze every MetaTrader5 call. Cancel it: the price feed logs in through the
+    # API with MT5_LOGIN / MT5_PASSWORD / MT5_SERVER (investor password), after every restart.
+    ("Login", "Save password for quick login", "Cancel"),
 ]
 DEBUGGER = "A debugger has been found"  # cannot be answered: only reported
 

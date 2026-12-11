@@ -71,9 +71,11 @@ if ! $W python -c "import struct, sys; sys.exit(struct.calcsize('P') != 8)" >/de
 fi
 
 # 4. Windows-side packages, the bridge pinned to the platform's rpyc (app.mt5_bridge).
-if ! $W python -c "import MetaTrader5, rpyc, sys; sys.exit(rpyc.__version__ != (5, 0, 1))" >/dev/null 2>&1; then
+#    The MetaTrader5 version is checked too: a prefix from an older image kept 5.0.36, whose
+#    initialize() hung against the current terminal and froze the whole bridge (2026-12-11).
+if ! $W python -c "import MetaTrader5, rpyc, sys; v = tuple(int(x) for x in MetaTrader5.__version__.split('.')[:3]); sys.exit(rpyc.__version__ != (5, 0, 1) or v < (5, 0, 45))" >/dev/null 2>&1; then
     log "installing the Windows-side packages"
-    $W python -m pip install -q --no-cache-dir "MetaTrader5>=5.0.45" "rpyc==5.0.1"
+    $W python -m pip install -q --no-cache-dir -U "MetaTrader5>=5.0.45" "rpyc==5.0.1"
 fi
 
 # 5. The bridge (bridge_server.py, M1-T17): the token first, then only the MetaTrader5
