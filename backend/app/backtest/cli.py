@@ -169,7 +169,7 @@ async def _main(argv: list[str]) -> int:
         print("OUT-OF-SAMPLE  " + format_metrics(m))
     else:
         assert isinstance(result, BacktestResult)  # noqa: S101
-        m = compute_metrics(result.trades, result.equity, result.initial_balance)
+        m = compute_metrics(result.trades, result.equity, result.initial_balance, result.marked)
         yearly = (
             pd.Series([t.pnl for t in result.trades], index=[t.exit_time for t in result.trades])
             .groupby(lambda t: t.year)

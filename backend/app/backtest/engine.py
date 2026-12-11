@@ -15,6 +15,8 @@ Bar-by-bar, with the *same* Strategy.evaluate() used live (FR-BT-07). Convention
 - Size = app.risk.sizing.position_size on current equity (compounding). Trades too small for
   the minimum lot are skipped and counted.
 - One position at a time. Anything still open at the end closes at the last close.
+- While a trade is open, the equity is also marked to market at every bar close (`marked`), so
+  the drawdown sees floating losses as well as closed ones.
 - time_stop_bars: a position that has not reached TP1 (stage 0) within N bars closes at market.
 - lock_levels: as a bar reaches each level's trigger in profit (in `lock_unit`: R or pips), the
   stop moves to entry + that level's locked profit from the next bar, stepping on past the last
@@ -139,6 +141,9 @@ class BacktestResult:
     end: pd.Timestamp
     signals: int
     skipped: dict[str, int]
+    # Equity marked to market at each bar close while a trade is open (realised part + the open
+    # lots at the closing bid/ask): the floating drawdown the closed-trade curve does not see.
+    marked: pd.Series = field(default_factory=lambda: pd.Series(dtype=float, name="marked"))
 
 
 @dataclass
@@ -392,6 +397,17 @@ def run_backtest(
             )
         )
 
+    mark_t: list[pd.Timestamp] = []
+    mark_v: list[float] = []
+
+    def mark(p: _Position, i: int) -> None:
+        t = p.trade
+        buy = t.direction == "BUY"
+        exit_price = c[i] if buy else c[i] + spreads[i]
+        sign = 1 if buy else -1
+        mark_t.append(times[i])
+        mark_v.append(equity + t.pnl + sign * (exit_price - t.entry_price) * CONTRACT * p.remaining)
+
     def record(p: _Position) -> None:
         if day_of is None:
             return
@@ -428,6 +444,7 @@ def run_backtest(
             curve_v.append(equity)
             pos = None
             continue  # bar i may itself produce the next signal
+        mark(pos, i)
         i += 1
 
     if pos is not None:
@@ -447,4 +464,5 @@ def run_backtest(
         end=times[hi - 1] if hi > 0 else pd.NaT,
         signals=signals,
         skipped=dict(skipped),
+        marked=pd.Series(mark_v, index=pd.DatetimeIndex(mark_t), name="marked", dtype=float),
     )

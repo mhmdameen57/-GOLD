@@ -241,7 +241,7 @@ def capital_needs(res: BacktestResult, risk_percent: float) -> dict[str, Any]:
 
 
 def _summary(res: BacktestResult) -> dict[str, Any]:
-    m = compute_metrics(res.trades, res.equity, res.initial_balance)
+    m = compute_metrics(res.trades, res.equity, res.initial_balance, res.marked)
     return {
         "trades": m.trades,
         "net_profit": round(m.net_profit, 2),

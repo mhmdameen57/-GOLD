@@ -265,6 +265,39 @@ def test_metrics_on_known_trades() -> None:
     assert m.avg_r == pytest.approx((-1 + (0.49 * 1.5 + 0.50 * 3) / 0.99) / 2)
 
 
+def test_drawdown_sees_the_floating_loss_of_a_trade_that_recovers() -> None:
+    """B6: down 0.8 R at a bar close, then both targets: the account was 0.8 % under water."""
+    rows = [FLAT, (100, 100.2, 99.1, 99.2), (99.2, 103.5, 99.1, 103.2)]
+    res = run(rows, {0: buy()})
+    [t] = res.trades
+    assert t.exit_reason == "tp1+tp2"
+    assert list(res.marked) == [pytest.approx(10_000 - 0.8 * 100)]  # 1 lot, $0.80 under
+    assert compute_metrics(res.trades, res.equity, 10_000).max_drawdown_pct == 0
+    m = compute_metrics(res.trades, res.equity, 10_000, res.marked)
+    assert m.max_drawdown_pct == pytest.approx(0.8)
+
+
+def test_sharpe_counts_the_sunday_evening_session() -> None:
+    """B5: a trade closed on Sunday evening (New York) belongs to Monday's trading day."""
+    from app.backtest.metrics import trading_day_closes
+
+    eq = pd.Series(
+        [10_000.0, 10_000.0, 10_100.0, 10_100.0],
+        index=pd.DatetimeIndex(
+            [
+                "2024-01-04 15:00",
+                "2024-01-05 20:00",  # Friday
+                "2024-01-07 23:30",  # Sunday 18:30 New York: Monday on the server clock
+                "2024-01-08 12:00",
+            ],
+            tz="UTC",
+        ),
+    )
+    days = trading_day_closes(eq)
+    assert list(days.index.strftime("%a %d")) == ["Thu 04", "Fri 05", "Mon 08"]
+    assert days.pct_change().dropna().tolist() == pytest.approx([0.0, 0.01])
+
+
 def test_no_lookahead_with_a_real_strategy() -> None:
     """Changing future prices must not change any decision made before them (P2-T09 DoD)."""
     h1 = random_walk(6000, seed=3)

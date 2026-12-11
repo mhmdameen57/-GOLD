@@ -1,6 +1,8 @@
 """Research round 3 (M5/M15): New York open breakout and volatility squeeze breakout —
 the rule on a hand-built day, pre-filter consistency, causality; and the capital report."""
 
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -87,7 +89,7 @@ def test_squeeze_fires_once_per_squeeze() -> None:
     )
     fires = np.flatnonzero(f["fire"].to_numpy(dtype=bool))
     assert len(fires) > 5 and every_break.sum() > len(fires)  # the repeats were there
-    for i, j in zip(fires, fires[1:], strict=False):
+    for i, j in itertools.pairwise(fires):
         # Between two signals the squeeze ended (a bar outside it), and a new one formed.
         assert (f["squeeze_len"].iloc[i + 1 : j + 1] == 0).any()
 

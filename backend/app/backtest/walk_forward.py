@@ -42,6 +42,7 @@ class WalkForwardResult:
     windows: list[WindowResult]
     oos_trades: list[Trade] = field(repr=False)
     oos_metrics: Metrics
+    oos_marked: pd.Series | None = field(default=None, repr=False)
 
 
 def expand_grid(grid: dict[str, list[Any]]) -> list[dict[str, Any]]:
@@ -91,6 +92,7 @@ def walk_forward(
 
     windows: list[WindowResult] = []
     oos: list[Trade] = []
+    marks: list[pd.Series] = []
     balance = config.initial_balance
     t0 = start
     while balance > 0:
@@ -106,7 +108,7 @@ def walk_forward(
             res = run_backtest(
                 strat, feats, costs, config, start=t0, end=train_end, intrabar=intrabar
             )
-            m = compute_metrics(res.trades, res.equity, res.initial_balance)
+            m = compute_metrics(res.trades, res.equity, res.initial_balance, res.marked)
             score = _score(m, min_trades)
             if best is None or score > best[0]:
                 best = (score, params, strat, feats, m)
@@ -125,8 +127,9 @@ def walk_forward(
             entries_until=test_end,
             intrabar=intrabar,
         )
-        test_m = compute_metrics(test.trades, test.equity, test.initial_balance)
+        test_m = compute_metrics(test.trades, test.equity, test.initial_balance, test.marked)
         oos.extend(test.trades)
+        marks.append(test.marked)
         balance += sum(t.pnl for t in test.trades)
         windows.append(
             WindowResult(
@@ -143,9 +146,13 @@ def walk_forward(
 
     first_test = pd.Timestamp(windows[0].test_start, tz="UTC") if windows else start
     equity = equity_from_trades(oos, config.initial_balance, first_test)
+    # The windows share one balance, so their marked equity joins into one curve.
+    marks = [m for m in marks if not m.empty]
+    oos_marked = pd.concat(marks) if marks else None
     return WalkForwardResult(
         strategy=strategy_cls.name,
         windows=windows,
         oos_trades=oos,
-        oos_metrics=compute_metrics(oos, equity, config.initial_balance),
+        oos_metrics=compute_metrics(oos, equity, config.initial_balance, oos_marked),
+        oos_marked=oos_marked,
     )

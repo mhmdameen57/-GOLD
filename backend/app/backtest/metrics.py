@@ -1,4 +1,12 @@
-"""Performance metrics (P2-T10). Drawdown is measured on closed-trade equity."""
+"""Performance metrics (P2-T10).
+
+Drawdown is measured on the closed-trade equity together with the equity marked to market at
+each bar close while a trade is open (B6): a trade that sinks deep before it recovers is a real
+drawdown for the account, though its closed result never shows it.
+
+Sharpe uses one return per trading day, the day that starts at 17:00 New York (B5): gold opens
+on Sunday evening New York time, and a UTC-dated day dropped that session's results.
+"""
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -8,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from app.backtest.engine import Trade
+from app.data.market_hours import to_server_wall
 
 TRADING_DAYS = 252
 
@@ -53,19 +62,39 @@ def _drawdown(equity: pd.Series) -> tuple[float, float]:
     return max_dd * 100, longest.total_seconds() / 86400
 
 
+def trading_day_closes(equity: pd.Series) -> pd.Series:
+    """Equity at the end of each trading day (server-clock date: 17:00 New York to 17:00), every
+    weekday included: a day with no closed trade is flat."""
+    days = to_server_wall(pd.DatetimeIndex(equity.index)).normalize()
+    closes = pd.Series(equity.to_numpy(dtype=float), index=days).groupby(level=0).last()
+    full = pd.bdate_range(closes.index[0], closes.index[-1]).union(closes.index)
+    return closes.reindex(full).ffill()
+
+
 def _sharpe(equity: pd.Series) -> float | None:
     if len(equity) < 3:
         return None
-    daily = equity.resample("1D").last().ffill()
-    returns = daily.pct_change().dropna()
-    returns = returns[returns.index.dayofweek < 5]
+    returns = trading_day_closes(equity).pct_change().dropna()
     std = returns.std(ddof=1)
     if len(returns) < 2 or not std or np.isnan(std):
         return None
     return float(returns.mean() / std * np.sqrt(TRADING_DAYS))
 
 
-def compute_metrics(trades: Sequence[Trade], equity: pd.Series, initial_balance: float) -> Metrics:
+def with_marks(equity: pd.Series, marked: pd.Series | None) -> pd.Series:
+    """The closed-trade curve with the marked-to-market points between, in time order."""
+    if marked is None or marked.empty:
+        return equity
+    return pd.concat([equity, marked]).sort_index(kind="mergesort")
+
+
+def compute_metrics(
+    trades: Sequence[Trade],
+    equity: pd.Series,
+    initial_balance: float,
+    marked: pd.Series | None = None,
+) -> Metrics:
+    """`marked`: BacktestResult.marked, so the drawdown includes the floating losses."""
     pnl = np.array([t.pnl for t in trades], dtype=float)
     wins, losses = pnl[pnl > 0], pnl[pnl <= 0]
     gross_profit = float(wins.sum())
@@ -76,7 +105,7 @@ def compute_metrics(trades: Sequence[Trade], equity: pd.Series, initial_balance:
         streak = streak + 1 if x <= 0 else 0
         longest = max(longest, streak)
 
-    dd_pct, dd_days = _drawdown(equity)
+    dd_pct, dd_days = _drawdown(with_marks(equity, marked))
     n = len(trades)
     return Metrics(
         trades=n,

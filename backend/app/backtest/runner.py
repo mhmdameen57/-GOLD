@@ -237,7 +237,7 @@ async def execute_run(sessions: async_sessionmaker[AsyncSession], run_id: uuid.U
         else:
             update |= {
                 "metrics": compute_metrics(
-                    result.trades, result.equity, result.initial_balance
+                    result.trades, result.equity, result.initial_balance, result.marked
                 ).to_dict(),
                 "trades": {"items": [t.to_dict() for t in result.trades]},
                 "equity": downsample_equity(result.equity),
