@@ -322,7 +322,8 @@ async def review_vote(
     partial_fraction: float = 0.5,
 ) -> Vote | None:
     """Ask the model about a provisional vote. None when it skips or AI is unavailable.
-    Every outcome is recorded in `ai_reviews` (committed here: a skip creates no signal)."""
+    Every outcome is recorded in `ai_reviews`, committed here in a session of its own (a skip
+    creates no signal, and the engine's own pending work must not be committed with it)."""
     record = AiReview(
         symbol=symbol,
         strategy=strategy,
@@ -387,8 +388,11 @@ async def review_vote(
                 why=why[:200],
                 bar=record.candle_time.isoformat(),
             )
-    session.add(record)
-    await session.commit()
+    # Its own session (A3): committing the engine's session here would also commit whatever the
+    # engine had pending halfway through its candle.
+    async with AsyncSession(session.bind, expire_on_commit=False) as own:
+        own.add(record)
+        await own.commit()
     return reviewed
 
 

@@ -244,6 +244,24 @@ async def test_engine_issues_ai_signals_only_when_the_model_approves(sessions) -
     assert rows[2].setup["entry"] == pytest.approx(result.signal["entry"], abs=1e-3)
 
 
+async def test_a_review_is_saved_without_committing_the_engines_work(sessions) -> None:  # type: ignore[no-untyped-def]
+    """A3: the review record has its own session; what the engine has pending stays pending."""
+    from app.ai.trader import review_vote
+
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    m5 = random_walk(300, seed=3, freq="5min")
+    at = (m5.index[-1] + timedelta(minutes=5)).to_pydatetime()
+    async with sessions() as engine_session:
+        engine_session.add(BacktestRun(strategy="half_done", params={}, start=at, end=at))
+        await review_vote(None, engine_session, redis, "XAUUSD", vote(), {"M5": m5}, "M5", at)
+        async with sessions() as other:
+            assert [r.detail for r in (await other.scalars(select(AiReview))).all()] == [
+                "no_provider"
+            ]
+            assert (await other.scalar(select(BacktestRun))) is None  # not committed for it
+        await engine_session.rollback()
+
+
 async def test_engine_holds_back_a_second_ai_scalper_proposal(sessions) -> None:  # type: ignore[no-untyped-def]
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     m5 = random_walk(288 * 60, seed=43, freq="5min")

@@ -90,18 +90,19 @@ def text_reply(text: str, tokens: tuple[int, int] = (1000, 200)) -> Response:
 
 async def test_cost_is_logged_and_budget_stops_calls(sessions, redis) -> None:  # type: ignore[no-untyped-def]
     api = FakeAPI()
-    api.messages.reply = text_reply("مرحبا", (1_000_000, 100_000))  # $3 + $1.5 on Sonnet
+    api.messages.reply = text_reply("مرحبا", (1_000_000, 100_000))  # $2 + $1 on Sonnet 5
     client = ClaudeClient(sessions, redis, api, monthly_budget_usd=5.0)
-    assert cost_of(SONNET, 1_000_000, 100_000) == Decimal("4.5")
+    assert cost_of(SONNET, 1_000_000, 100_000) == Decimal("3")
     assert cost_of(HAIKU, 1_000_000, 0) == Decimal("1")
+    assert cost_of("claude-haiku-5-5", 1_000_000, 1_000_000) == Decimal("0.6")
 
     pubsub = redis.pubsub()
     await pubsub.subscribe("events:system")
     await pubsub.get_message(timeout=0.1)
 
     assert await client.text(feature="explain", tier="smart", system="s", prompt="p") == "مرحبا"
-    assert await client.text(feature="explain", tier="smart", system="s", prompt="p")  # $4.5 < 5
-    with pytest.raises(AIUnavailableError) as info:  # $9 >= $5
+    assert await client.text(feature="explain", tier="smart", system="s", prompt="p")  # $3 < 5
+    with pytest.raises(AIUnavailableError) as info:  # $6 >= $5
         await client.text(feature="explain", tier="smart", system="s", prompt="p")
     assert info.value.reason == "budget"
     assert len(api.messages.calls) == 2
@@ -114,7 +115,7 @@ async def test_cost_is_logged_and_budget_stops_calls(sessions, redis) -> None:  
 
     async with sessions() as s:
         summary = await usage_summary(s, datetime.now(UTC), 5.0)
-    assert summary["monthly_cost"] == 9.0 and summary["by_feature"]["explain"]["calls"] == 2
+    assert summary["monthly_cost"] == 6.0 and summary["by_feature"]["explain"]["calls"] == 2
 
 
 async def test_no_key_and_api_errors_raise_unavailable(sessions, redis) -> None:  # type: ignore[no-untyped-def]

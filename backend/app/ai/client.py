@@ -38,12 +38,16 @@ log = structlog.get_logger()
 Tier = Literal["fast", "smart"]
 HAIKU = "claude-haiku-4-5-20251001"  # Anthropic defaults per tier
 SONNET = "claude-sonnet-5"
-# USD per million tokens (input, output) for known models; anything else uses the configured
-# AI_PRICE_IN_USD / AI_PRICE_OUT_USD (0 for free tiers). Sonnet 5 priced like Sonnet 4.x until
-# confirmed: the budget errs on the safe side if the real price is lower.
+# USD per million tokens (input, output) for known models, Anthropic list prices as of 2026-11;
+# anything else uses the configured AI_PRICE_IN_USD / AI_PRICE_OUT_USD (0 for free tiers).
+# Haiku 5.5's price is for prompts up to 100K tokens (our review packets are a few thousand).
 PRICES: dict[str, tuple[Decimal, Decimal]] = {
     HAIKU: (Decimal("1"), Decimal("5")),
-    SONNET: (Decimal("3"), Decimal("15")),
+    "claude-haiku-4-5": (Decimal("1"), Decimal("5")),
+    "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
+    SONNET: (Decimal("2"), Decimal("10")),
+    "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
+    "claude-opus-5-5": (Decimal("4"), Decimal("20")),
 }
 BUDGET_ALERT_KEY = "ai:budget_alert:{month}"
 RETRIES = 3
