@@ -17,7 +17,8 @@ if podman compose version >/dev/null 2>&1; then DC="podman compose"; else DC="do
 echo "current: $(git log -1 --format='%h %s')"
 echo "back to: $(git log -1 --format='%h %s' "$PREV")"
 read -r -p "Roll back now? [y/N] " answer
-[[ "$answer" =~ ^[Yy]$ ]] || { echo "cancelled"; exit 1; }
+answer=${answer//[$'\r\t ']/}  # web terminals send "y\r"
+[[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "cancelled"; exit 1; }
 git checkout --quiet --detach "$PREV"
 $DC up -d --build --remove-orphans
 $DC ps

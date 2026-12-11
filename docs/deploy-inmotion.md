@@ -224,6 +224,17 @@ bash scripts/server/check.sh
 bash scripts/server/deploy.sh main      # أو الفرع المطلوب
 ```
 
+**استرجاع نسخة احتياطية** (نادراً؛ الرجوع بالكود يكفي عادة لأن الترحيلات تضيف جداول فقط). TimescaleDB يحتاج تهيئة قبل الاسترجاع وبعده، ولذلك يظهر تحذير `circular foreign-key constraints` عند أخذ النسخة، وهو طبيعي:
+```bash
+cd /opt/gold
+podman compose stop api engine worker scheduler telegram nginx
+podman compose exec -T db psql -U gold -d postgres -c "DROP DATABASE gold" -c "CREATE DATABASE gold"
+podman compose exec -T db psql -U gold -d gold -c "CREATE EXTENSION IF NOT EXISTS timescaledb" -c "SELECT timescaledb_pre_restore()"
+gunzip -c /root/gold-backups/<الملف>.sql.gz | podman compose exec -T db psql -U gold -d gold
+podman compose exec -T db psql -U gold -d gold -c "SELECT timescaledb_post_restore()"
+podman compose up -d
+```
+
 ## فحص بعد كل نشر
 - `https://gold.nowtzkara.com/status.html`: الخدمات خضراء. «البيانات قديمة» متوقعة بلا الخطوة 9.
 - `podman compose logs --tail 50 api engine worker telegram`: بلا أخطاء.

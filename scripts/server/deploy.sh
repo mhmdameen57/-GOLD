@@ -74,7 +74,8 @@ if [ -n "$migrations" ]; then
 fi
 if [ "$YES" != "--yes" ]; then
   read -r -p "Deploy origin/$REF now? [y/N] " answer
-  [[ "$answer" =~ ^[Yy]$ ]] || die "cancelled"
+  answer=${answer//[$'\r\t ']/}  # web terminals send "y\r"
+  [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]] || die "cancelled"
 fi
 
 # --- 3. backup ---------------------------------------------------------------------------------
@@ -107,7 +108,8 @@ rollback() {
   git checkout --quiet --detach "$PREV"
   $DC up -d --build --remove-orphans || true
   echo "rolled back. New tables added by the new migrations stay in the database; the old code" >&2
-  echo "ignores them. To restore the database itself: gunzip -c $backup | $DC exec -T db psql -U $PGUSER -d $PGDB" >&2
+  echo "ignores them. To restore the database itself (TimescaleDB), see docs/deploy-inmotion.md" >&2
+  echo "step 10 \"restore a backup\"; this backup: $backup" >&2
   exit 1
 }
 $DC up -d --remove-orphans || rollback "starting the containers failed (see: $DC logs migrate)"
@@ -126,7 +128,7 @@ echo "$REF $(git log -1 --format='%h %ad' --date=short) deployed $(date '+%F %T'
 
 step "Done"
 echo "deployed origin/$REF ($(git log -1 --format=%h)); backup: $backup"
-if echo "$migrations" | grep -qE '/001[34]_'; then
+if echo "$migrations" | grep -qE '/001[34]_' && [ -n "$(envval TELEGRAM_BOT_TOKEN || true)" ]; then
   echo "next: re-link Telegram from Settings → Notifications (migrations 0013/0014 changed the link)"
 fi
 echo "check the site: /status.html, and: $DC logs --tail 50 api engine worker telegram"
