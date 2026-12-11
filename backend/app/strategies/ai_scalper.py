@@ -25,7 +25,7 @@ app.ai.trade_manager).
 """
 
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import pandas as pd
@@ -33,10 +33,12 @@ import pandas as pd
 from app.analysis.context import attach_higher
 from app.analysis.indicators import atr
 from app.analysis.market_structure import DOWN, UP, analyze_structure
+from app.data.market_hours import session_hours
 from app.data.types import Timeframe
 from app.strategies.base import BarContext, Direction, Reason, Strategy, Vote, register
 
-KILLZONE_HOURS = frozenset({7, 8, 9, 12, 13, 14, 15})
+KILLZONE_HOURS = frozenset({7, 8, 9, 12, 13, 14, 15})  # UTC hours in winter
+NEW_YORK_ZONE = "America/New_York"
 PROVISIONAL_CONFIDENCE = 0.5
 
 
@@ -68,9 +70,12 @@ class AIScalper(Strategy):
         swing_lookback: int = 12
         sl_buffer_atr: float = 0.15
         killzones: bool = True
-        # UTC hours of the bar's open that may propose (with killzones on). The default is the
-        # London / New York kill zones; the live config widens it for more proposals.
+        # Hours of the bar's open that may propose (with killzones on), as UTC hours in winter:
+        # with session_clock "new_york" they follow New York's summer time (B4), "utc" keeps
+        # them fixed. The default is the London / New York kill zones; the live config widens
+        # it for more proposals.
         session_hours: str = ",".join(str(h) for h in sorted(KILLZONE_HOURS))
+        session_clock: Literal["new_york", "utc"] = "new_york"
         assumed_spread: float = 0.35
         max_cost_r: float = 0.15
         rr1: float = 1.0
@@ -115,7 +120,9 @@ class AIScalper(Strategy):
         buy_edge = np.where(buy_touch, np.minimum(lo, sup_bot), lo)
         sell_edge = np.where(sell_touch, np.maximum(h, res_top), h)
         f["edge"] = np.where(f["sig_dir"] > 0, buy_edge, sell_edge)
-        hours = f.index.hour
+        hours = (
+            session_hours(f.index, NEW_YORK_ZONE) if p.session_clock == "new_york" else f.index.hour
+        )
         allowed = [int(h) for h in str(p.session_hours).split(",") if h.strip()]
         f["tradable"] = (
             np.isin(hours, allowed) if p.killzones else np.ones(len(f), dtype=bool)

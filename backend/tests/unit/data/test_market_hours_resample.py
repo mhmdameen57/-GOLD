@@ -95,3 +95,14 @@ def test_resample_round_trip_and_empty() -> None:
     candles = frame_to_candles(m5)
     assert candles[0].time == utc(2024, 1, 3, 10)
     assert resample(m1.iloc[0:0], "H1").empty
+
+
+def test_session_hours_follow_the_market_clock_numbered_as_winter_utc() -> None:
+    """B4: London opens 08:00 local, 08:00 UTC in winter and 07:00 UTC in summer."""
+    from app.data.market_hours import session_hours
+
+    idx = pd.DatetimeIndex(["2026-01-14 08:00", "2026-07-15 07:00", "2026-07-15 08:00"], tz="UTC")
+    assert list(session_hours(idx, "Europe/London")) == [8, 8, 9]
+    # New York (UTC-5 in winter): its 07:00 open is hour 12 in winter and in summer alike.
+    ny = pd.DatetimeIndex(["2026-01-14 12:00", "2026-07-15 11:00"], tz="UTC")
+    assert list(session_hours(ny, "America/New_York")) == [12, 12]

@@ -26,6 +26,20 @@ _OPEN_HOUR = 18  # NY
 _CLOSE_HOUR = 17  # NY
 
 
+def session_hours(index: pd.DatetimeIndex, zone: str) -> "np.ndarray[Any, Any]":
+    """The hour of each bar on `zone`'s wall clock, numbered as the UTC hour it is in winter.
+
+    Session filters were written as UTC hours measured in winter (London 07-10, New York kill
+    zone 12-15). Fixed UTC hours slide by an hour against the session for the seven months of
+    summer time (B4); this keeps the numbers and moves them with the market's own clock.
+    """
+    tz = ZoneInfo(zone)
+    winter = tz.utcoffset(datetime(2025, 1, 15))  # northern-hemisphere standard time
+    assert winter is not None  # noqa: S101
+    local = index.tz_convert(zone)
+    return np.asarray((local.hour - int(winter.total_seconds() // 3600)) % 24)
+
+
 def is_market_open(t: datetime) -> bool:
     ny = t.astimezone(NEW_YORK)
     dow, hour = ny.weekday(), ny.hour

@@ -19,7 +19,8 @@ The discretionary terms, made objective (all tunable):
   entry    first bar j (i < j <= i + confirm_bars) closing above both the IFVG top and the CISD
            level, with no new low below the setup's lowest low on j itself. The setup's lowest
            low may extend between i and j (the sweep can run further before the reversal).
-  filters  kill zones (London 07-10, New York 12-16 UTC) when `killzones`; stop at least
+  filters  kill zones (London 07-10, New York 12-16 UTC in winter, an hour earlier during New
+           York's summer time) when `killzones`; stop at least
            assumed_spread / max_cost_r away.
 Stop: lowest low since the sweep - sl_buffer_atr x ATR14. Exits: half at rr1 and the stop to
 break-even, rest at rr2 (engine `partial` mode); at most 3 entries per trading day.
@@ -32,10 +33,12 @@ import numpy as np
 import pandas as pd
 
 from app.analysis.indicators import atr
+from app.data.market_hours import session_hours
 from app.data.types import TF_DELTA, Timeframe
 from app.strategies.base import BarContext, Direction, Reason, Strategy, Vote, register
 
-KILLZONE_HOURS = frozenset({7, 8, 9, 12, 13, 14, 15})
+KILLZONE_HOURS = frozenset({7, 8, 9, 12, 13, 14, 15})  # UTC hours in winter
+NEW_YORK_ZONE = "America/New_York"
 
 
 def _poi_flags(
@@ -108,6 +111,8 @@ class ICTSweepIFVG(Strategy):
         confirm_bars: int = 12
         sl_buffer_atr: float = 0.1
         killzones: bool = True
+        # KILLZONE_HOURS are UTC hours in winter; "new_york" moves them with its summer time.
+        session_clock: Literal["new_york", "utc"] = "new_york"
         assumed_spread: float = 0.35
         max_cost_r: float = 0.2
         rr1: float = 1.5
@@ -185,7 +190,9 @@ class ICTSweepIFVG(Strategy):
                     break
 
         f["sig_dir"], f["sweep_ext"], f["flip_level"] = sig_dir, sig_ext, sig_level
-        hours = f.index.hour
+        hours = (
+            session_hours(f.index, NEW_YORK_ZONE) if p.session_clock == "new_york" else f.index.hour
+        )
         f["tradable"] = (
             np.isin(hours, list(KILLZONE_HOURS)) if p.killzones else np.ones(n, dtype=bool)
         ).astype(float)

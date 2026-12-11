@@ -6,11 +6,13 @@ one trade per day at most. Skipped when the range is below min_range_atr or abov
 max_range_atr × the previous completed D1 ATR(14), or when the Asian session is incomplete.
 Stop: the range midpoint. Targets: rr1 R and rr2 R.
 
-Times are fixed UTC hours per the plan (London opens 07:00 UTC in winter, 08:00 in summer);
-the window is a parameter so walk-forward can test both.
+The Asian range is in UTC hours (Tokyo keeps no summer time). The breakout window is on the
+London wall clock (`window_clock="london"`, B4): London opens 08:00 local, which is 08:00 UTC in
+winter and 07:00 UTC in summer, so fixed UTC hours traded a different phase of the session for
+seven months a year. `window_clock="utc"` keeps the old fixed hours for comparison.
 """
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import pandas as pd
@@ -19,6 +21,8 @@ from app.analysis.context import attach_higher
 from app.analysis.indicators import atr
 from app.data.types import Timeframe
 from app.strategies.base import BarContext, Direction, Reason, Strategy, Vote, register
+
+LONDON = "Europe/London"
 
 
 def with_asian_range(m15: pd.DataFrame, asia_start: int, asia_end: int) -> pd.DataFrame:
@@ -56,8 +60,9 @@ class LondonBreakout(Strategy):
     class Params(Strategy.Params):
         asia_start: int = 0
         asia_end: int = 6
-        window_start: int = 7
+        window_start: int = 7  # hours on `window_clock`
         window_end: int = 10
+        window_clock: Literal["london", "utc"] = "london"
         min_range_atr: float = 0.3
         max_range_atr: float = 1.5
         min_asia_bars: int = 16  # of 24 possible M15 bars
@@ -69,8 +74,9 @@ class LondonBreakout(Strategy):
     def prepare(self, frames: dict[Timeframe, pd.DataFrame]) -> pd.DataFrame:
         p = self.params
         m15 = with_asian_range(frames["M15"], p.asia_start, p.asia_end)
-        hours = m15.index.hour
         day = m15.index.normalize()
+        clock = m15.index.tz_convert(LONDON) if p.window_clock == "london" else m15.index
+        hours = clock.hour
 
         in_window = (hours >= p.window_start) & (hours < p.window_end)
         breaks = in_window & ((m15["close"] > m15["asia_high"]) | (m15["close"] < m15["asia_low"]))
