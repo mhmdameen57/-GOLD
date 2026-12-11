@@ -1,16 +1,19 @@
 /*
- * App shell (P4-T03). Breakpoints: 640 / 1024 / 1280px.
- * Grid columns follow the document direction, so the sidebar sits on the right in RTL.
+ * App shell (P4-T03, redesign 2026-12). Breakpoints: 640 / 1024 / 1280px.
+ * Desktop: a full-height sidebar (brand, grouped navigation, account) and a slim top bar over
+ * the content. Grid columns follow the document direction, so the sidebar sits on the right in RTL.
  */
 
 app-shell {
   display: grid;
   grid-template:
-    'topbar topbar' var(--topbar-size)
+    'sidebar topbar' var(--topbar-size)
     'sidebar main' 1fr
     / var(--sidebar-size) minmax(0, 1fr);
   min-block-size: 100vh;
 }
+
+/* --- Top bar: connection, theme, language, kill switch, sign out ------------------------ */
 
 .topbar {
   grid-area: topbar;
@@ -20,17 +23,36 @@ app-shell {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding-inline: var(--space-4);
-  background: var(--color-surface);
-  border-block-end: 1px solid var(--color-border);
+  padding-inline: var(--space-6);
+  background: var(--color-bg);
+  border-block-end: 1px solid var(--color-border-subtle);
 }
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.topbar-actions,
+.brand {
+  min-inline-size: 0;
+}
+
+/* Desktop: the brand lives in the sidebar; the top bar copy and the menu button are for the drawer. */
+.topbar .topbar-brand,
+.topbar .nav-toggle {
+  display: none;
+}
+
+/* --- Brand -------------------------------------------------------------------------------- */
 
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   color: var(--color-text);
-  font-weight: var(--fw-bold);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -42,55 +64,92 @@ app-shell {
 .brand-mark {
   display: grid;
   place-items: center;
-  inline-size: 32px;
-  block-size: 32px;
-  border-radius: var(--radius-sm);
+  inline-size: 34px;
+  block-size: 34px;
+  flex: none;
+  border-radius: var(--radius-md);
   background: var(--color-primary);
   color: var(--color-primary-contrast);
   font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
 }
 
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-inline-start: auto;
+.brand-text {
+  display: grid;
+  line-height: 1.25;
 }
 
-.nav-toggle {
-  display: none;
+.brand-name {
+  font-weight: var(--fw-bold);
 }
+
+.brand-symbol {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-align: start;
+}
+
+/* --- Sidebar ------------------------------------------------------------------------------ */
 
 .sidebar {
   grid-area: sidebar;
+  position: sticky;
+  inset-block-start: 0;
   display: flex;
   flex-direction: column;
-  position: sticky;
-  inset-block-start: var(--topbar-size);
-  block-size: calc(100vh - var(--topbar-size));
+  block-size: 100vh;
   overflow-y: auto;
-  padding: var(--space-3);
   background: var(--color-surface);
-  border-inline-end: 1px solid var(--color-border);
+  border-inline-end: 1px solid var(--color-border-subtle);
+}
+
+.sidebar-brand {
+  flex: none;
+  min-block-size: var(--topbar-size);
+  padding-inline: var(--space-4);
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.nav-groups {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-3);
+}
+
+.nav-group-label {
+  margin-block-end: var(--space-1);
+  padding-inline: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
 }
 
 .nav-list {
   display: grid;
-  gap: var(--space-1);
+  gap: 2px;
 }
 
 .nav-link {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-block-size: var(--touch-target);
+  min-block-size: 40px;
   padding-inline: var(--space-3);
-  border-inline-start: 3px solid transparent;
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease);
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.nav-link .icon {
+  inline-size: 18px;
+  block-size: 18px;
 }
 
 .nav-link:hover {
@@ -98,20 +157,77 @@ app-shell {
   color: var(--color-text);
 }
 
+/* Current page: tinted row + a bar on the inline-start edge (not colour alone: also bold text). */
 .nav-link[aria-current='page'] {
+  background: var(--color-primary-soft);
+  color: var(--color-text);
+}
+
+.nav-link[aria-current='page'] .icon {
+  color: var(--color-primary);
+}
+
+.nav-link[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--space-2);
+  inset-inline-start: calc(var(--space-3) * -1);
+  inline-size: 3px;
+  border-start-end-radius: 3px;
+  border-end-end-radius: 3px;
+  background: var(--color-primary);
+}
+
+.sidebar-account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: auto;
+  padding: var(--space-3) var(--space-4);
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  flex: none;
+  border-radius: 50%;
   background: var(--color-surface-2);
   color: var(--color-text);
-  border-inline-start-color: var(--color-primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.sidebar-email {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: ltr;
+  text-align: end;
+}
+
+[dir='ltr'] .sidebar-email {
+  text-align: start;
 }
 
 .nav-backdrop {
   display: none;
 }
 
+/* --- Content ------------------------------------------------------------------------------ */
+
 .main {
   grid-area: main;
   min-inline-size: 0;
-  padding: var(--space-6);
+  padding-block: var(--space-6) var(--space-8);
+
+  /* Centre the content on very wide screens; never less than the normal gutter. */
+  padding-inline: max(var(--space-8), calc((100% - var(--content-max)) / 2));
 }
 
 .main:focus {
@@ -121,10 +237,19 @@ app-shell {
 .page-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-3);
-  margin-block-end: var(--space-6);
+  gap: var(--space-3) var(--space-4);
+  margin-block-end: var(--space-5);
+}
+
+.page-header h1 {
+  font-size: var(--fs-h1);
+}
+
+.page-header p {
+  margin-block-start: var(--space-1);
+  font-size: var(--fs-sm);
 }
 
 .page-grid {
@@ -137,6 +262,11 @@ app-shell {
   min-inline-size: 0;
 }
 
+/* Cards of different heights in one row: each keeps its own height (no stretched empty space). */
+.page-grid.align-start {
+  align-items: start;
+}
+
 .span-12 {
   grid-column: span 12;
 }
@@ -145,8 +275,16 @@ app-shell {
   grid-column: span 8;
 }
 
+.span-7 {
+  grid-column: span 7;
+}
+
 .span-6 {
   grid-column: span 6;
+}
+
+.span-5 {
+  grid-column: span 5;
 }
 
 .span-4 {
@@ -157,13 +295,28 @@ app-shell {
   grid-column: span 3;
 }
 
+/* Sections stacked down a page. */
+.section-gap {
+  margin-block-end: var(--space-4);
+}
+
+.page-disclaimer {
+  margin-block-start: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
 @media (width <= 1280px) {
   .span-3 {
     grid-column: span 6;
   }
+
+  .main {
+    padding-inline: var(--space-6);
+  }
 }
 
-/* Tablet & phone: sidebar becomes an off-canvas drawer. */
+/* Tablet & phone: the sidebar becomes an off-canvas drawer; the top bar carries the brand. */
 @media (width <= 1024px) {
   app-shell {
     grid-template:
@@ -172,7 +325,13 @@ app-shell {
       / minmax(0, 1fr);
   }
 
-  .nav-toggle {
+  .topbar {
+    padding-inline: var(--space-3);
+    background: var(--color-surface);
+  }
+
+  .topbar .nav-toggle,
+  .topbar .topbar-brand {
     display: inline-flex;
   }
 
@@ -184,7 +343,6 @@ app-shell {
     inset-inline-start: 0;
     z-index: var(--z-drawer);
     inline-size: min(85vw, 300px);
-    block-size: 100vh;
     box-shadow: var(--shadow-lg);
     translate: var(--drawer-hidden) 0;
     visibility: hidden;
@@ -195,6 +353,10 @@ app-shell {
 
   [dir='rtl'] .sidebar {
     --drawer-hidden: 100%;
+  }
+
+  .nav-link {
+    min-block-size: var(--touch-target);
   }
 
   app-shell[data-nav-open] .sidebar {
@@ -212,7 +374,9 @@ app-shell {
   }
 
   .span-8,
+  .span-7,
   .span-6,
+  .span-5,
   .span-4 {
     grid-column: span 12;
   }
@@ -227,13 +391,17 @@ app-shell {
     grid-column: span 12;
   }
 
-  .brand-name {
+  .topbar .brand-text {
     display: none;
   }
 
   .topbar {
     gap: var(--space-2);
     padding-inline: var(--space-2);
+  }
+
+  .page-header h1 {
+    font-size: var(--fs-xl);
   }
 }
 
@@ -243,16 +411,17 @@ app-shell:not([data-ready]) {
   opacity: 0;
 }
 
+/* Mock data: one slim strip above the page, with the way back to the real API. */
 .mock-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  margin-block-end: var(--space-4);
-  padding-block: var(--space-2);
-  padding-inline: var(--space-4);
-  border: 1px dashed var(--color-warning);
+  gap: var(--space-2) var(--space-3);
+  margin-block-end: var(--space-5);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-4) var(--space-1);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
   border-radius: var(--radius-md);
   background: var(--color-warning-bg);
   color: var(--color-warning);
@@ -275,15 +444,4 @@ app-shell:not([data-ready]) {
   .topbar-actions {
     gap: var(--space-1);
   }
-}
-
-.topbar-actions,
-.brand {
-  min-inline-size: 0;
-}
-
-.sidebar-account {
-  margin-block-start: auto;
-  padding: var(--space-3);
-  overflow-wrap: anywhere;
 }

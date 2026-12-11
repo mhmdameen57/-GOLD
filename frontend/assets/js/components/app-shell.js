@@ -8,15 +8,31 @@ import { getResolvedTheme, toggleTheme } from '../core/theme.js';
 import './kill-switch.js';
 import './status-badge.js';
 
+// Grouped by job: what the trader does every session first, analysis next, setup last.
 const NAV = [
-  { href: '/', key: 'dashboard', icon: 'dashboard' },
-  { href: '/signals.html', key: 'signals', icon: 'signal' },
-  { href: '/trades.html', key: 'trades', icon: 'trades' },
-  { href: '/performance.html', key: 'performance', icon: 'performance' },
-  { href: '/backtest.html', key: 'backtest', icon: 'backtest' },
-  { href: '/settings.html', key: 'settings', icon: 'settings' },
-  { href: '/guide.html', key: 'guide', icon: 'info' },
-  { href: '/admin.html', key: 'admin', icon: 'admin', role: 'admin' },
+  {
+    labelKey: 'nav.group_trading',
+    items: [
+      { href: '/', key: 'dashboard', icon: 'dashboard' },
+      { href: '/signals.html', key: 'signals', icon: 'signal' },
+      { href: '/trades.html', key: 'trades', icon: 'trades' },
+    ],
+  },
+  {
+    labelKey: 'nav.group_analysis',
+    items: [
+      { href: '/performance.html', key: 'performance', icon: 'performance' },
+      { href: '/backtest.html', key: 'backtest', icon: 'backtest' },
+    ],
+  },
+  {
+    labelKey: 'nav.group_system',
+    items: [
+      { href: '/settings.html', key: 'settings', icon: 'settings' },
+      { href: '/guide.html', key: 'guide', icon: 'info' },
+      { href: '/admin.html', key: 'admin', icon: 'admin', role: 'admin' },
+    ],
+  },
 ];
 
 const CONNECTION_TONES = {
@@ -101,9 +117,10 @@ export class AppShell extends HTMLElement {
       },
       icon('logout', { flip: true }),
     );
-    const account = h('p', { class: 'sidebar-account muted text-xs', 'data-account': '' });
+    const account = h('p', { class: 'sidebar-email', 'data-account': '' });
+    const avatar = h('span', { class: 'avatar', 'aria-hidden': 'true' });
 
-    const links = NAV.map((item) =>
+    const link = (item) =>
       h(
         'li',
         { dataset: item.role ? { role: item.role } : undefined, hidden: Boolean(item.role) },
@@ -118,8 +135,40 @@ export class AppShell extends HTMLElement {
           icon(item.icon),
           h('span', { 'data-i18n': `nav.${item.key}` }, t(`nav.${item.key}`)),
         ),
+      );
+    const groups = NAV.map((group, i) =>
+      h(
+        'div',
+        { class: 'nav-group' },
+        h(
+          'p',
+          { class: 'nav-group-label', id: `nav-group-${i}`, 'data-i18n': group.labelKey },
+          t(group.labelKey),
+        ),
+        h(
+          'ul',
+          { class: 'nav-list', role: 'list', 'aria-labelledby': `nav-group-${i}` },
+          group.items.map(link),
+        ),
       ),
     );
+    const brand = (cls) =>
+      h(
+        'a',
+        {
+          class: `brand ${cls}`,
+          href: '/',
+          'aria-label': t('app.name'),
+          'data-i18n-attr': 'aria-label:app.name',
+        },
+        h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'Au'),
+        h(
+          'span',
+          { class: 'brand-text' },
+          h('span', { class: 'brand-name', 'data-i18n': 'app.name' }, t('app.name')),
+          h('span', { class: 'brand-symbol num', 'data-i18n': 'app.symbol' }, t('app.symbol')),
+        ),
+      );
 
     this.#nav = h(
       'nav',
@@ -129,8 +178,9 @@ export class AppShell extends HTMLElement {
         'data-i18n-attr': 'aria-label:nav.label',
         'aria-label': t('nav.label'),
       },
-      h('ul', { class: 'nav-list', role: 'list' }, links),
-      account,
+      brand('sidebar-brand'),
+      h('div', { class: 'nav-groups' }, groups),
+      h('div', { class: 'sidebar-account' }, avatar, account),
     );
 
     // Mock mode is sticky (it survives navigation), so the banner must be obvious and offer
@@ -164,17 +214,7 @@ export class AppShell extends HTMLElement {
         'header',
         { class: 'topbar' },
         this.#toggle,
-        h(
-          'a',
-          {
-            class: 'brand',
-            href: '/',
-            'aria-label': t('app.name'),
-            'data-i18n-attr': 'aria-label:app.name',
-          },
-          h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'Au'),
-          h('span', { class: 'brand-name', 'data-i18n': 'app.name' }, t('app.name')),
-        ),
+        brand('topbar-brand'),
         h(
           'div',
           { class: 'topbar-actions' },
@@ -206,7 +246,10 @@ export class AppShell extends HTMLElement {
     const renderRole = (user) => {
       for (const li of this.#nav.querySelectorAll('li[data-role]'))
         li.hidden = user?.role !== li.dataset.role;
-      account.textContent = user?.email ? t('auth.signed_in_as', { email: user.email }) : '';
+      account.textContent = user?.email ?? '';
+      account.title = user?.email ? t('auth.signed_in_as', { email: user.email }) : '';
+      avatar.textContent = user?.email?.[0]?.toUpperCase() ?? '';
+      avatar.hidden = !user?.email;
       logoutBtn.title = user?.email ?? '';
     };
     const onKey = (e) => {
@@ -246,7 +289,7 @@ export class AppShell extends HTMLElement {
     const key = open ? 'nav.close' : 'nav.open';
     this.#toggle.dataset.i18nAttr = `aria-label:${key}`;
     this.#toggle.setAttribute('aria-label', t(key));
-    if (open) this.#nav.querySelector('a')?.focus();
+    if (open) this.#nav.querySelector('.nav-link')?.focus();
   }
 }
 

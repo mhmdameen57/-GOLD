@@ -848,6 +848,25 @@ function renderAll() {
   renderPrefs();
 }
 
+// Section navigation: mark the section being read, so the long page keeps its bearings.
+const sectionLinks = [...document.querySelectorAll('.settings-nav a[href^="#"]')];
+const spy = new IntersectionObserver(
+  (entries) => {
+    const visible = entries.filter((e) => e.isIntersecting).map((e) => e.target.id);
+    if (!visible.length) return;
+    for (const a of sectionLinks) {
+      // aria-current="" means false for assistive tech: give it a real value.
+      if (a.getAttribute('href') === `#${visible[0]}`) a.setAttribute('aria-current', 'location');
+      else a.removeAttribute('aria-current');
+    }
+  },
+  { rootMargin: '-20% 0px -70% 0px' },
+);
+for (const a of sectionLinks) {
+  const section = document.querySelector(a.getAttribute('href'));
+  if (section) spy.observe(section);
+}
+
 document.addEventListener('languagechange', () => {
   if (settings) renderAll();
   loadStrategies();

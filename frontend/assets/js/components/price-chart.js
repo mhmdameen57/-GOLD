@@ -19,7 +19,7 @@ import { define, h, onLanguageChange } from '../core/dom.js';
 import { formatDateTime, formatDay, formatPrice, formatTime } from '../core/format.js';
 import { t } from '../core/i18n.js';
 import { load, save } from '../core/storage.js';
-import { cssVar } from '../core/theme.js';
+import { cssVar, withAlpha } from '../core/theme.js';
 
 const PAGE = 500;
 
@@ -547,10 +547,15 @@ export class PriceChart extends HTMLElement {
       this.#zoneLines.push(
         this.#candleSeries.createPriceLine({
           price: z.centre,
-          color: cssVar(support ? '--chart-up' : '--chart-down'),
+          // Zones are context, not signals: thin and translucent so price and the signal's
+          // levels stay on top; a zone touched 3+ times is drawn a little stronger.
+          color: withAlpha(
+            cssVar(support ? '--chart-up' : '--chart-down'),
+            z.touches >= 3 ? 0.7 : 0.45,
+          ),
           title: `${t(support ? 'chart.support' : 'chart.resistance')} ×${z.touches}`,
-          lineWidth: Math.min(4, z.touches),
-          lineStyle: LineStyle.LargeDashed,
+          lineWidth: z.touches >= 3 ? 2 : 1,
+          lineStyle: LineStyle.Dashed,
           axisLabelVisible: false,
         }),
       );

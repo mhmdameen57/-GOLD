@@ -2,7 +2,7 @@
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: 210px minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
 }
@@ -10,6 +10,22 @@
 .settings-layout .card {
   display: grid;
   gap: var(--space-3);
+}
+
+/* The card is a grid with its own gap: no extra margins around the title and its hint. */
+.settings-layout .card > .card-title,
+.settings-layout .card > .card-title + p.muted {
+  margin-block-end: 0;
+}
+
+.settings-layout .card > .card-title:has(+ p.muted) {
+  margin-block-end: calc(var(--space-2) * -1);
+}
+
+/* The save button sits on its own footer row, under a hairline, so it reads as "apply this section". */
+.settings-form > div:has(> button[type='submit']) {
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--color-border-subtle);
 }
 
 .settings-nav {
@@ -25,12 +41,19 @@
 .settings-nav a {
   display: flex;
   align-items: center;
-  min-block-size: var(--touch-target);
+  min-block-size: 36px;
   padding-inline: var(--space-3);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
   text-decoration: none;
+}
+
+/* The section being read (settings.js); bold weight + tint, not colour alone. */
+.settings-nav a[aria-current] {
+  background: var(--color-primary-soft);
+  color: var(--color-text);
 }
 
 .settings-nav a:hover {
@@ -70,12 +93,12 @@
   cursor: not-allowed;
 }
 
+/* Strategies are rows of one list (hairline between them), not boxes inside the card. */
 .strategy-item {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--color-border-subtle);
 }
 
 .strategy-head {
@@ -114,6 +137,7 @@
   border: 1px dashed var(--color-border-strong);
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
+  overflow-wrap: anywhere;
 }
 
 .code-line {

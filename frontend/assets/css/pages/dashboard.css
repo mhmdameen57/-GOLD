@@ -1,34 +1,54 @@
-/* Dashboard (P4-T14). */
+/* Dashboard (P4-T14, redesign 2026-12). The account figures are one .stat-strip (4, phones 2 x 2). */
 
-.dash-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
-  margin-block-end: var(--space-4);
-}
-
+/* The chart grows to the height of the market card beside it (no empty space under it). */
 .dash-chart {
-  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
 }
 
+.dash-chart price-chart {
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.dash-chart .chart-canvas {
+  block-size: auto;
+  min-block-size: var(--chart-height);
+}
+
+/* Market status: label / value rows; trend arrows and signed numbers line up at the end. */
 .dash-market dd .direction-label {
   justify-content: flex-end;
 }
 
+.dash-market dd {
+  unicode-bidi: isolate;
+}
+
+/* "+0.18  الدولار +0.31 · العائد الحقيقي -0.12": the parts wrap under the score, never mid-number. */
+.macro {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+}
+
+.macro-parts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px var(--space-2);
+  font-weight: var(--fw-regular);
+}
+
+.macro-part {
+  white-space: nowrap;
+}
+
 .dash-signals-empty {
   padding-block: var(--space-6);
-}
-
-@media (width <= 1280px) {
-  .dash-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (width <= 640px) {
-  .dash-tiles {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* Funded account (app.risk.prop): the firm's limits above the account tiles. */
@@ -36,9 +56,10 @@
   margin-block-end: var(--space-3);
 }
 
-/* Daily report (P6-T04): the text keeps its line breaks. */
+/* Daily report (P6-T04): the text keeps its line breaks; numbers are isolated (bidiText). */
 .report-text {
   margin: 0;
+  max-inline-size: 90ch;
   white-space: pre-line;
-  line-height: 1.8;
+  line-height: 1.9;
 }

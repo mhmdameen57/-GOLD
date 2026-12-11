@@ -46,6 +46,8 @@ const PAIRS = [
   ['color-primary', 'color-bg'],
   ['color-primary-contrast', 'color-primary'],
   ['color-primary-contrast', 'color-primary-hover'],
+  ['color-text', 'color-primary-soft'], // active navigation item
+  ['color-primary', 'color-primary-soft'],
   ...['buy', 'sell', 'warning', 'danger', 'success', 'info'].flatMap((k) => [
     [`color-${k}`, 'color-surface'],
     [`color-${k}`, `color-${k}-bg`],

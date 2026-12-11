@@ -23,16 +23,16 @@
       <p class="banner banner-warning" role="status" data-kill-banner hidden></p>
       <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
 
-      <section class="dash-tiles" data-i18n-attr="aria-label:dashboard.today">
+      <section class="dash-tiles stat-strip section-gap" data-i18n-attr="aria-label:dashboard.today">
         <stat-tile data-tile="balance" label-key="dashboard.balance"></stat-tile>
         <stat-tile data-tile="today" label-key="dashboard.today_pnl"></stat-tile>
         <stat-tile data-tile="daily" label-key="dashboard.daily_left"></stat-tile>
         <stat-tile data-tile="open" label-key="dashboard.open_trades"></stat-tile>
       </section>
 
-      <section class="dash-prop" aria-labelledby="dash-prop" data-prop hidden>
+      <section class="dash-prop section-gap" aria-labelledby="dash-prop" data-prop hidden>
         <h2 class="card-title" id="dash-prop" data-i18n="dashboard.prop_title"></h2>
-        <div class="dash-tiles">
+        <div class="dash-tiles stat-strip">
           <stat-tile data-tile="prop-daily" label-key="dashboard.prop_daily"></stat-tile>
           <stat-tile data-tile="prop-total" label-key="dashboard.prop_total"></stat-tile>
           <stat-tile data-tile="prop-profit" label-key="dashboard.prop_profit"></stat-tile>
@@ -40,26 +40,22 @@
         </div>
       </section>
 
-      <div class="page-grid">
+      <!-- Market first (chart + what the session looks like), then what is at stake now:
+           open trades beside the active signals, then the daily report. -->
+      <div class="page-grid section-gap">
         <section class="card span-8 dash-chart" aria-labelledby="dash-chart-title">
           <h2 class="visually-hidden" id="dash-chart-title" data-i18n="chart.label"></h2>
           <price-chart timeframe="H1" timeframes="M1,M5,M15,H1,H4,D1" structure></price-chart>
         </section>
 
-        <section class="card span-4" aria-labelledby="dash-market">
+        <section class="card span-4 dash-market-card" aria-labelledby="dash-market">
           <h2 class="card-title" id="dash-market" data-i18n="dashboard.market"></h2>
           <dl class="kv dash-market" data-market aria-busy="true"></dl>
         </section>
+      </div>
 
-        <section class="card span-6" aria-labelledby="dash-signals">
-          <div class="card-header">
-            <h2 class="card-title" id="dash-signals" data-i18n="dashboard.active_signals"></h2>
-            <a class="link-btn" href="/signals.html?status=active" data-i18n="common.view_all"></a>
-          </div>
-          <div class="stack" data-signals aria-live="polite"></div>
-        </section>
-
-        <section class="card span-6" aria-labelledby="dash-trades">
+      <div class="page-grid align-start section-gap">
+        <section class="card span-5" aria-labelledby="dash-trades">
           <div class="card-header">
             <h2 class="card-title" id="dash-trades" data-i18n="dashboard.open_trades"></h2>
             <a class="link-btn" href="/trades.html" data-i18n="common.view_all"></a>
@@ -67,16 +63,24 @@
           <data-table page-size="5" caption-key="dashboard.open_trades" data-trades></data-table>
         </section>
 
-        <section class="card span-12" aria-labelledby="dash-report">
+        <section class="card span-7" aria-labelledby="dash-signals">
           <div class="card-header">
-            <h2 class="card-title" id="dash-report" data-i18n="report.title"></h2>
-            <button type="button" class="link-btn" data-report-generate hidden data-i18n="report.generate"></button>
+            <h2 class="card-title" id="dash-signals" data-i18n="dashboard.active_signals"></h2>
+            <a class="link-btn" href="/signals.html?status=active" data-i18n="common.view_all"></a>
           </div>
-          <div class="stack-sm" data-report aria-live="polite"></div>
+          <div class="stack" data-signals aria-live="polite"></div>
         </section>
       </div>
 
-      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+      <section class="card dash-report" aria-labelledby="dash-report">
+        <div class="card-header">
+          <h2 class="card-title" id="dash-report" data-i18n="report.title"></h2>
+          <button type="button" class="link-btn" data-report-generate hidden data-i18n="report.generate"></button>
+        </div>
+        <div class="stack-sm" data-report aria-live="polite"></div>
+      </section>
+
+      <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
     </app-shell>
   </body>
 </html>

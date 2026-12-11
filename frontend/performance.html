@@ -27,7 +27,7 @@
 
       <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
 
-      <section class="perf-tiles" aria-live="polite" data-tiles>
+      <section class="perf-tiles stat-strip section-gap" aria-live="polite" data-tiles>
         <stat-tile data-tile="net" label-key="performance.net"></stat-tile>
         <stat-tile data-tile="win_rate" label-key="performance.win_rate"></stat-tile>
         <stat-tile data-tile="profit_factor" label-key="performance.profit_factor"></stat-tile>
@@ -46,12 +46,12 @@
         <equity-chart data-equity></equity-chart>
       </section>
 
-      <div class="page-grid perf-section">
-        <section class="card span-6" aria-labelledby="perf-monthly">
+      <div class="page-grid align-start perf-section">
+        <section class="card span-5" aria-labelledby="perf-monthly">
           <h2 class="card-title" id="perf-monthly" data-i18n="performance.monthly"></h2>
           <data-table page-size="12" caption-key="performance.monthly" data-monthly></data-table>
         </section>
-        <section class="card span-6" aria-labelledby="perf-strategy">
+        <section class="card span-7" aria-labelledby="perf-strategy">
           <h2 class="card-title" id="perf-strategy" data-i18n="performance.by_strategy"></h2>
           <data-table page-size="10" caption-key="performance.by_strategy" data-by-strategy></data-table>
         </section>
@@ -62,7 +62,7 @@
         <div class="table-scroll" data-comparison></div>
       </section>
 
-      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+      <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
     </app-shell>
   </body>
 </html>

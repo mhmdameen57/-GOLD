@@ -5,6 +5,7 @@
   grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
   gap: var(--space-3);
   align-items: end;
+  margin-block-end: var(--space-4);
 }
 
 .filters-actions {
@@ -13,26 +14,33 @@
 }
 
 .list-card {
-  margin-block: var(--space-4);
+  margin-block-end: var(--space-4);
 }
 
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-end: var(--space-4);
-  border-block-end: 1px solid var(--color-border);
+  gap: var(--space-1);
+  margin-block: calc(var(--space-2) * -1) var(--space-4);
+  border-block-end: 1px solid var(--color-border-subtle);
 }
 
 .tab {
   min-block-size: var(--touch-target);
+  margin-block-end: -1px;
   padding-inline: var(--space-4);
   border: 0;
-  border-block-end: 3px solid transparent;
+  border-block-end: 2px solid transparent;
   background: none;
   color: var(--color-text-muted);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
   cursor: pointer;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.tab:hover {
+  color: var(--color-text);
 }
 
 .tab[aria-selected='true'] {

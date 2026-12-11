@@ -13,7 +13,7 @@ data-table {
 
 .table-scroll {
   overflow-x: auto;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
 }
 
@@ -28,14 +28,20 @@ data-table {
   padding-inline: var(--space-4);
   text-align: start;
   white-space: nowrap;
-  border-block-end: 1px solid var(--color-border);
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.table td {
+  vertical-align: middle;
 }
 
 .table th {
   position: sticky;
   inset-block-start: 0;
+  padding-block: var(--space-2);
   background: var(--color-surface-2);
   color: var(--color-text-muted);
+  font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
 }
 
@@ -46,6 +52,10 @@ data-table {
 
 .table tbody tr:last-child td {
   border-block-end: 0;
+}
+
+.table tbody tr {
+  transition: background var(--duration-fast) var(--ease);
 }
 
 .table tbody tr[data-clickable] {
@@ -90,4 +100,20 @@ th[aria-sort='descending'] .sort-btn .icon {
   margin-block-start: var(--space-3);
   color: var(--color-text-muted);
   font-size: var(--fs-sm);
+}
+
+/* Phones: tighter cells, and text may wrap so the money column stays on screen. */
+@media (width <= 640px) {
+  .table th,
+  .table td {
+    padding-inline: var(--space-3);
+  }
+
+  .table td {
+    white-space: normal;
+  }
+
+  .table td .num {
+    white-space: nowrap;
+  }
 }

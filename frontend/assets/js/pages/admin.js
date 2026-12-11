@@ -7,7 +7,7 @@ import { h } from '../core/dom.js';
 import { formatMoney } from '../core/format.js';
 import { t } from '../core/i18n.js';
 import { store } from '../core/store.js';
-import { badge, timeAgo } from '../core/ui.js';
+import { badge, bidiText, timeAgo } from '../core/ui.js';
 
 await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -225,8 +225,9 @@ function renderLearning(report) {
     at.textContent = '';
     return;
   }
-  box.textContent = report.text ?? '';
-  at.textContent = t('admin.learning_at', { when: timeAgo(report.generated_at) });
+  box.replaceChildren(...bidiText(report.text));
+  // t() interpolates strings: pass the label, not the <time> element ("[object HTMLTimeElement]").
+  at.textContent = t('admin.learning_at', { when: timeAgo(report.generated_at).textContent });
 }
 
 $('[data-learning-run]').addEventListener('click', async (e) => {

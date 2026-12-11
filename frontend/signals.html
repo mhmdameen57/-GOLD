@@ -19,9 +19,13 @@
         </div>
       </header>
 
-      <section class="card" aria-labelledby="signals-filters">
-        <h2 class="visually-hidden" id="signals-filters" data-i18n="signals.filters"></h2>
-        <form class="filters" data-filters>
+      <!-- One surface: the list's title and count, its filters, then the rows they filter. -->
+      <section class="card list-card" aria-labelledby="signals-list">
+        <div class="card-header">
+          <h2 class="card-title" id="signals-list" data-i18n="signals.title"></h2>
+          <span class="muted text-sm" data-count aria-live="polite"></span>
+        </div>
+        <form class="filters" data-filters data-i18n-attr="aria-label:signals.filters">
           <div class="field">
             <label for="f-status" data-i18n="signals.f_status"></label>
             <select id="f-status" class="select" name="status"></select>
@@ -46,18 +50,11 @@
             <button type="reset" class="btn btn-secondary" data-i18n="common.reset"></button>
           </div>
         </form>
-      </section>
-
-      <section class="card list-card" aria-labelledby="signals-list">
-        <div class="card-header">
-          <h2 class="card-title" id="signals-list" data-i18n="signals.title"></h2>
-          <span class="muted text-sm" data-count aria-live="polite"></span>
-        </div>
         <data-table page-size="15" row-clickable caption-key="signals.title" data-table></data-table>
       </section>
 
       <app-drawer data-drawer></app-drawer>
-      <p class="muted text-xs" data-i18n="app.disclaimer"></p>
+      <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
     </app-shell>
   </body>
 </html>

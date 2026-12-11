@@ -6,6 +6,7 @@ status-badge {
 
   display: inline-flex;
   align-items: center;
+  justify-self: start; /* never stretched by a grid parent (e.g. a cell with a hint below) */
   gap: var(--space-2);
   padding-block: 2px;
   padding-inline: var(--space-2);

@@ -14,7 +14,14 @@ import { t } from '../core/i18n.js';
 import { tradeResult } from '../core/pnl.js';
 import { load, save } from '../core/storage.js';
 import { store } from '../core/store.js';
-import { directionLabel, money, setBanner, setModeBanner, strategyName } from '../core/ui.js';
+import {
+  bidiText,
+  directionLabel,
+  money,
+  setBanner,
+  setModeBanner,
+  strategyName,
+} from '../core/ui.js';
 
 const { socket } = await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -106,19 +113,25 @@ function renderMarket() {
 /** Macro score with its parts (P6-T05); informational unless the filter is switched on. */
 function macroValue(m) {
   const parts = m.macro ?? {};
+  // Each signed number is its own LTR island, so "+0.31" never reads "0.31+" in Arabic.
+  const part = (key, value) =>
+    value === null || value === undefined
+      ? null
+      : h(
+          'span',
+          { class: 'macro-part' },
+          `${t(key)} `,
+          h('span', { class: 'num' }, formatNumber(value, { sign: true })),
+        );
   const bits = [
-    parts.dollar !== null && parts.dollar !== undefined
-      ? `${t('dashboard.macro_dollar')} ${formatNumber(parts.dollar, { sign: true })}`
-      : null,
-    parts.real_yield !== null && parts.real_yield !== undefined
-      ? `${t('dashboard.macro_real')} ${formatNumber(parts.real_yield, { sign: true })}`
-      : null,
+    part('dashboard.macro_dollar', parts.dollar),
+    part('dashboard.macro_real', parts.real_yield),
   ].filter(Boolean);
   return h(
     'span',
-    {},
+    { class: 'macro' },
     h('span', { class: 'num' }, formatNumber(m.macro_score, { sign: true })),
-    bits.length ? h('span', { class: 'muted text-xs' }, ` (${bits.join(' · ')})`) : null,
+    bits.length ? h('span', { class: 'muted text-xs macro-parts' }, bits) : null,
   );
 }
 
@@ -132,8 +145,9 @@ function sentimentValue(s) {
     h('span', { class: tone }, t(`dashboard.sentiment_${s.label}`)),
     h(
       'span',
-      { class: 'muted text-xs num' },
-      ` ${formatNumber(s.score, { sign: true })} · ${t('dashboard.sentiment_count', { count: s.count })}`,
+      { class: 'muted text-xs macro-parts' },
+      h('span', { class: 'num' }, formatNumber(s.score, { sign: true })),
+      h('span', {}, t('dashboard.sentiment_count', { count: s.count })),
     ),
   );
 }
@@ -154,7 +168,7 @@ function renderReport(r) {
       { class: 'muted text-xs' },
       `${r.day} · ${t(r.source === 'ai' ? 'report.source_ai' : 'report.source_template')}`,
     ),
-    h('p', { class: 'report-text', 'data-report-text': '' }, r.text),
+    h('p', { class: 'report-text', 'data-report-text': '' }, bidiText(r.text)),
   );
 }
 

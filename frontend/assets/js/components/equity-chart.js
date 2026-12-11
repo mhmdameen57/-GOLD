@@ -1,15 +1,23 @@
 // <equity-chart>: one or more equity curves (compare up to 4 backtests) with a legend.
 //   chart.setSeries([{ label: 'Run A', points: [{ time: unixSeconds, value: 10000 }, …] }, …])
 import {
+  AreaSeries,
   ColorType,
   LineSeries,
   createChart,
 } from '../../../vendor/lightweight-charts.production.mjs';
 import { define, h } from '../core/dom.js';
-import { formatMoney } from '../core/format.js';
-import { cssVar } from '../core/theme.js';
+import { formatDay, formatMoney, formatMonth } from '../core/format.js';
+import { cssVar, withAlpha } from '../core/theme.js';
 
 const PALETTE = ['--color-primary', '--chart-ema-fast', '--chart-ema-long', '--color-buy'];
+
+// Axis labels in the page language (the library's own are English). TickMarkType: 0 year, 1 month.
+function tickLabel(time, type) {
+  const at = time * 1000;
+  if (type === 0) return String(new Date(at).getUTCFullYear());
+  return type === 1 ? formatMonth(at) : formatDay(at);
+}
 
 export class EquityChart extends HTMLElement {
   #chart = null;
@@ -27,7 +35,7 @@ export class EquityChart extends HTMLElement {
       autoSize: true,
       layout: { attributionLogo: false },
       rightPriceScale: { scaleMargins: { top: 0.1, bottom: 0.1 } },
-      timeScale: { timeVisible: false },
+      timeScale: { timeVisible: false, tickMarkFormatter: tickLabel },
       localization: { priceFormatter: (p) => formatMoney(p) },
     });
     document.addEventListener('themechange', this.#onTheme);
@@ -60,7 +68,7 @@ export class EquityChart extends HTMLElement {
       rightPriceScale: { borderColor: grid },
       timeScale: { borderColor: grid },
     });
-    this.#series.forEach((s, i) => s.applyOptions({ color: cssVar(PALETTE[i % PALETTE.length]) }));
+    this.#series.forEach((s, i) => s.applyOptions(this.#style(i)));
     this.#renderLegend();
   }
 
@@ -68,8 +76,8 @@ export class EquityChart extends HTMLElement {
     if (!this.#chart) return;
     this.#series.forEach((s) => this.#chart.removeSeries(s));
     this.#series = this.#data.map((d, i) => {
-      const s = this.#chart.addSeries(LineSeries, {
-        color: cssVar(PALETTE[i % PALETTE.length]),
+      const s = this.#chart.addSeries(this.#data.length === 1 ? AreaSeries : LineSeries, {
+        ...this.#style(i),
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: this.#data.length === 1,
@@ -86,6 +94,13 @@ export class EquityChart extends HTMLElement {
     });
     this.#chart.timeScale().fitContent();
     this.#renderLegend();
+  }
+
+  /** One curve: a soft area under the line; several: plain lines that stay distinguishable. */
+  #style(i) {
+    const color = cssVar(PALETTE[i % PALETTE.length]);
+    if (this.#data.length !== 1) return { color };
+    return { lineColor: color, topColor: withAlpha(color, 0.18), bottomColor: withAlpha(color, 0) };
   }
 
   #renderLegend() {

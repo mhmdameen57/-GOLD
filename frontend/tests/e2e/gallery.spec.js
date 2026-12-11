@@ -155,7 +155,8 @@ test('mobile drawer opens, traps nothing behind, closes with Esc', async ({ page
   const toggle = page.getByRole('button', { name: 'فتح القائمة' });
   await toggle.click();
   await expect(nav).toBeVisible();
-  await expect(nav.getByRole('link').first()).toBeFocused();
+  // Focus goes to the first page link (the brand link above it only leads home).
+  await expect(nav.locator('.nav-link').first()).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(nav).toBeHidden();
   await expect(page.getByRole('button', { name: 'فتح القائمة' })).toBeFocused();

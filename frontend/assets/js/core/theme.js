@@ -45,3 +45,12 @@ export function initTheme() {
 export function cssVar(name, el = document.documentElement) {
   return getComputedStyle(el).getPropertyValue(name).trim();
 }
+
+/** "#8a5f00" → "rgba(138, 95, 0, 0.2)": canvas colours need the alpha baked in. */
+export function withAlpha(color, alpha) {
+  let hex = color.replace('#', '');
+  if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+  if (!/^[0-9a-f]{6}$/i.test(hex)) return color;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}

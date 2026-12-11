@@ -1,26 +1,31 @@
 stat-tile {
   display: grid;
+  align-content: start;
   gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .stat-label {
   color: var(--color-text-muted);
   font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
 }
 
 .stat-value {
-  font-size: var(--fs-xl);
+  font-size: var(--fs-2xl);
   font-weight: var(--fw-bold);
   line-height: var(--lh-tight);
+  text-align: start;
 }
 
 .stat-delta {
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
+  text-align: start;
 }
 
 stat-tile[tone='positive'] .stat-delta {
@@ -38,4 +43,55 @@ stat-tile[tone='neutral'] .stat-delta {
 .stat-hint {
   color: var(--color-text-muted);
   font-size: var(--fs-xs);
+}
+
+/*
+ * One group of related figures = one surface split by hairlines, not N separate cards.
+ * Columns: --cols (desktop) and --cols-sm (phones); pick counts that divide the tile count,
+ * so no empty cell shows the divider colour.
+ */
+.stat-strip {
+  --cols: 4;
+  --cols-md: 2;
+  --cols-sm: 2;
+
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-border-subtle);
+  box-shadow: var(--shadow-xs);
+}
+
+.stat-strip > stat-tile {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (width <= 1024px) {
+  .stat-strip {
+    grid-template-columns: repeat(var(--cols-md), minmax(0, 1fr));
+  }
+}
+
+@media (width <= 640px) {
+  .stat-strip {
+    grid-template-columns: repeat(var(--cols-sm), minmax(0, 1fr));
+  }
+
+  .stat-strip > stat-tile {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .stat-strip .stat-value {
+    font-size: var(--fs-xl);
+  }
+}
+
+/* The lead figure of a strip (e.g. balance) reads first. */
+.stat-strip > stat-tile[data-lead] .stat-value {
+  color: var(--color-text);
 }

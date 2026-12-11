@@ -116,6 +116,13 @@ export function formatDay(value, { timeZone = currentTimeZone } = {}) {
   return dateFormat({ day: 'numeric', month: 'short', timeZone }).format(d);
 }
 
+/** Month name ("Oct" / "أكتوبر"), in the display zone — equity chart axis labels. */
+export function formatMonth(value, { timeZone = currentTimeZone } = {}) {
+  const d = toDate(value);
+  if (!d) return DASH;
+  return dateFormat({ month: 'short', timeZone }).format(d);
+}
+
 /**
  * ISO UTC instant of 00:00 on `ymd` ("2026-10-05", a date input's value) in the display zone,
  * or of the next day's 00:00 with `nextDay` — date filters follow the user's day, not UTC's.

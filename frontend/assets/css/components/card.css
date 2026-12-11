@@ -1,20 +1,66 @@
 .card {
   padding: var(--space-5);
   background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
 }
 
 .card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   margin-block-end: var(--space-4);
 }
 
+/* Section titles are quieter than the page title: the numbers inside carry the weight. */
 .card-title {
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+/* A title directly in the card (no .card-header around it) keeps the same space below. */
+.card > .card-title {
+  margin-block-end: var(--space-4);
+}
+
+/* ...unless a one-line description follows it. */
+.card > .card-title:has(+ p.muted) {
+  margin-block-end: var(--space-1);
+}
+
+.card > .card-title + p.muted {
+  margin-block-end: var(--space-4);
+}
+
+.card-subtitle {
+  margin-block-start: 2px;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* Tables inside a card run edge to edge, like a list, instead of a box inside a box. */
+.card .table-scroll {
+  margin-inline: calc(var(--space-5) * -1);
+  border: 0;
+  border-block-start: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+}
+
+.card .table th:first-child,
+.card .table td:first-child {
+  padding-inline-start: var(--space-5);
+}
+
+.card .table th:last-child,
+.card .table td:last-child {
+  padding-inline-end: var(--space-5);
+}
+
+.card .table-footer {
+  margin-block-start: var(--space-4);
 }
 
 .skeleton {
@@ -47,5 +93,6 @@
   gap: var(--space-2);
   padding-block: var(--space-10);
   color: var(--color-text-muted);
+  font-size: var(--fs-sm);
   text-align: center;
 }

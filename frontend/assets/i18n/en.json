@@ -20,7 +20,10 @@
     "admin": "Admin",
     "logout": "Sign out",
     "account": "Account",
-    "guide": "User guide"
+    "guide": "User guide",
+    "group_trading": "Trading",
+    "group_analysis": "Analysis",
+    "group_system": "System"
   },
   "prefs": {
     "theme_to_dark": "Switch to dark mode",

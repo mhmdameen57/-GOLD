@@ -20,7 +20,10 @@
     "admin": "الإدارة",
     "logout": "تسجيل الخروج",
     "account": "الحساب",
-    "guide": "دليل الاستخدام"
+    "guide": "دليل الاستخدام",
+    "group_trading": "التداول",
+    "group_analysis": "التحليل",
+    "group_system": "النظام"
   },
   "prefs": {
     "theme_to_dark": "التبديل إلى الوضع الليلي",

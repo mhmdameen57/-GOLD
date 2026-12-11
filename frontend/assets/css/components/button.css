@@ -7,7 +7,7 @@
   padding-block: var(--space-2);
   padding-inline: var(--space-4);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-primary);
   color: var(--color-primary-contrast);
   font-weight: var(--fw-semibold);
@@ -22,6 +22,10 @@
 .btn:hover {
   background: var(--color-primary-hover);
   color: var(--color-primary-contrast);
+}
+
+.btn:active:not(:disabled) {
+  translate: 0 1px;
 }
 
 .btn:disabled,
@@ -67,7 +71,7 @@
 }
 
 .btn-sm {
-  min-block-size: 36px;
+  min-block-size: 34px;
   padding-inline: var(--space-3);
   font-size: var(--fs-sm);
 }
@@ -99,6 +103,9 @@
 
 .segmented button {
   min-block-size: 32px;
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
   padding-inline: var(--space-3);
   border: 0;
   border-radius: calc(var(--radius-md) - 2px);

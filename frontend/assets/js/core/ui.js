@@ -29,6 +29,21 @@ export function rMultiple(value) {
   return h('span', { class: `num ${tone(value)}` }, formatR(value));
 }
 
+// A signed number with its unit: "+0.41R", "-0.12", "$10.00", "67%", "15:30", "2026-12-11".
+// Never inside a word: the 1 of "H1" or "M15" stays part of its label.
+const NUMBER_TOKEN = /((?<![\p{L}\p{N}_])[+\-−]?\$?\d(?:\d|[.,:/-](?=\d))*(?:%|R\b)?)/u;
+
+/**
+ * Free text (server reports) with every number isolated as LTR, so Arabic sentences show
+ * "+0.41R" and "67%" instead of the bidi-reordered "0.41R+" and "%67". Returns nodes for h().
+ */
+export function bidiText(text) {
+  return String(text ?? '')
+    .split(NUMBER_TOKEN)
+    .map((part, i) => (i % 2 ? h('span', { class: 'num' }, part) : part))
+    .filter((part) => part !== '');
+}
+
 /** <time> with a relative label and the full date as tooltip. */
 export function timeAgo(iso) {
   if (!iso) return h('span', { class: 'muted' }, '—');

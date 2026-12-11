@@ -1,11 +1,13 @@
 /* Page banners (data stale, kill switch, paper mode) and shared P/L colours. */
 
 .banner {
+  --dot: currentcolor;
+
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-block-end: var(--space-4);
-  padding-block: var(--space-3);
+  padding-block: var(--space-2);
   padding-inline: var(--space-4);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
@@ -13,22 +15,35 @@
   font-weight: var(--fw-semibold);
 }
 
+/* A status dot in front: the tone shows before the words are read (the words still carry it). */
+.banner::before {
+  content: '';
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--dot);
+}
+
 .banner-danger {
-  border-color: var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
   background: var(--color-danger-bg);
   color: var(--color-danger);
 }
 
 .banner-warning {
-  border-color: var(--color-warning);
+  border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
   background: var(--color-warning-bg);
   color: var(--color-warning);
 }
 
+/* Informational (e.g. paper mode): a quiet line, not an alert. */
 .banner-info {
-  border-color: var(--color-border);
-  background: var(--color-info-bg);
-  color: var(--color-info);
+  --dot: var(--color-info);
+
+  border-color: var(--color-border-subtle);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
   font-weight: var(--fw-regular);
 }
 
@@ -73,6 +88,7 @@ button.link-btn:disabled {
 
 /* Monthly results: tinted cell + signed text. */
 .cell-tone {
+  display: inline-block;
   border-radius: var(--radius-sm);
   padding-inline: var(--space-2);
 }
@@ -85,11 +101,27 @@ button.link-btn:disabled {
   background: var(--color-danger-bg);
 }
 
+/* Label / value rows with hairlines between them (market status, details). */
 dl.kv {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--space-2) var(--space-4);
   font-size: var(--fs-sm);
+}
+
+/* No column gap: the hairline runs unbroken under label and value. */
+dl.kv > dt,
+dl.kv > dd {
+  padding-block: 7px;
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+dl.kv > dd {
+  padding-inline-start: var(--space-4);
+}
+
+dl.kv > dt:last-of-type,
+dl.kv > dd:last-of-type {
+  border-block-end: 0;
 }
 
 dl.kv dt {
@@ -98,6 +130,7 @@ dl.kv dt {
 
 dl.kv dd {
   margin: 0;
+  font-weight: var(--fw-semibold);
   text-align: end;
   overflow-wrap: anywhere;
 }
