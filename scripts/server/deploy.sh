@@ -86,6 +86,8 @@ PGUSER=$(envval POSTGRES_USER || true); PGUSER=${PGUSER:-gold}
 PGDB=$(envval POSTGRES_DB || true); PGDB=${PGDB:-gold}
 $DC exec -T db pg_dump -U "$PGUSER" "$PGDB" | gzip > "$backup"
 [ "$(stat -c %s "$backup")" -gt 10000 ] || die "the backup looks empty: $backup"
+gunzip -c "$backup" | head -n 5 | grep -q "PostgreSQL database dump" \
+  || die "the backup does not start like a pg_dump file: $backup"
 echo "saved $backup ($(du -h "$backup" | cut -f1))"
 ls -1t "$BACKUPS"/gold-*.sql.gz | tail -n +11 | xargs -r rm -f  # keep the last 10
 echo "$PREV" > "$STATE/previous"
