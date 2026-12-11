@@ -10,6 +10,10 @@ execution mode, demo-only, price drift, risk and funded-account limits) before s
 anything. place_order turns Claude's own analysis into a `claude_manual` signal (news filter
 and minimum reward/risk checked first) and executes it the same way. The trading tools are
 marked destructive, so the client asks before each call.
+
+Research tools (run_backtest, robustness_report, experiments, selection_report) make Claude
+the research agent: they compute and read, robustness_report appends each run to the
+experiment log as a trial, and none of them uses the newest HOLDOUT_MONTHS of data.
 """
 
 import asyncio
@@ -33,6 +37,9 @@ structlog.configure(logger_factory=structlog.PrintLoggerFactory(sys.stderr))
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 # Sends real orders: the client asks the person before every call.
 TRADING = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
+# Writes only to the research log (an appended line), never to the market or the account.
+RESEARCH = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+HOLDOUT_MONTHS = 6  # the newest data: the final, one-time test of a strategy
 MCP_USER = SimpleNamespace(email="claude-mcp")  # audit actor: "user:claude-mcp"
 RESULT_WAIT = 15.0  # seconds to wait for the execution worker's answer
 MANUAL_STRATEGY = "claude_manual"  # the strategy name of place_order trades
@@ -57,7 +64,10 @@ mcp = MCPServer(
         "account demo/live). When market_status shows data_stale or a data_gap, the candles "
         "behind the analysis are late or incomplete: say so, and do not trade on it until it "
         "clears. All times are UTC. Analysis supports a decision, it "
-        "never guarantees a profit — say so when giving a view."
+        "never guarantees a profit — say so when giving a view. Research: run_backtest, "
+        "robustness_report (logs every run as a trial, with its hypothesis), experiments (the "
+        "log: read it first) and selection_report (does the AI reviewer pick better than the "
+        "rule). The newest 6 months are held out from all of them."
     ),
 )
 
@@ -250,6 +260,244 @@ async def strategies() -> list[dict[str, Any]]:
                 }
             )
     return _json(out)
+
+
+# --- Research -----------------------------------------------------------------------------------
+# Claude Code as the research agent (review §6.4, phase 1). The last HOLDOUT_MONTHS of data are
+# the final test of a strategy, looked at once by a person with `--final`: these tools never
+# show them, and robustness_report refuses final=True.
+
+
+def _holdout_start() -> datetime:
+    import pandas as pd
+
+    held = pd.Timestamp.now(tz=UTC).normalize() - pd.DateOffset(months=HOLDOUT_MONTHS)
+    return cast(datetime, held.to_pydatetime())
+
+
+def _period(start: str, end: str | None) -> tuple[datetime, datetime] | dict[str, Any]:
+    try:
+        s = datetime.fromisoformat(start).replace(tzinfo=UTC)
+        e = datetime.fromisoformat(end).replace(tzinfo=UTC) if end else datetime.now(UTC)
+    except ValueError as exc:
+        return _refuse("BAD_DATE", f"dates are YYYY-MM-DD: {exc}")
+    if s >= e:
+        return _refuse("BAD_PERIOD", "start must be before end")
+    return s, e
+
+
+async def _research_frames(strategy: str, start: datetime, end: datetime) -> Any:
+    from app.backtest.runner import load_frames, warmup_margin
+    from app.config import get_settings
+    from app.strategies import REGISTRY
+
+    cls = REGISTRY[strategy]
+    async with _session() as s:
+        return await load_frames(
+            s,
+            get_settings().symbol,
+            (cls.timeframe, *cls.higher_timeframes),
+            start,
+            end,
+            events=cls.needs_events,
+            warmup=warmup_margin(cls),
+        )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def run_backtest(
+    strategy: str,
+    start: str,
+    end: str | None = None,
+    params: dict[str, Any] | None = None,
+    risk_percent: float = 0.5,
+    exit_mode: Literal["partial", "tp1", "tp2", "trail"] = "partial",
+    walk_forward: bool = False,
+    grid: dict[str, list[Any]] | None = None,
+    train_months: int = 12,
+    test_months: int = 3,
+) -> dict[str, Any]:
+    """Backtest a strategy on stored candles (dates YYYY-MM-DD, UTC): metrics, the eligibility
+    gate (PF > 1.3, maxDD < 15 %, >= 30 trades), results by year, skipped signals and the last
+    trades. walk_forward=True optimises `grid` (<= 50 combinations) on train_months and trades
+    the next test_months, out of sample only. The strategy's own rules (time stop, daily caps,
+    exit mode overrides) apply. The last 6 months of data are held out for the final test and
+    are never used: a later `end` is moved back (see `end_used`). Runs take seconds to minutes."""
+    from app.backtest.costs import CostModel
+    from app.backtest.engine import EngineConfig
+    from app.backtest.metrics import compute_metrics, eligibility
+    from app.backtest.robustness import by_year
+    from app.backtest.runner import execute, lock_config
+    from app.backtest.walk_forward import WalkForwardResult
+    from app.risk.profit_lock import resolve
+    from app.strategies import REGISTRY
+
+    if strategy not in REGISTRY:
+        return _refuse("UNKNOWN_STRATEGY", f"one of: {', '.join(sorted(REGISTRY))}")
+    period = _period(start, end)
+    if isinstance(period, dict):
+        return period
+    s, e = period
+    e = min(e, _holdout_start())
+    if s >= e:
+        return _refuse("HOLDOUT", f"the period must start before {e.date()} (the held-out data)")
+    cls = REGISTRY[strategy]
+    config = EngineConfig(
+        **{
+            "risk_percent": min(max(risk_percent, 0.01), 2.0),
+            "exit_mode": exit_mode,
+            **cls.engine_overrides,
+            **lock_config(resolve("strategy", [], False, cls)),
+        }
+    )
+    frames = await _research_frames(strategy, s, e)
+    mode = "walk_forward" if walk_forward else "single"
+    wf_grid = {"values": grid or {}, "train_months": train_months, "test_months": test_months}
+    try:
+        result = await asyncio.to_thread(
+            execute, strategy, params or {}, frames, s, e, CostModel(), config, mode, wf_grid
+        )
+    except ValueError as exc:  # bad parameters, a grid over the cap, no candles
+        return _refuse("BAD_REQUEST", str(exc))
+    out: dict[str, Any] = {
+        "strategy": strategy,
+        "period": [s.date().isoformat(), e.date().isoformat()],
+        "end_used": e.date().isoformat(),
+        "config": config.to_dict(),
+    }
+    if isinstance(result, WalkForwardResult):
+        m = result.oos_metrics
+        out |= {
+            "windows": [
+                {
+                    "test": [w.test_start, w.test_end],
+                    "params": w.params,
+                    "trades": w.test_metrics["trades"],
+                    "profit_factor": w.test_metrics["profit_factor"],
+                    "net_profit": w.test_metrics["net_profit"],
+                }
+                for w in result.windows
+            ],
+            "oos_metrics": m.to_dict(),
+            "by_year": by_year(result.oos_trades, config.initial_balance),
+        }
+    else:
+        m = compute_metrics(result.trades, result.equity, result.initial_balance, result.marked)
+        out |= {
+            "metrics": m.to_dict(),
+            "signals": result.signals,
+            "skipped": result.skipped,
+            "by_year": by_year(result.trades, config.initial_balance),
+            "last_trades": [t.to_dict() for t in result.trades[-10:]],
+        }
+    out["gate"] = eligibility(m.to_dict())
+    return _json(out)
+
+
+@mcp.tool(annotations=RESEARCH)
+async def robustness_report(
+    strategy: str,
+    start: str,
+    hypothesis: str,
+    end: str | None = None,
+    params: dict[str, Any] | None = None,
+    risk_percent: float = 0.5,
+    random_runs: int = 100,
+    final: bool = False,
+) -> dict[str, Any]:
+    """Is a result an edge or luck? Trades, results by year, a parameter plateau, doubled
+    costs, Monte Carlo drawdown and a random-direction test, each with its pass mark, and
+    `robust` when all pass. The last 6 months of [start, end] are held out and not evaluated.
+    `hypothesis` (one line: why it should work) is required: every run is appended to
+    docs/research/experiments.jsonl and `trial` says how many runs this strategy has had —
+    the more trials, the more a good result may be luck. final=True (the held-out months) is
+    refused: that look is for a person, once, with the CLI. Takes minutes."""
+    from app.backtest import robustness
+    from app.backtest.engine import EngineConfig
+    from app.backtest.robustness import analyze, log_experiment
+    from app.strategies import REGISTRY
+
+    if final:
+        return _refuse(
+            "FINAL_REFUSED",
+            "the holdout is evaluated once, by a person: python -m app.backtest.robustness "
+            "... --final",
+        )
+    if strategy not in REGISTRY:
+        return _refuse("UNKNOWN_STRATEGY", f"one of: {', '.join(sorted(REGISTRY))}")
+    if not hypothesis.strip():
+        return _refuse("NO_HYPOTHESIS", "say in one line why it should work")
+    period = _period(start, end)
+    if isinstance(period, dict):
+        return period
+    s, e = period
+    e = min(e, datetime.now(UTC))
+    frames = await _research_frames(strategy, s, e)
+    try:
+        report = await asyncio.to_thread(
+            analyze,
+            strategy,
+            params or {},
+            frames,
+            s,
+            e,
+            holdout_months=HOLDOUT_MONTHS,
+            final=False,
+            config=EngineConfig(risk_percent=min(max(risk_percent, 0.01), 2.0)),
+            random_runs=min(max(random_runs, 10), 200),
+        )
+    except ValueError as exc:
+        return _refuse("BAD_REQUEST", str(exc))
+    report["trial"] = await asyncio.to_thread(
+        log_experiment, report, hypothesis.strip(), robustness.EXPERIMENT_LOG
+    )
+    report.pop("plateau", None)  # one row per neighbour; plateau_share and the check stay
+    return _json(report)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def experiments(strategy: str | None = None, limit: int = 30) -> dict[str, Any]:
+    """The research log (docs/research/experiments.jsonl): every robustness run with its
+    hypothesis, parameters, summary, checks and trial number, newest first, plus the number of
+    trials per strategy. Read it before proposing a new variant: many trials on one strategy
+    lower the trust in its best result."""
+    from collections import Counter
+
+    from app.backtest.robustness import EXPERIMENT_LOG
+
+    entries: list[dict[str, Any]] = []
+    if EXPERIMENT_LOG.exists():
+        text = await asyncio.to_thread(EXPERIMENT_LOG.read_text, encoding="utf-8")
+        entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+    trials = Counter(x.get("strategy") for x in entries)
+    if strategy:
+        entries = [x for x in entries if x.get("strategy") == strategy]
+    return _json(
+        {
+            "trials_by_strategy": dict(trials),
+            "items": entries[::-1][: min(max(limit, 1), 200)],
+        }
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def selection_report(
+    strategy: str = "ai_scalper", since: str | None = None
+) -> dict[str, Any]:
+    """Does the AI reviewer pick better trades than the rule alone? For every reviewed proposal
+    (entered, skipped, unavailable), the result of the rule's own levels, grouped by the model's
+    decision; selection_edge_r = average R of entered minus skipped. Near zero means the model
+    adds nothing to the choice (docs/research/ai-scalper.md). `since`: YYYY-MM-DD."""
+    from app.ai.reviews import selection_report as report
+
+    after = None
+    if since:
+        try:
+            after = datetime.fromisoformat(since).replace(tzinfo=UTC)
+        except ValueError as exc:
+            return _refuse("BAD_DATE", str(exc))
+    async with _session() as s:
+        return _json(await report(s, strategy, after))
 
 
 # --- Account and trading ------------------------------------------------------------------------

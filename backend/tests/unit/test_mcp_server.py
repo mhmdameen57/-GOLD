@@ -29,15 +29,20 @@ TRADING_TOOLS = {
 }
 
 
+RESEARCH_TOOLS = {"robustness_report"}  # appends to the research log, nothing else
+
+
 async def test_only_the_trading_tools_can_change_anything() -> None:
     tools = await mcp_server.mcp.list_tools()
     names = {t.name for t in tools}
     assert names >= {"gold_overview", "market_status", "signals", "account", "trades"}
-    assert names >= TRADING_TOOLS
+    assert names >= TRADING_TOOLS | RESEARCH_TOOLS
+    assert names >= {"run_backtest", "experiments", "selection_report"}
     for tool in tools:
         assert tool.annotations is not None
         trading = tool.name in TRADING_TOOLS
-        assert tool.annotations.read_only_hint is not trading, tool.name
+        writes = trading or tool.name in RESEARCH_TOOLS
+        assert tool.annotations.read_only_hint is not writes, tool.name
         assert tool.annotations.destructive_hint is trading, tool.name  # the client asks first
 
 
@@ -185,3 +190,82 @@ async def test_gold_overview_reads_the_platform_data(sessions, monkeypatch) -> N
 
     page = await mcp_server.candles("H1", 10_000)
     assert len(page["candles"]) == 500 < len(resample(m5, "H1"))  # capped
+
+
+# --- Research tools ---------------------------------------------------------------------------
+
+
+async def _store_h1(sessions, bars: int) -> None:  # type: ignore[no-untyped-def]
+    from app.data.repository import upsert_candles
+    from app.data.types import Candle
+
+    h1 = random_walk(bars, seed=11)
+    async with sessions() as s:
+        for tf, df in (("H1", h1), ("H4", resample(h1, "H4"))):
+            await upsert_candles(
+                s,
+                "XAUUSD",
+                tf,
+                [
+                    Candle(t.to_pydatetime(), r.open, r.high, r.low, r.close, r.volume)
+                    for t, r in df.iterrows()
+                ],
+            )
+        await s.commit()
+
+
+async def test_run_backtest_reports_the_gate_and_keeps_the_holdout_out(
+    sessions, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(mcp_server, "_session", lambda: sessions())
+    await _store_h1(sessions, 24 * 400)
+    res = await mcp_server.run_backtest("trend_pullback", "2022-03-01", "2023-01-31")
+    assert res["period"] == ["2022-03-01", "2023-01-31"]
+    assert res["metrics"]["trades"] > 0 and set(res["gate"]["checks"]) == {
+        "profit_factor",
+        "max_drawdown_pct",
+        "trades",
+    }
+    assert res["by_year"][0]["year"] == 2022 and len(res["last_trades"]) <= 10
+    # An end inside the newest 6 months is moved back before them.
+    late = await mcp_server.run_backtest("trend_pullback", "2022-03-01")
+    assert late["end_used"] <= mcp_server._holdout_start().date().isoformat()
+    wf = await mcp_server.run_backtest(
+        "trend_pullback", "2022-01-03", "2023-02-01", walk_forward=True,
+        grid={"rsi_low": [35.0, 40.0]}, train_months=6, test_months=3,
+    )  # fmt: skip
+    assert wf["windows"] and "oos_metrics" in wf
+    assert (await mcp_server.run_backtest("nope", "2022-03-01"))["code"] == "UNKNOWN_STRATEGY"
+    bad = await mcp_server.run_backtest("trend_pullback", "2022-03-01", params={"typo": 1})
+    assert bad["code"] == "BAD_REQUEST"
+
+
+async def test_robustness_is_logged_as_a_trial_and_never_opens_the_holdout(  # type: ignore[no-untyped-def]
+    sessions, monkeypatch, tmp_path
+) -> None:
+    from app.backtest import robustness
+
+    monkeypatch.setattr(mcp_server, "_session", lambda: sessions())
+    monkeypatch.setattr(robustness, "EXPERIMENT_LOG", tmp_path / "experiments.jsonl")
+    final = await mcp_server.robustness_report("trend_pullback", "2022-01-03", "h", final=True)
+    assert final["code"] == "FINAL_REFUSED"
+    blank = await mcp_server.robustness_report("trend_pullback", "2022-01-03", "  ")
+    assert blank["code"] == "NO_HYPOTHESIS"
+
+    await _store_h1(sessions, 24 * 500)
+    report = await mcp_server.robustness_report(
+        "trend_pullback", "2022-01-03", "pullbacks in a trend resume", "2023-05-01",
+        random_runs=10,
+    )  # fmt: skip
+    assert report["trial"] == 1 and "holdout" not in report
+    assert report["development_period"][1] == "2022-11-01"  # 6 months held out
+    log = await mcp_server.experiments()
+    assert log["trials_by_strategy"] == {"trend_pullback": 1}
+    assert log["items"][0]["hypothesis"] == "pullbacks in a trend resume"
+
+
+async def test_selection_report_tool(sessions, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(mcp_server, "_session", lambda: sessions())
+    res = await mcp_server.selection_report()
+    assert res["reviews"] == 0 and res["selection_edge_r"] is None
+    assert (await mcp_server.selection_report(since="not a date"))["code"] == "BAD_DATE"
