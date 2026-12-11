@@ -143,3 +143,67 @@ async def test_worker_end_to_end_latency(sessions, redis, events) -> None:  # ty
     assert signal is not None and signal["candle_time"] == "2024-01-31T07:30:00+00:00"
     assert len(worker.latencies_ms) == 1 and worker.latencies_ms[0] < 5000
     assert any(e["type"] == "signal.created" for e in await events())
+
+
+# --- M1-T15 (R5) and M1-T01 (E6): one lock, and a closed minute stays closed ------------------
+
+
+async def test_clock_and_tick_at_the_hour_do_not_corrupt_h1(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    """R5: the clock closed 10:59 and waited on the database; a tick at 11:00 then closed H1
+    and dropped it, and the clock rebuilt H1 from 10:59 alone and wrote it over the full hour."""
+    import asyncio
+
+    b = LiveCandleBuilder(sessions, redis, timeframes=("H1",))
+    for t, price in ((T + timedelta(seconds=5), 100.0), (T + timedelta(minutes=30), 110.0)):
+        await b.on_tick(tick(t, price))
+    await b.on_tick(tick(T + timedelta(minutes=59, seconds=30), 105.0))
+    store = b._store
+
+    async def slow_store(tf, candle):  # type: ignore[no-untyped-def]
+        await asyncio.sleep(0.02)  # a database write: the other task runs meanwhile
+        await store(tf, candle)
+
+    b._store = slow_store  # type: ignore[method-assign]
+    hour = T + timedelta(hours=1)
+    await asyncio.gather(
+        b.on_clock(hour + timedelta(seconds=2)),
+        b.on_tick(tick(hour + timedelta(seconds=3), 106.0)),
+    )
+    async with sessions() as s:
+        [h1] = await load_candles(s, "XAUUSD", "H1", T, hour)
+    assert (h1.open, h1.high, h1.close) == (100.0, 110.0, 105.0)  # the whole hour
+    assert [c for c in b.closed if c[0] == "H1"] == [("H1", T)]  # announced once
+
+
+async def test_a_late_tick_for_a_closed_minute_is_dropped(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    b = LiveCandleBuilder(sessions, redis, timeframes=("M5",))
+    await b.on_tick(tick(T + timedelta(seconds=10), 100.0))
+    await b.on_clock(T + timedelta(minutes=1, seconds=2))  # the clock closes 10:00
+    assert b.closed == [("M1", T)]
+    await b.on_tick(tick(T + timedelta(seconds=50), 90.0))  # 10:00 again, too late
+    assert b.late_ticks == 1 and b.m1 is None and b.closed == [("M1", T)]
+    async with sessions() as s:
+        [m1] = await load_candles(s, "XAUUSD", "M1", T, T + timedelta(minutes=1))
+    assert (m1.low, m1.close) == (100.0, 100.0)  # not rewritten with the late price
+    assert (
+        float(await redis.get(last_tick_key("XAUUSD"))) == (T + timedelta(seconds=10)).timestamp()
+    )
+
+    await b.on_tick(tick(T + timedelta(minutes=2, seconds=1), 101.0))
+    await b.on_tick(tick(T + timedelta(minutes=1, seconds=59), 95.0))  # older than the forming bar
+    assert b.late_ticks == 2 and b.m1 is not None and b.m1.low == 101.0
+
+
+async def test_a_candle_is_never_closed_twice(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    b = LiveCandleBuilder(sessions, redis, timeframes=("M5",))
+    await b.on_tick(tick(T + timedelta(minutes=4, seconds=10), 100.0))
+    await b.on_clock(T + timedelta(minutes=5, seconds=2))
+    closed = list(b.closed)
+    await b._close("M5", b.higher.get("M5") or _bar(T))  # a stray second close of 10:00 M5
+    assert b.closed == closed
+
+
+def _bar(t: datetime):  # type: ignore[no-untyped-def]
+    from app.data.live import _Bar
+
+    return _Bar(t, 1.0, 1.0, 1.0, 1.0)

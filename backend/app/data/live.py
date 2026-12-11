@@ -78,6 +78,14 @@ def bucket_start(t: datetime, tf: Timeframe) -> datetime:
 
 
 class LiveCandleBuilder:
+    """Ticks → M1 → higher timeframes, stored and announced (`candles.closed`) as they close.
+
+    Two tasks drive it: the tick loop and a 1-second clock that closes candles in quiet markets.
+    Every public method holds one lock (R5): each awaits the database between reading and
+    changing the bars, and interleaved they built an H1 from a single minute and wrote it over
+    the complete one. A minute that is closed stays closed (E6): a late tick for it is dropped,
+    and no candle is stored or announced twice."""
+
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
@@ -90,12 +98,25 @@ class LiveCandleBuilder:
         self.m1: _Bar | None = None
         self.higher: dict[Timeframe, _Bar] = {}
         self._last_price_event = 0.0
+        self._lock = asyncio.Lock()
+        self._last_closed: dict[Timeframe, datetime] = {}  # newest closed candle per timeframe
         self.closed: list[tuple[Timeframe, datetime]] = []  # for tests / metrics
+        self.late_ticks = 0  # dropped: their minute was already closed
 
     async def on_tick(self, tick: Tick) -> None:
-        await self.on_clock(tick.time)  # close anything whose time is up
-        price = tick.bid  # candles are BID prices, like the stored history
+        async with self._lock:
+            await self._on_tick(tick)
+
+    async def _on_tick(self, tick: Tick) -> None:
         minute = tick.time.replace(second=0, microsecond=0)
+        if self._is_late(minute):
+            # Stored and announced already (the clock closed it, or a newer minute began):
+            # writing it again would replace a complete candle and repeat candles.closed.
+            self.late_ticks += 1
+            log.debug("late_tick_dropped", tick=tick.time.isoformat())
+            return
+        await self._on_clock(tick.time)  # close anything whose time is up
+        price = tick.bid  # candles are BID prices, like the stored history
         if self.m1 is not None and minute > self.m1.time:
             await self._close_m1()  # first tick of a new minute closes the previous one
         if self.m1 is None:
@@ -125,7 +146,17 @@ class LiveCandleBuilder:
                 },
             )
 
+    def _is_late(self, minute: datetime) -> bool:
+        if self.m1 is not None:
+            return minute < self.m1.time
+        last = self._last_closed.get("M1")
+        return last is not None and minute <= last
+
     async def on_clock(self, now: datetime) -> None:
+        async with self._lock:
+            await self._on_clock(now)
+
+    async def _on_clock(self, now: datetime) -> None:
         """Close candles whose end + grace has passed, even if no new tick arrived.
 
         M1 goes first so its minute is merged into the higher bars before they are closed."""
@@ -134,12 +165,16 @@ class LiveCandleBuilder:
         for tf, bar in list(self.higher.items()):
             if now >= bar.time + TF_DELTA[tf] + CLOSE_GRACE:
                 await self._close(tf, bar)
-                del self.higher[tf]
+                self.higher.pop(tf, None)
 
     async def resume(self, now: datetime, forming: Candle | None = None) -> None:
         """Continue the buckets in progress after a (re)start instead of opening them afresh:
         each higher bar is rebuilt from the stored M1 of its bucket, and the forming minute is
         taken from the feed's own bar so its open is not lost."""
+        async with self._lock:
+            await self._resume(now, forming)
+
+    async def _resume(self, now: datetime, forming: Candle | None) -> None:
         starts = {tf: bucket_start(now, tf) for tf in self.timeframes}
         minute = now.replace(second=0, microsecond=0)
         async with self.sessions() as s:
@@ -163,16 +198,19 @@ class LiveCandleBuilder:
 
     async def flush(self) -> None:
         """Close everything (end of replay / shutdown)."""
-        if self.m1 is not None:
-            await self._close_m1()
-        for tf, bar in list(self.higher.items()):
-            await self._close(tf, bar)
-        self.higher.clear()
+        async with self._lock:
+            if self.m1 is not None:
+                await self._close_m1()
+            for tf, bar in list(self.higher.items()):
+                await self._close(tf, bar)
+            self.higher.clear()
 
     async def _close_m1(self) -> None:
         assert self.m1 is not None  # noqa: S101
         candle = self.m1.candle()
         self.m1 = None
+        if not self._first_close("M1", candle.time):
+            return
         await self._store("M1", candle)
         for tf in self.timeframes:
             start = bucket_start(candle.time, tf)
@@ -187,10 +225,21 @@ class LiveCandleBuilder:
                 bar.merge(candle)
             if candle.time + TF_DELTA["M1"] >= start + TF_DELTA[tf]:  # last minute of the bucket
                 await self._close(tf, bar)
-                del self.higher[tf]
+                self.higher.pop(tf, None)
         await self._publish_closed("M1", candle.time)
 
+    def _first_close(self, tf: Timeframe, candle_time: datetime) -> bool:
+        """Record a close; False when this candle (or a newer one) was closed already."""
+        last = self._last_closed.get(tf)
+        if last is not None and candle_time <= last:
+            log.warning("candle_closed_twice", timeframe=tf, time=candle_time.isoformat())
+            return False
+        self._last_closed[tf] = candle_time
+        return True
+
     async def _close(self, tf: Timeframe, bar: _Bar) -> None:
+        if not self._first_close(tf, bar.time):
+            return
         await self._store(tf, bar.candle())
         await self._publish_closed(tf, bar.time)
 
