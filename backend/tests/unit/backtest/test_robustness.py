@@ -37,15 +37,55 @@ def test_by_year_groups_by_exit_year() -> None:
     rows = by_year([trade(2022, 100), trade(2022, -50), trade(2023, -30)], 10_000)
     assert [(r["year"], r["trades"], r["net"]) for r in rows] == [(2022, 2, 50), (2023, 1, -30)]
     assert rows[0]["profit_factor"] == 2.0
+    assert rows[1]["start_balance"] == 10_050 and rows[1]["net_r"] == -0.3
+
+
+def test_by_year_measures_a_year_against_the_balance_it_started_with() -> None:
+    """B1: the account tripled in 2022; a $300 loss in 2023 is 1 % of it, not 3 % of $10k."""
+    rows = by_year([trade(2022, 20_000), trade(2023, -300)], 10_000)
+    assert rows[1]["start_balance"] == 30_000
+    assert rows[1]["return_pct"] == -1.0 and rows[1]["max_drawdown_pct"] == 1.0
 
 
 def test_monte_carlo_is_reproducible_and_brackets_the_outcome() -> None:
     trades = [trade(2022, p) for p in [100, -50, 80, -40, 120, -60] * 10]
-    a = monte_carlo(trades, 10_000, runs=500)
-    assert a == monte_carlo(trades, 10_000, runs=500)
+    a = monte_carlo(trades, 10_000, 1.0, runs=500)
+    assert a == monte_carlo(trades, 10_000, 1.0, runs=500)
     assert 0 < a["max_drawdown_p50"] <= a["max_drawdown_p95"]
     assert a["return_p05"] <= a["return_p50"] and 0 <= a["probability_of_loss"] < 0.5
-    assert monte_carlo([], 10_000) == {"runs": 0}
+    assert a["method"] == "r_multiple_block_bootstrap" and a["block"] == 4  # cube root of 60
+    assert monte_carlo([], 10_000, 1.0) == {"runs": 0}
+
+
+def test_monte_carlo_resamples_r_multiples_not_dollars() -> None:
+    """B1: the same R sequence at a tenth or ten times the dollars is the same edge."""
+    rs = [1.0, -0.5, 0.8, -1.0, 1.2, -0.6] * 10
+    small = [trade(2022, r * 10) for r in rs]
+    for t in small:
+        t.risk_amount = 10.0
+    big = [trade(2022, r * 1000) for r in rs]
+    for t in big:
+        t.risk_amount = 1000.0
+    a, b = monte_carlo(small, 10_000, 1.0, runs=300), monte_carlo(big, 10_000, 1.0, runs=300)
+    assert a == b
+
+
+def test_monte_carlo_compounds_at_the_risk_percent() -> None:
+    """Ten 1 R losses at 1 % risk: 0.99^10 of the balance, in every order."""
+    mc = monte_carlo([trade(2022, -100)] * 10, 10_000, 1.0, runs=50)
+    expected = round((1 - 0.99**10) * 100, 2)
+    assert mc["max_drawdown_p50"] == mc["max_drawdown_p95"] == expected
+    assert mc["return_p50"] == -expected and mc["probability_of_loss"] == 1.0
+
+
+def test_monte_carlo_blocks_keep_losing_streaks() -> None:
+    """A run of ten losses inside winners: drawn in blocks of ten, some paths replay it whole;
+    drawn one by one, ten losses in a row are almost never redrawn."""
+    trades = [trade(2022, 100)] * 40 + [trade(2022, -100)] * 10 + [trade(2022, 100)] * 40
+    blocks = monte_carlo(trades, 10_000, 1.0, runs=400, block=10)
+    single = monte_carlo(trades, 10_000, 1.0, runs=400, block=1)
+    assert blocks["max_drawdown_p95"] > single["max_drawdown_p95"]
+    assert blocks["max_drawdown_p95"] >= round((1 - 0.99**10) * 100, 2) - 0.01
 
 
 def test_neighbours_move_one_numeric_parameter_at_a_time() -> None:

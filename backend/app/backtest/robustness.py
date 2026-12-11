@@ -64,24 +64,32 @@ def _pf(trades: list[Trade]) -> float | None:
 
 
 def by_year(trades: list[Trade], initial_balance: float) -> list[dict[str, Any]]:
+    """Each year measured against the balance the account really had when the year began.
+    The backtest compounds, so a late year's dollars are larger: against the *starting*
+    balance its drawdown and return would look several times worse than they were."""
     groups: dict[int, list[Trade]] = defaultdict(list)
     for t in trades:
         groups[t.exit_time.year].append(t)
     out = []
+    balance = initial_balance
     for year in sorted(groups):
         items = groups[year]
-        equity = equity_from_trades(items, initial_balance, items[0].entry_time)
-        m = compute_metrics(items, equity, initial_balance)
+        equity = equity_from_trades(items, balance, items[0].entry_time)
+        m = compute_metrics(items, equity, balance)
         out.append(
             {
                 "year": year,
                 "trades": m.trades,
+                "start_balance": round(balance, 2),
                 "net": round(m.net_profit, 2),
+                "return_pct": round(m.return_pct, 2),
+                "net_r": round(sum(t.r_multiple for t in items), 2),
                 "profit_factor": m.profit_factor and round(m.profit_factor, 3),
                 "win_rate": m.win_rate and round(m.win_rate, 3),
                 "max_drawdown_pct": round(m.max_drawdown_pct, 2),
             }
         )
+        balance += m.net_profit
     return out
 
 
@@ -105,20 +113,41 @@ def neighbours(strategy_cls: type[Strategy], params: dict[str, Any]) -> list[dic
 
 
 def monte_carlo(
-    trades: list[Trade], initial_balance: float, runs: int = 2000, seed: int = 7
+    trades: list[Trade],
+    initial_balance: float,
+    risk_percent: float,
+    runs: int = 2000,
+    seed: int = 7,
+    block: int | None = None,
 ) -> dict[str, Any]:
-    """Resample the trades with replacement: the spread of outcomes the same edge could give."""
-    pnl = np.array([t.pnl for t in trades], dtype=float)
-    if len(pnl) == 0:
+    """The spread of outcomes the same edge could give, in another order and sample.
+
+    Resamples each trade's R-multiple (its result in units of the risk taken), not its dollars:
+    the backtest compounds, so a trade's dollars depend on when it happened, and a late loss
+    from a grown account replayed early would count several times its real weight. Each sampled
+    path is rebuilt at `risk_percent` of the current balance, as the engine sizes trades.
+
+    Circular block bootstrap: runs of `block` consecutive trades are drawn together, so losing
+    streaks (a market regime the strategy does not suit) survive the resampling. Default block:
+    the cube root of the trade count, at least 2."""
+    r = np.array([t.r_multiple for t in trades], dtype=float)
+    n = len(r)
+    if n == 0:
         return {"runs": 0}
+    b = min(n, block or max(2, round(n ** (1 / 3))))
     rng = np.random.default_rng(seed)
-    samples = rng.choice(pnl, size=(runs, len(pnl)), replace=True)
-    equity = initial_balance + np.cumsum(samples, axis=1)
+    starts = rng.integers(0, n, size=(runs, -(-n // b)))
+    idx = ((starts[:, :, None] + np.arange(b)) % n).reshape(runs, -1)[:, :n]
+    growth = np.maximum(1 + r[idx] * risk_percent / 100, 0.0)  # a balance cannot go below 0
+    equity = initial_balance * np.cumprod(growth, axis=1)
     peak = np.maximum.accumulate(np.maximum(equity, initial_balance), axis=1)
     drawdown = ((peak - equity) / peak).max(axis=1) * 100
-    total = samples.sum(axis=1) / initial_balance * 100
+    total = (equity[:, -1] / initial_balance - 1) * 100
     return {
         "runs": runs,
+        "method": "r_multiple_block_bootstrap",
+        "risk_percent": risk_percent,
+        "block": b,
         "max_drawdown_p50": round(float(np.percentile(drawdown, 50)), 2),
         "max_drawdown_p95": round(float(np.percentile(drawdown, 95)), 2),
         "return_p05": round(float(np.percentile(total, 5)), 2),
@@ -276,7 +305,7 @@ def analyze(
     plateau_share = len(ok_neighbours) / len(counted) if counted else 0.0
 
     stressed = _summary(run_backtest(strategy, features, doubled(costs), config, start=s, end=e))
-    mc = monte_carlo(base.trades, config.initial_balance)
+    mc = monte_carlo(base.trades, config.initial_balance, config.risk_percent)
     rnd = random_direction_test(
         strategy, features, costs, config, s, e, summary["net_profit"], random_runs
     )
