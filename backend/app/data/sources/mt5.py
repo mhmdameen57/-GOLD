@@ -31,6 +31,8 @@ from app.data.types import Candle, Timeframe
 log = structlog.get_logger()
 
 CLOCK_TOLERANCE = timedelta(minutes=15)  # server offsets differ by whole hours
+# Symbols that still quote when gold has stopped (the clock check takes the newest tick).
+CLOCK_REFERENCES = ("EURUSD", "USDJPY", "GBPUSD")
 SUSPEND_THRESHOLD = 30.0  # s between polls: the process (or the machine) was paused
 MAX_TICKS_PER_POLL = 50_000
 # The account the feed is attached to, for the admin page (no credentials, only facts).
@@ -198,29 +200,46 @@ class MT5Source(LivePriceSource, PriceSource):
             "at": datetime.now(UTC).isoformat(),
         }
 
+    async def _freshest_tick(self) -> Any:
+        """The newest tick among gold and a few forex majors. A broker can stop quoting one symbol
+        before the others (gold late on a Friday, 2026-12-11): one old tick says nothing about
+        the clock, and the majors quote until the weekly close."""
+        best = await self._call(self.mt5.symbol_info_tick, self.config.symbol)
+        for name in CLOCK_REFERENCES:
+            if name == self.config.symbol:
+                continue
+            try:
+                if not await self._call(self.mt5.symbol_select, name, True):
+                    continue
+                tick = await self._call(self.mt5.symbol_info_tick, name)
+            except Exception as exc:  # a broker without the symbol: the others tell the time
+                log.debug("mt5_clock_reference_unavailable", symbol=name, error=str(exc))
+                continue
+            if tick is not None and (best is None or int(tick.time_msc) > int(best.time_msc)):
+                best = tick
+        return best
+
     async def _check_clock(self) -> None:
         now = self._now()
-        tick = await self._call(self.mt5.symbol_info_tick, self.config.symbol)
-        if tick is None or not is_market_open(now):
-            log.info("mt5_clock_check_skipped", reason="no tick or market closed")
+        if not is_market_open(now):
+            log.info("mt5_clock_check_skipped", reason="market closed")
+            return
+        tick = await self._freshest_tick()
+        if tick is None:
+            log.info("mt5_clock_check_skipped", reason="no tick")
             return
         offset = self.config.utc_offset
         tick_age_ok = abs(server_ms_to_utc(int(tick.time_msc), offset) - now) < CLOCK_TOLERANCE
         if not tick_age_ok:
             measured = (datetime.fromtimestamp(int(tick.time), UTC) - now).total_seconds() / 3600
             expected = (utc_to_server_epoch(now, offset) - now).total_seconds() / 3600
-            if abs(measured - round(measured)) * 60 > CLOCK_TOLERANCE.total_seconds() / 60:
-                # Broker clocks differ by whole hours: an offset like +1.3 h is an old tick (the
-                # broker closed the symbol before our market-hours table does, e.g. late on a
-                # Friday), not a clock. Nothing to compare with until fresh ticks come.
-                log.warning("mt5_clock_check_skipped", reason="stale tick", offset_h=measured)
-                return
             convention = "MT5_SERVER_UTC_OFFSET" if offset is not None else "the NY+7 convention"
             raise MT5Error(
                 f"broker clock is UTC{measured:+.1f}h, expected {convention} "
                 f"(UTC{expected:+.0f}h now). Candles would be misaligned: set "
                 f"MT5_SERVER_UTC_OFFSET={measured:.0f} if this broker keeps a fixed clock "
-                "(see ADR 001)."
+                "(see ADR 001). If the broker has simply stopped quoting (a holiday, the end of "
+                "the week), this clears by itself when quotes return."
             )
 
     async def close(self) -> None:

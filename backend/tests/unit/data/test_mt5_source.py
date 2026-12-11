@@ -134,12 +134,24 @@ async def test_connect_returns_spec_and_rejects_bad_login_or_clock() -> None:
         await source(utc_broker).connect()
 
 
-async def test_a_stale_tick_is_not_taken_for_a_wrong_broker_clock() -> None:
-    # Server 21:40 UTC on a Friday: the broker stopped quoting gold 42 minutes ago. Measured
-    # against the NY+7 clock that tick looks like UTC+1.3 h; offsets are whole hours, so it is an
-    # old tick, and the check waits for fresh ones instead of refusing to start (2026-12-11).
-    stale = FakeMT5(clock_offset_ms=SERVER_OFFSET_MS - 42 * 60_000)
-    assert (await source(stale).connect())["symbol"] == "XAUUSD"
+async def test_a_stale_gold_tick_is_checked_against_fresher_symbols() -> None:
+    # 21:46 UTC on a Friday the broker had stopped quoting gold 48 minutes earlier, so its last
+    # tick looked like a UTC+1.2 h clock (2026-12-11). The majors still quote: the newest tick
+    # decides. With every symbol stale the check still refuses (a wrong clock looks the same).
+    class GoldStopped(FakeMT5):
+        def symbol_select(self, symbol: str, _: bool) -> bool:
+            return symbol in ("XAUUSD", "EURUSD", "USDJPY", "GBPUSD")
+
+        def symbol_info_tick(self, symbol: str) -> SimpleNamespace:
+            tick = super().symbol_info_tick(symbol)
+            if symbol == "XAUUSD":
+                ms = tick.time_msc - 48 * 60_000
+                tick = SimpleNamespace(time=ms // 1000, time_msc=ms, bid=tick.bid, ask=tick.ask)
+            return tick
+
+    assert (await source(GoldStopped()).connect())["symbol"] == "XAUUSD"
+    with pytest.raises(MT5Error, match="stopped quoting"):
+        await source(FakeMT5(clock_offset_ms=SERVER_OFFSET_MS - 48 * 60_000)).connect()
 
 
 async def test_without_a_password_it_attaches_and_never_switches_the_account() -> None:
