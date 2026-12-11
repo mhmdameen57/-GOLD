@@ -209,6 +209,12 @@ class MT5Source(LivePriceSource, PriceSource):
         if not tick_age_ok:
             measured = (datetime.fromtimestamp(int(tick.time), UTC) - now).total_seconds() / 3600
             expected = (utc_to_server_epoch(now, offset) - now).total_seconds() / 3600
+            if abs(measured - round(measured)) * 60 > CLOCK_TOLERANCE.total_seconds() / 60:
+                # Broker clocks differ by whole hours: an offset like +1.3 h is an old tick (the
+                # broker closed the symbol before our market-hours table does, e.g. late on a
+                # Friday), not a clock. Nothing to compare with until fresh ticks come.
+                log.warning("mt5_clock_check_skipped", reason="stale tick", offset_h=measured)
+                return
             convention = "MT5_SERVER_UTC_OFFSET" if offset is not None else "the NY+7 convention"
             raise MT5Error(
                 f"broker clock is UTC{measured:+.1f}h, expected {convention} "

@@ -134,6 +134,14 @@ async def test_connect_returns_spec_and_rejects_bad_login_or_clock() -> None:
         await source(utc_broker).connect()
 
 
+async def test_a_stale_tick_is_not_taken_for_a_wrong_broker_clock() -> None:
+    # Server 21:40 UTC on a Friday: the broker stopped quoting gold 42 minutes ago. Measured
+    # against the NY+7 clock that tick looks like UTC+1.3 h; offsets are whole hours, so it is an
+    # old tick, and the check waits for fresh ones instead of refusing to start (2026-12-11).
+    stale = FakeMT5(clock_offset_ms=SERVER_OFFSET_MS - 42 * 60_000)
+    assert (await source(stale).connect())["symbol"] == "XAUUSD"
+
+
 async def test_without_a_password_it_attaches_and_never_switches_the_account() -> None:
     def attach(fake: FakeMT5) -> MT5Source:
         config = MT5Config(login=1, password="", server="Demo", auto_launch=True)
