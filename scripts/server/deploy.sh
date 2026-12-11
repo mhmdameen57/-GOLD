@@ -113,6 +113,9 @@ rollback() {
   exit 1
 }
 $DC up -d --remove-orphans || rollback "starting the containers failed (see: $DC logs migrate)"
+# nginx's config and the frontend are bind mounts: compose does not recreate nginx when only
+# their files change, and a single-file mount keeps the old file until the container restarts.
+$DC restart nginx || rollback "nginx did not restart (see: $DC logs nginx)"
 
 # --- 6. health ---------------------------------------------------------------------------------
 step "Health"
