@@ -66,7 +66,7 @@ NEXT=$(git rev-parse "origin/$REF")
 echo "from: $(git log -1 --format='%h %ad %s' --date=short "$PREV")"
 echo "to:   $(git log -1 --format='%h %ad %s' --date=short "$NEXT")"
 echo "commits: $(git rev-list --count "$PREV..$NEXT") new"
-git log --oneline "$PREV..$NEXT" | head -n 15
+git log --oneline -n 15 "$PREV..$NEXT"  # -n, not | head: with pipefail a closed pipe stops the script
 migrations=$(git diff --name-only --diff-filter=A "$PREV" "$NEXT" -- backend/alembic/versions | grep -E '/[0-9]{4}_' || true)
 if [ -n "$migrations" ]; then
   echo "new database migrations (applied automatically):"
@@ -86,8 +86,8 @@ PGUSER=$(envval POSTGRES_USER || true); PGUSER=${PGUSER:-gold}
 PGDB=$(envval POSTGRES_DB || true); PGDB=${PGDB:-gold}
 $DC exec -T db pg_dump -U "$PGUSER" "$PGDB" | gzip > "$backup"
 [ "$(stat -c %s "$backup")" -gt 10000 ] || die "the backup looks empty: $backup"
-gunzip -c "$backup" | head -n 5 | grep -q "PostgreSQL database dump" \
-  || die "the backup does not start like a pg_dump file: $backup"
+header=$(gunzip -c "$backup" 2>/dev/null | head -n 5 || true)
+grep -q "PostgreSQL database dump" <<<"$header" || die "the backup does not start like a pg_dump file: $backup"
 echo "saved $backup ($(du -h "$backup" | cut -f1))"
 ls -1t "$BACKUPS"/gold-*.sql.gz | tail -n +11 | xargs -r rm -f  # keep the last 10
 echo "$PREV" > "$STATE/previous"

@@ -84,4 +84,4 @@ for s in api engine worker telegram live; do
 done
 
 section "Backups"
-ls -lt /root/gold-backups 2>/dev/null | head -n 4 || echo "none in /root/gold-backups"
+if ls /root/gold-backups/gold-*.sql.gz >/dev/null 2>&1; then ls -lt /root/gold-backups | sed -n "1,4p"; else echo "none in /root/gold-backups"; fi
