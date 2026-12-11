@@ -187,10 +187,17 @@ networks:
   # The MT5 terminal and the services that use its bridge, nothing else. Not `internal`: the
   # terminal reaches the broker through it (a host firewall such as CSF must allow this bridge
   # interface too, as it does gold-platform_default).
+  #
+  # Created outside compose, WITHOUT DNS, and only used here: with podman's CNI backend each
+  # network runs its own DNS server answering only for its own containers, and a container on two
+  # networks asks whichever comes first; when that was mt5net, live could no longer resolve `db`
+  # or `redis` (2026-12-11). Nothing on mt5net needs a name: mt5 has a fixed address. Create it
+  # once (scripts/server/deploy.sh does it when missing):
+  #   podman network create --disable-dns --subnet 10.250.77.0/24 gold-platform_mt5net
+  #   (docker: docker network create --subnet 10.250.77.0/24 gold-platform_mt5net)
   mt5net:
-    ipam:
-      config:
-        - subnet: 10.250.77.0/24
+    external: true
+    name: gold-platform_mt5net
 
 volumes:
   db-data:
