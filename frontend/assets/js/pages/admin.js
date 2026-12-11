@@ -1,16 +1,17 @@
 // Admin (P4-T20, redesign 2026-12): a system health board. Services and data sources as a status
 // grid (state, response time from /health, last heartbeat, note), AI usage against the monthly
 // budget with the per-feature breakdown and feature switches, the weekly learning report with its
-// suggestions, connections and keys, and users. The API enforces the admin role; the page only
+// suggestions, the agents committee (mode, keys, and how its verdicts turned out), connections and
+// keys, and users. The API enforces the admin role; the page only
 // reflects a 403.
 import { api, request } from '../core/api.js';
 import { errorText } from '../core/auth.js';
 import { boot } from '../core/boot.js';
 import { h, icon } from '../core/dom.js';
-import { formatDateTime, formatMoney, formatNumber } from '../core/format.js';
+import { formatDateTime, formatMoney, formatNumber, formatPercent } from '../core/format.js';
 import { hasKey, t } from '../core/i18n.js';
 import { store } from '../core/store.js';
-import { badge, bidiText, timeAgo } from '../core/ui.js';
+import { badge, bidiText, rMultiple, timeAgo } from '../core/ui.js';
 
 await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -467,6 +468,333 @@ $('[data-learning-run]').addEventListener('click', async (e) => {
   }
 });
 
+// --- Agents committee (GET /agents/config + /agents/report) -------------------------------------
+
+const AGENT_STAGES = ['regime', 'news', 'setup', 'risk', 'judge'];
+const AGENT_ANALYSTS = AGENT_STAGES.slice(0, 4);
+const MODE_TONES = { off: 'neutral', shadow: 'info', gate: 'warning' };
+const DECISION_TONES = { enter: 'success', skip: 'danger', unavailable: 'neutral' };
+const GATE_SAMPLE = 100; // resolved verdicts before gate mode is worth judging (app.ai.agents.report)
+let agentsData = null; // { config, report } from the last load
+
+/** A table whose cells also carry their column name: on phones each row becomes a small card. */
+function agentTable(caption, head, rows) {
+  for (const row of rows) {
+    [...row.children].forEach((cell, i) => {
+      if (cell.tagName === 'TD') cell.dataset.label = t(head[i][0]);
+    });
+  }
+  return h(
+    'div',
+    { class: 'table-scroll agents-table' },
+    h(
+      'table',
+      { class: 'table' },
+      h('caption', { class: 'visually-hidden' }, caption),
+      h(
+        'thead',
+        {},
+        h(
+          'tr',
+          {},
+          head.map(([key, end]) =>
+            h('th', { scope: 'col', 'data-align': end ? 'end' : null }, t(key)),
+          ),
+        ),
+      ),
+      h('tbody', {}, rows),
+    ),
+  );
+}
+
+const num = (text) => h('td', { 'data-align': 'end' }, h('span', { class: 'num' }, text));
+const seconds = (ms) =>
+  typeof ms === 'number' ? t('agents.seconds', { s: formatNumber(ms / 1000, { digits: 1 }) }) : '—';
+
+function keyBadge(st) {
+  if (!st?.has_key) return badge('danger', t('agents.key_none'));
+  return st.own_key
+    ? badge('success', t('agents.key_own'))
+    : badge('neutral', t('agents.key_shared'));
+}
+
+function agentStagesTable(config, report) {
+  const byStage = Object.fromEntries((config.stages ?? []).map((st) => [st.stage, st]));
+  return agentTable(
+    t('agents.stages_title'),
+    [
+      ['agents.col_agent'],
+      ['agents.col_model'],
+      ['agents.col_key'],
+      ['agents.col_availability', true],
+      ['agents.col_latency', true],
+    ],
+    AGENT_STAGES.map((stage) => {
+      const st = byStage[stage];
+      const use = report?.stages?.[stage];
+      return h(
+        'tr',
+        { dataset: { agentStage: stage } },
+        h('th', { scope: 'row' }, t(`agents.stage_${stage}`)),
+        h('td', {}, st?.model ? h('span', { class: 'mono text-xs', dir: 'ltr' }, st.model) : '—'),
+        h('td', {}, keyBadge(st)),
+        h(
+          'td',
+          { 'data-align': 'end' },
+          h('span', { class: 'num' }, formatPercent(use?.availability ?? null, { digits: 0 })),
+          use?.answered
+            ? h(
+                'span',
+                { class: 'muted text-xs' },
+                ' · ',
+                t('agents.answered', { n: use.answered }),
+              )
+            : null,
+        ),
+        num(seconds(use?.avg_ms)),
+      );
+    }),
+  );
+}
+
+function decisionTable(report) {
+  return agentTable(
+    t('agents.results_title'),
+    [
+      ['agents.col_decision'],
+      ['agents.col_reviews', true],
+      ['agents.col_resolved', true],
+      ['agents.col_win', true],
+      ['agents.col_avg_r', true],
+      ['agents.col_pf', true],
+    ],
+    ['enter', 'skip', 'unavailable'].map((d) => {
+      const g = report.by_decision?.[d] ?? {};
+      return h(
+        'tr',
+        { dataset: { decision: d } },
+        h('th', { scope: 'row' }, badge(DECISION_TONES[d], t(`agents.decision_${d}`))),
+        num(formatNumber(g.reviews ?? 0, { digits: 0 })),
+        num(formatNumber(g.resolved ?? 0, { digits: 0 })),
+        num(formatPercent(g.win_rate ?? null, { digits: 0 })),
+        h('td', { 'data-align': 'end' }, rMultiple(g.avg_r ?? null)),
+        num(formatNumber(g.profit_factor ?? null)),
+      );
+    }),
+  );
+}
+
+/** Enter − skip average R in plain words, and how far the sample is from a judgeable size. */
+function edgeBlock(report) {
+  const edge = report.selection_edge_r;
+  const resolved =
+    (report.by_decision?.enter?.resolved ?? 0) + (report.by_decision?.skip?.resolved ?? 0);
+  let line = 'agents.edge_none';
+  if (typeof edge === 'number') {
+    line = edge > 0 ? 'agents.edge_pos' : edge < 0 ? 'agents.edge_neg' : 'agents.edge_zero';
+  }
+  const ratio = Math.min(1, resolved / GATE_SAMPLE);
+  return h(
+    'div',
+    {
+      class: 'agents-edge',
+      dataset: { edge: typeof edge === 'number' ? Math.sign(edge) : 'none' },
+    },
+    h(
+      'div',
+      { class: 'agents-edge-head' },
+      h('h4', { class: 'group-title' }, t('agents.edge_title')),
+      h('span', { class: 'agents-edge-value', 'data-edge-value': '' }, rMultiple(edge ?? null)),
+    ),
+    h('p', { class: 'text-sm' }, t(line)),
+    h(
+      'div',
+      { class: 'meter', dataset: resolved < GATE_SAMPLE ? { level: 'warning' } : {} },
+      h(
+        'div',
+        { class: 'meter-head' },
+        h('span', {}, t('agents.edge_progress')),
+        h('span', { class: 'num' }, `${resolved} / ${GATE_SAMPLE}`),
+      ),
+      h(
+        'div',
+        {
+          class: 'meter-track',
+          role: 'meter',
+          'aria-label': t('agents.edge_progress'),
+          'aria-valuemin': '0',
+          'aria-valuemax': String(GATE_SAMPLE),
+          'aria-valuenow': String(Math.min(resolved, GATE_SAMPLE)),
+          'aria-valuetext': `${resolved} / ${GATE_SAMPLE}`,
+          style: { '--value': String(ratio) },
+        },
+        h('div', { class: 'meter-fill' }),
+      ),
+      h(
+        'p',
+        { class: 'meter-foot', 'data-gate-advice': '' },
+        t(resolved < GATE_SAMPLE ? 'agents.edge_wait' : 'agents.edge_ready'),
+      ),
+    ),
+  );
+}
+
+function analystCell(g) {
+  return h(
+    'td',
+    { 'data-align': 'end' },
+    rMultiple(g?.avg_r ?? null),
+    h('span', { class: 'muted text-xs' }, ' · ', t('agents.resolved_n', { n: g?.resolved ?? 0 })),
+  );
+}
+
+function analystsTable(report) {
+  return agentTable(
+    t('agents.analysts_title'),
+    [['agents.col_agent'], ['agents.col_supported', true], ['agents.col_not_supported', true]],
+    AGENT_ANALYSTS.map((stage) => {
+      const a = report.analysts?.[stage] ?? {};
+      return h(
+        'tr',
+        { dataset: { analyst: stage } },
+        h('th', { scope: 'row' }, t(`agents.stage_${stage}`)),
+        analystCell(a.supported),
+        analystCell(a.not_supported),
+      );
+    }),
+  );
+}
+
+function renderAgents() {
+  const board = $('[data-agents-board]');
+  board.removeAttribute('aria-busy');
+  const { config, report } = agentsData;
+  const mode = config?.mode ?? 'off';
+  $('[data-agents-mode]').replaceChildren(
+    badge(MODE_TONES[mode] ?? 'neutral', t(`agents.mode_${mode}`)),
+  );
+  const facts = h(
+    'dl',
+    { class: 'agents-facts' },
+    h(
+      'div',
+      { class: 'agents-mode', 'data-agents-mode-note': '' },
+      h('dt', {}, t('agents.mode')),
+      h('dd', {}, h('strong', {}, t(`agents.mode_${mode}`)), ' — ', t(`agents.mode_${mode}_note`)),
+    ),
+    h(
+      'div',
+      {},
+      h('dt', {}, t('agents.fail_open')),
+      h('dd', {}, t(config?.fail_open ? 'agents.fail_open_yes' : 'agents.fail_open_no')),
+    ),
+    h(
+      'div',
+      {},
+      h('dt', {}, t('agents.deadline')),
+      h('dd', { class: 'num' }, t('agents.seconds', { s: config?.deadline_seconds ?? '—' })),
+    ),
+  );
+  const empty = !report?.reviews;
+  const results = empty
+    ? h(
+        'div',
+        { class: 'empty-state agents-empty', 'data-agents-empty': '' },
+        icon('sparkles'),
+        h('p', {}, t('agents.empty')),
+      )
+    : h('div', { class: 'stack' }, decisionTable(report), edgeBlock(report));
+  board.replaceChildren(
+    facts,
+    h(
+      'section',
+      { class: 'agents-col', 'aria-labelledby': 'agents-stages-title' },
+      h('h3', { class: 'group-title', id: 'agents-stages-title' }, t('agents.stages_title')),
+      agentStagesTable(config ?? {}, report),
+    ),
+    h(
+      'div',
+      { class: 'agents-cols' },
+      h(
+        'section',
+        { class: 'agents-col', 'aria-labelledby': 'agents-results-title' },
+        h(
+          'div',
+          { class: 'agents-col-head' },
+          h('h3', { class: 'group-title', id: 'agents-results-title' }, t('agents.results_title')),
+          empty
+            ? null
+            : h(
+                'span',
+                { class: 'muted text-xs' },
+                t('agents.reviews_total', { n: report.reviews }),
+              ),
+        ),
+        results,
+      ),
+      empty
+        ? null
+        : h(
+            'section',
+            { class: 'agents-col', 'aria-labelledby': 'agents-analysts-title' },
+            h(
+              'h3',
+              { class: 'group-title', id: 'agents-analysts-title' },
+              t('agents.analysts_title'),
+            ),
+            h('p', { class: 'muted text-xs' }, t('agents.analysts_note')),
+            analystsTable(report),
+          ),
+    ),
+  );
+}
+
+function agentsError(err) {
+  const board = $('[data-agents-board]');
+  board.removeAttribute('aria-busy');
+  board.replaceChildren(
+    h(
+      'div',
+      { class: 'empty-state', role: 'alert' },
+      icon('warning'),
+      h('p', {}, t('agents.load_error'), ' ', errorText(err)),
+      h(
+        'button',
+        { type: 'button', class: 'btn btn-secondary btn-sm', onClick: loadAgents },
+        t('common.retry'),
+      ),
+    ),
+  );
+}
+
+let agentsLoading = false;
+async function loadAgents() {
+  if (agentsLoading) return;
+  agentsLoading = true;
+  if (!agentsData) $('[data-agents-board]').setAttribute('aria-busy', 'true');
+  try {
+    const [config, report] = await Promise.all([
+      api.get('/agents/config'),
+      api.get('/agents/report'),
+    ]);
+    agentsData = { config, report };
+    renderAgents();
+  } catch (err) {
+    // A failed refresh keeps the last figures; the page-level 403 banner covers non-admins.
+    if (!agentsData && err.status !== 403) agentsError(err);
+  } finally {
+    agentsLoading = false;
+  }
+}
+
+function agentsSkeleton() {
+  $('[data-agents-board]').replaceChildren(
+    h('span', { class: 'visually-hidden' }, t('common.loading')),
+    h('span', { class: 'skeleton' }),
+    h('span', { class: 'skeleton skeleton-block' }),
+  );
+}
+
 // --- Load ----------------------------------------------------------------------------------------
 
 function render(data) {
@@ -564,9 +892,17 @@ async function load() {
 }
 
 users.addEventListener('retry', load);
-$('[data-refresh]').addEventListener('click', load);
-document.addEventListener('languagechange', () => last && render(last));
+$('[data-refresh]').addEventListener('click', () => {
+  load();
+  loadAgents();
+});
+document.addEventListener('languagechange', () => {
+  if (last) render(last);
+  if (agentsData) renderAgents();
+});
 skeletons();
+agentsSkeleton();
+loadAgents();
 await load();
 // The alerts bell links to #admin-learning: the card exists only now that the data is in.
 if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

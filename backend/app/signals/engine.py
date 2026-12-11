@@ -11,7 +11,9 @@ Idempotent per bar: the unique (symbol, timeframe, candle_time) key means re-pro
 returns the existing signal instead of creating a second one.
 """
 
+import asyncio
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -100,6 +102,10 @@ class SignalEngine:
         self.redis = redis
         self.symbol = symbol
         self.ai: Any = None  # AIClient, set by the worker; reviews `needs_ai` strategies
+        # Agents committee (app.ai.agents), set by the worker: gate = reviewed before the signal
+        # is issued and may veto it; shadow = reviewed after, recorded only.
+        self.committee: Any = None
+        self._tasks: set[asyncio.Task[Any]] = set()
 
     async def on_candle_closed(
         self, timeframe: Timeframe, candle_time: datetime, *, late: bool = False
@@ -185,6 +191,17 @@ class SignalEngine:
                 if risk.approved:
                     signal.lots, signal.risk_amount = risk.lots, risk.risk_amount
                 reason = risk.reason
+            if reason is None and self.committee is not None and self.committee.mode == "gate":
+                signal.id = signal.id or uuid.uuid4()  # the verdict refers to it
+                verdict = await self.committee.review(session, signal, settings)
+                if self.committee.vetoes(verdict):
+                    reason = "AGENT_VETO"
+                    detail = {
+                        "decision": verdict.decision,
+                        "confidence": verdict.confidence,
+                        "summary": verdict.summary,
+                        "review_id": verdict.review_id,
+                    }
             signal.status = "active" if reason is None else "rejected"
             signal.reject_reason = reason
             signal.outcome = "pending" if reason is None else "none"
@@ -232,6 +249,11 @@ class SignalEngine:
             data = signal_to_dict(signal)
 
         await publish(self.redis, "signals", "signal.created", data)
+        if reason is None and self.committee is not None and self.committee.mode == "shadow":
+            # After the signal is out: the committee never delays it in shadow mode.
+            task = asyncio.create_task(self._shadow_review(data["id"]))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
         if reason in ("RISK_DAILY_LIMIT", "RISK_WEEKLY_LIMIT"):
             await publish(
                 self.redis,
@@ -243,6 +265,20 @@ class SignalEngine:
             "signal", id=data["id"], status=data["status"], reason=reason, ms=round(elapsed, 1)
         )
         return EngineResult(data, evaluated, elapsed)
+
+    async def _shadow_review(self, signal_id: str) -> None:
+        try:
+            async with self.sessions() as session:
+                signal = await session.get(Signal, uuid.UUID(str(signal_id)))
+                if signal is not None:
+                    await self.committee.review(session, signal, await load_settings(session))
+        except Exception:  # the review is a record; it never touches the signal
+            log.exception("agents_shadow_failed", signal=signal_id)
+
+    async def drain(self) -> None:
+        """Wait for the shadow reviews still running (tests, shutdown)."""
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     async def _held_back(self, session: AsyncSession, name: str, at: datetime) -> str | None:
         """Why the strategy may not add a signal now (its live guards), or None."""

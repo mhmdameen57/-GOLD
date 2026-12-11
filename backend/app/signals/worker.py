@@ -21,6 +21,7 @@ import structlog
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.agents.report import update_agent_outcomes
 from app.ai.reviews import update_review_outcomes
 from app.core.events import candle_channel, heartbeat_forever
 from app.data.repository import load_candles
@@ -89,6 +90,7 @@ class EngineWorker:
                 await expire_signals(s, self.redis, close)
                 await update_outcomes(s, self.redis, self.symbol, close)
                 await update_review_outcomes(s, self.symbol, close)
+                await update_agent_outcomes(s, self.symbol, close)
                 await self._learn(s, close)
         result = await self.engine.on_candle_closed(tf, candle_time, late=late)
         if result.evaluated:
@@ -176,6 +178,9 @@ class EngineWorker:
         if client.available:
             self.explainer = client
             self.engine.ai = client  # AI-reviewed strategies (app.ai.trader)
+        from app.ai.agents.committee import Committee
+
+        self.engine.committee = Committee.from_settings(self.sessions, self.redis)
         heartbeat = asyncio.create_task(heartbeat_forever(self.redis, "engine"))
         self._tasks.add(heartbeat)  # keep a reference so the task is not garbage-collected
         # After subscribing: a candle closing meanwhile waits in the subscription, and the

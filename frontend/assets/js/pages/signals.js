@@ -1,7 +1,7 @@
 // Signals (P4-T15, UI v2): master–detail. On the left a dense list (one row per signal) with its
 // filters (status chips + selects, kept in the URL query); beside it the selected signal: levels
 // ladder, reasons, AI explanation, votes, broker execution, decision log, and the admin actions
-// (P5: execute in semi-auto, cancel). The selection is the URL hash (#<id>), so it can be shared
+// (P5: execute in semi-auto, cancel), and the agents committee's verdict. The selection is the URL hash (#<id>), so it can be shared
 // and survives a reload. At ≤1024px the details open in a drawer instead.
 import { api } from '../core/api.js';
 import { errorText } from '../core/auth.js';
@@ -17,7 +17,15 @@ import {
 } from '../core/format.js';
 import { hasKey, t } from '../core/i18n.js';
 import { store } from '../core/store.js';
-import { directionLabel, rMultiple, statusBadge, strategyName, timeAgo } from '../core/ui.js';
+import {
+  badge,
+  bidiText,
+  directionLabel,
+  rMultiple,
+  statusBadge,
+  strategyName,
+  timeAgo,
+} from '../core/ui.js';
 
 const { socket } = await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -67,6 +75,11 @@ let current = null; // { signal, execution } shown in the details
 let ladderHost = null; // the ladder's container in the details, updated on every tick
 let closingDrawer = false; // the page closes the drawer itself (viewport grew): keep the selection
 const arrivedAt = new Map(); // id → time a live signal.created arrived
+// The agents committee's verdict on the selected signal (GET /agents/reviews), loaded after the
+// details so a slow or failing request never holds them up.
+let agents = { id: null, state: 'loading', review: null }; // state: loading | ready | error
+let agentsHost = null;
+let agentsSeq = 0;
 
 let execMode = null;
 let broker = null;
@@ -741,6 +754,9 @@ function details(s, execution = null) {
       ),
     ),
   );
+  agentsHost = h('div', { class: 'agents', 'data-agents': '' });
+  renderAgents(s);
+  parts.push(section('agents.title', agentsHost));
   if (execution) parts.push(executionSection(execution));
   if (s.strategies?.length) {
     parts.push(
@@ -840,12 +856,306 @@ async function openDetails(id, { quiet = false } = {}) {
     riskPercent ??= settings?.risk_percent ?? null;
     current = { signal, execution: executions.items[0] ?? null };
     showDetail(details(current.signal, current.execution));
+    loadAgents(id);
   } catch (err) {
     if (seq !== detailSeq) return;
     current = null;
     ladderHost = null;
     showDetail(detailError(err, id));
   }
+}
+
+// --- Agents committee (GET /agents/reviews?signal_id) ----------------------------------------
+
+const ANALYSTS = ['regime', 'news', 'setup', 'risk'];
+// Each analyst's own verdict fields (app.ai.agents.stages), shown translated beside its score.
+const AGENT_FIELDS = {
+  regime: ['regime', 'style_fit'],
+  news: ['event_risk', 'gold_bias'],
+  setup: ['quality'],
+  risk: ['risk_level', 'size'],
+};
+const DECISION_TONE = { enter: 'success', skip: 'danger', unavailable: 'neutral' };
+const AGENT_ERRORS = new Set([
+  'no_key',
+  'timeout',
+  'budget',
+  'daily_cap',
+  'api_error',
+  'bad_output',
+  'no_facts',
+]);
+
+async function loadAgents(id) {
+  const seq = ++agentsSeq;
+  // A quiet reload of the same signal keeps the verdict on screen.
+  if (agents.id !== id || agents.state !== 'ready') {
+    agents = { id, state: 'loading', review: null };
+    renderAgents();
+  }
+  try {
+    const data = await api.get('/agents/reviews', { query: { signal_id: id, limit: 1 } });
+    if (seq !== agentsSeq) return;
+    agents = { id, state: 'ready', review: data.items?.[0] ?? null };
+  } catch {
+    if (seq !== agentsSeq || (agents.id === id && agents.state === 'ready')) return;
+    agents = { id, state: 'error', review: null };
+  }
+  renderAgents();
+}
+
+/** The stage's error code in words (known codes), else a generic "internal error". */
+function agentError(code) {
+  return t(AGENT_ERRORS.has(code) ? `agents.err_${code}` : 'agents.err_other');
+}
+
+function stanceOf(score) {
+  if (score > 0) return 'for';
+  if (score < 0) return 'against';
+  return 'neutral';
+}
+
+/** Score −1..+1 as a bar diverging from the middle, the signed number and the stance in words. */
+function agentScore(score) {
+  const stance = stanceOf(score);
+  const value = formatNumber(score, { digits: 2, sign: true });
+  return h(
+    'span',
+    { class: 'agent-score', dataset: { stance }, title: t('agents.score_aria', { score: value }) },
+    h(
+      'span',
+      { class: 'score-bar', 'aria-hidden': 'true' },
+      h('span', {
+        class: 'score-fill',
+        style: { '--score': String(Math.min(1, Math.abs(score))) },
+      }),
+    ),
+    h('span', { class: 'num' }, value),
+    h('span', { class: 'agent-stance' }, t(`agents.stance_${stance}`)),
+  );
+}
+
+/** The model's own lines (English), as a left-to-right note even inside an Arabic page. */
+function notes(items) {
+  return h(
+    'div',
+    { class: 'agent-notes', lang: 'en', dir: 'ltr' },
+    h(
+      'ul',
+      { class: 'agent-lines' },
+      items.map((line) => h('li', {}, line)),
+    ),
+  );
+}
+
+function analystRow(stage, st) {
+  const name = h('h6', { class: 'agent-name' }, t(`agents.stage_${stage}`));
+  if (!st?.ok) {
+    return h(
+      'li',
+      { class: 'agent-row', dataset: { stage, stance: 'unavailable' } },
+      h('div', { class: 'agent-top' }, name, badge('neutral', t('agents.no_answer'))),
+      h('p', { class: 'agent-summary muted' }, agentError(st?.error)),
+    );
+  }
+  const a = st.answer ?? {};
+  const facts = (AGENT_FIELDS[stage] ?? [])
+    .filter((f) => a[f])
+    .map((f) =>
+      h(
+        'li',
+        { dataset: { field: f } },
+        h('span', { class: 'muted' }, t(`agents.f_${f}`)),
+        ' ',
+        t(`agents.v_${f}_${a[f]}`),
+      ),
+    );
+  const analysis = a.analysis ?? [];
+  const flags = a.flags ?? [];
+  return h(
+    'li',
+    { class: 'agent-row', dataset: { stage, stance: stanceOf(a.score ?? 0) } },
+    h(
+      'div',
+      { class: 'agent-top' },
+      name,
+      typeof a.score === 'number' ? agentScore(a.score) : null,
+    ),
+    facts.length || flags.length
+      ? h(
+          'ul',
+          { class: 'agent-facts', role: 'list' },
+          facts,
+          flags.map((f) =>
+            h(
+              'li',
+              { class: 'agent-flag', lang: 'en', dir: 'auto' },
+              icon('warning', { label: t('agents.flags') }),
+              f,
+            ),
+          ),
+        )
+      : null,
+    a.summary_ar
+      ? h('p', { class: 'agent-summary', lang: 'ar', dir: 'auto' }, ...bidiText(a.summary_ar))
+      : null,
+    analysis.length
+      ? h(
+          'details',
+          { class: 'agent-more' },
+          h('summary', {}, t('agents.details')),
+          notes(analysis),
+        )
+      : null,
+  );
+}
+
+/** What the verdict did to the signal: nothing in shadow mode; in gate mode, let it through or not. */
+function modeNote(review, s) {
+  if (review.mode === 'gate') {
+    if (review.decision !== 'unavailable') return t(`agents.gate_note_${review.decision}`);
+    return t(
+      s?.reject_reason === 'AGENT_VETO'
+        ? 'agents.gate_note_unavailable_blocked'
+        : 'agents.gate_note_unavailable_passed',
+    );
+  }
+  return t('agents.shadow_note');
+}
+
+function verdictBlock(review, s) {
+  const judge = review.stages?.judge;
+  const answer = judge?.ok ? (judge.answer ?? {}) : {};
+  const caseFor = answer.case_for ?? [];
+  const caseAgainst = answer.case_against ?? [];
+  const decision = DECISION_TONE[review.decision] ? review.decision : 'unavailable';
+  const summary = review.summary ?? answer.summary_ar;
+  return h(
+    'div',
+    { class: 'agents-verdict', dataset: { decision, mode: review.mode } },
+    h(
+      'div',
+      { class: 'agents-verdict-head' },
+      h('h5', { class: 'agents-judge' }, t('agents.stage_judge')),
+      badge(DECISION_TONE[decision], t(`agents.decision_${decision}`)),
+      typeof review.confidence === 'number'
+        ? h(
+            'span',
+            { class: 'agents-confidence text-sm' },
+            h('span', { class: 'muted' }, t('agents.confidence')),
+            ' ',
+            h('span', { class: 'num' }, formatPercent(review.confidence, { digits: 0 })),
+          )
+        : null,
+      badge(review.mode === 'gate' ? 'warning' : 'info', t(`agents.mode_${review.mode}`)),
+    ),
+    summary
+      ? h('p', { class: 'agents-summary', lang: 'ar', dir: 'auto' }, ...bidiText(summary))
+      : decision === 'unavailable'
+        ? h(
+            'p',
+            { class: 'agents-summary muted' },
+            t('agents.judge_unavailable', { reason: agentError(judge?.error) }),
+          )
+        : null,
+    h(
+      'p',
+      { class: 'agents-mode-note', 'data-mode-note': '' },
+      icon('info'),
+      h('span', {}, modeNote(review, s)),
+    ),
+    caseFor.length || caseAgainst.length
+      ? h(
+          'details',
+          { class: 'agent-more' },
+          h('summary', {}, t('agents.judge_details')),
+          h(
+            'div',
+            { class: 'agents-cases' },
+            caseFor.length
+              ? h(
+                  'div',
+                  { dataset: { case: 'for' } },
+                  h('h6', {}, t('agents.case_for')),
+                  notes(caseFor),
+                )
+              : null,
+            caseAgainst.length
+              ? h(
+                  'div',
+                  { dataset: { case: 'against' } },
+                  h('h6', {}, t('agents.case_against')),
+                  notes(caseAgainst),
+                )
+              : null,
+          ),
+        )
+      : null,
+  );
+}
+
+/** Fill the committee section of the open details from `agents` (loading, none, error, verdict). */
+function renderAgents(s = current?.signal) {
+  if (!agentsHost) return;
+  const mine = s && agents.id === s.id;
+  const state = mine ? agents.state : 'loading';
+  agentsHost.setAttribute('aria-busy', String(state === 'loading'));
+  agentsHost.dataset.state = state === 'ready' && !agents.review ? 'none' : state;
+  if (state === 'loading') {
+    agentsHost.replaceChildren(
+      h('span', { class: 'visually-hidden' }, t('common.loading')),
+      h('span', { class: 'skeleton' }),
+      h('span', { class: 'skeleton' }),
+    );
+    return;
+  }
+  if (state === 'error') {
+    agentsHost.replaceChildren(
+      h(
+        'div',
+        { class: 'agents-message', role: 'alert' },
+        icon('warning'),
+        h('span', {}, t('agents.error')),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => loadAgents(s.id) },
+          t('common.retry'),
+        ),
+      ),
+    );
+    return;
+  }
+  const review = agents.review;
+  if (!review) {
+    agentsHost.replaceChildren(
+      h('p', { class: 'agents-message muted' }, icon('info'), h('span', {}, t('agents.none'))),
+    );
+    return;
+  }
+  const hasDetails = ANALYSTS.some((stage) => review.stages?.[stage]?.answer?.analysis?.length);
+  agentsHost.replaceChildren(
+    verdictBlock(review, s),
+    h('h5', { class: 'agents-sub' }, t('agents.analysts')),
+    h(
+      'ul',
+      { class: 'agent-list', role: 'list' },
+      ANALYSTS.map((stage) => analystRow(stage, review.stages?.[stage])),
+    ),
+    h(
+      'p',
+      { class: 'agents-foot muted text-xs' },
+      typeof review.elapsed_ms === 'number'
+        ? h(
+            'span',
+            {},
+            ...bidiText(
+              t('agents.elapsed', { s: formatNumber(review.elapsed_ms / 1000, { digits: 1 }) }),
+            ),
+          )
+        : null,
+      hasDetails ? h('span', {}, t('agents.models_note')) : null,
+    ),
+  );
 }
 
 /**

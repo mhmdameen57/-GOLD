@@ -153,7 +153,7 @@ export async function allTrades(resolvedFixture, price) {
   );
 }
 
-const isMockAdmin = () => (load('mock_role') ?? 'admin') === 'admin';
+export const isMockAdmin = () => (load('mock_role') ?? 'admin') === 'admin';
 
 // Same shape as app.risk.prop.report().
 const MOCK_PROP = {

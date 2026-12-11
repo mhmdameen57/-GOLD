@@ -1,4 +1,11 @@
-from app.models.ai import AiReview, AiTradeCheck, AiUsage, DailyReport, SetupOutcome
+from app.models.ai import (
+    AgentReview,
+    AiReview,
+    AiTradeCheck,
+    AiUsage,
+    DailyReport,
+    SetupOutcome,
+)
 from app.models.audit import AuditLog
 from app.models.backtest import BacktestRun
 from app.models.base import Base
@@ -8,6 +15,7 @@ from app.models.signals import EngineSettings, Signal, StrategyConfig, SystemSta
 from app.models.user import RefreshToken, User, UserSettings
 
 __all__ = [
+    "AgentReview",
     "AiReview",
     "AiTradeCheck",
     "AiUsage",

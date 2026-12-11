@@ -136,6 +136,44 @@ class SetupOutcome(Base):
     exit: Mapped[str | None] = mapped_column(Text)  # sl | be | tp1 | tp2 | timeout | ai_exit …
 
 
+class AgentReview(Base):
+    """One agents-committee verdict on an approved signal (app.ai.agents).
+
+    `stages` holds each agent's answer: {stage: {model, ok, ms, answer | error}}. `setup` is the
+    signal's own levels, followed afterwards like a paper signal whatever the verdict (the
+    counterfactual, as in `ai_reviews`), so the judge's enter vs skip can be compared on the
+    same trades in shadow mode and in gate mode alike."""
+
+    __tablename__ = "agent_reviews"
+    __table_args__ = (
+        Index("ix_agent_reviews_candle_time", "candle_time"),
+        Index("ix_agent_reviews_outcome", "outcome"),
+        Index("ix_agent_reviews_signal_id", "signal_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    signal_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    symbol: Mapped[str] = mapped_column(Text, nullable=False)
+    strategy: Mapped[str] = mapped_column(Text, nullable=False)
+    timeframe: Mapped[str] = mapped_column(Text, nullable=False)
+    candle_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    direction: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str] = mapped_column(Text, nullable=False)  # shadow | gate
+    setup: Mapped[dict[str, Any]]  # {entry, stop_loss, take_profits}
+    decision: Mapped[str] = mapped_column(Text, nullable=False)  # enter | skip | unavailable
+    confidence: Mapped[float | None] = mapped_column(Float)
+    summary: Mapped[str | None] = mapped_column(Text)  # the judge's Arabic summary
+    stages: Mapped[dict[str, Any]]
+    elapsed_ms: Mapped[float | None] = mapped_column(Float)
+    outcome: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    outcome_state: Mapped[dict[str, Any] | None]
+    result_r: Mapped[float | None] = mapped_column(Float)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class DailyReport(Base):
     __tablename__ = "daily_reports"
 

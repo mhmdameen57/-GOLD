@@ -1,7 +1,7 @@
 /*
  * Admin (P4-T20, redesign 2026-12): a system health board. A summary strip, services as a status
  * grid (state stripe + badge text), data freshness, AI usage against its budget, the learning
- * report, connections and users.
+ * report, the agents committee, connections and users.
  */
 
 .admin-tiles {
@@ -139,7 +139,7 @@
 
 /* --- AI usage ---------------------------------------------------------------------------------- */
 
-.ai-table .table tbody th {
+:is(.ai-table, .agents-table) .table tbody th {
   background: none;
   color: var(--color-text);
   font-size: var(--fs-sm);
@@ -148,19 +148,19 @@
   text-transform: none;
 }
 
-.card .ai-table.table-scroll {
+.card :is(.ai-table, .agents-table).table-scroll {
   margin-inline: 0;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
 }
 
-.card .ai-table .table th:first-child,
-.card .ai-table .table td:first-child {
+.card :is(.ai-table, .agents-table) .table th:first-child,
+.card :is(.ai-table, .agents-table) .table td:first-child {
   padding-inline-start: var(--space-3);
 }
 
-.card .ai-table .table th:last-child,
-.card .ai-table .table td:last-child {
+.card :is(.ai-table, .agents-table) .table th:last-child,
+.card :is(.ai-table, .agents-table) .table td:last-child {
   padding-inline-end: var(--space-3);
 }
 
@@ -234,6 +234,117 @@
   overflow-wrap: anywhere;
 }
 
+/* --- Agents committee: mode and keys, enter vs skip, the selection edge, the analysts ---------- */
+
+.agents-board {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.agents-board[aria-busy='true'] .skeleton-block {
+  block-size: calc(var(--space-12) * 3);
+}
+
+.agents-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.agents-facts > div {
+  display: grid;
+  gap: 2px;
+}
+
+.agents-facts .agents-mode {
+  flex: 1 1 20rem;
+}
+
+.agents-facts dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.agents-facts dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.agents-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.agents-col {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.agents-col-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.agents-col-head .group-title {
+  margin-block-end: 0;
+}
+
+.agents-edge {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-inline-start: 3px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.agents-edge[data-edge='1'] {
+  border-inline-start-color: var(--color-success);
+}
+
+.agents-edge[data-edge='-1'] {
+  border-inline-start-color: var(--color-danger);
+}
+
+.agents-edge-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.agents-edge-head .group-title {
+  margin-block-end: 0;
+}
+
+.agents-edge-value {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+}
+
+.agents-table .table tbody tr:last-child th {
+  border-block-end: 0;
+}
+
+.agents-col > .group-title {
+  margin-block-end: 0;
+}
+
+.agents-empty {
+  padding-block: var(--space-8);
+}
+
 /* --- Connections and keys: one read-only group per integration --------------------------------- */
 
 .integrations {
@@ -291,6 +402,10 @@
 }
 
 @media (width <= 1024px) {
+  .agents-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .integrations {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -304,6 +419,54 @@
 }
 
 @media (width <= 640px) {
+  /* Agents tables: one small card per row, each value under its column name. */
+  .agents-table .table,
+  .agents-table .table tbody {
+    display: block;
+  }
+
+  .agents-table .table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .agents-table .table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border-block-end: 1px solid var(--color-border-subtle);
+  }
+
+  .agents-table .table tbody tr:last-child {
+    border-block-end: 0;
+  }
+
+  .card .agents-table .table tbody th,
+  .card .agents-table .table td {
+    display: block;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+  }
+
+  .agents-table .table tbody th {
+    grid-column: 1 / -1;
+    font-weight: var(--fw-semibold);
+  }
+
+  .agents-table .table td::before {
+    display: block;
+    margin-block-end: 2px;
+    color: var(--color-text-muted);
+    font-size: var(--fs-xs);
+    content: attr(data-label);
+  }
+
   .health-grid,
   .flag-list {
     grid-template-columns: minmax(0, 1fr);

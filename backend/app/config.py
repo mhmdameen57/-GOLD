@@ -68,6 +68,30 @@ class Settings(BaseSettings):
     # The setup memory (app.ai.memory): the AI sees how similar setups ended before.
     ai_memory_enabled: bool = True
     ai_report_enabled: bool = True  # the AI-written narrative; the data report runs regardless
+    # Agents committee (app.ai.agents): five model calls per approved signal — four analysts
+    # (regime, news, setup, risk) in parallel, then a judge. Each stage has its own key and
+    # model, on any OpenAI-compatible server (default: Gemini's). AGENTS_API_KEY is the key
+    # for any stage without its own. Modes: off; shadow = record and measure only (default);
+    # gate = a judge "skip" rejects the signal (AGENT_VETO). Gate only after shadow has shown
+    # an edge: `python -m app.ai.agents.report`.
+    agents_mode: Literal["off", "shadow", "gate"] = "shadow"
+    agents_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    agents_api_key: str = ""
+    agent_regime_api_key: str = ""
+    agent_news_api_key: str = ""
+    agent_setup_api_key: str = ""
+    agent_risk_api_key: str = ""
+    agent_judge_api_key: str = ""
+    agents_model: str = "gemini-flash-lite-latest"  # any stage without its own model
+    agent_regime_model: str = ""
+    agent_news_model: str = ""
+    agent_setup_model: str = ""
+    agent_risk_model: str = ""
+    agent_judge_model: str = "gemini-flash-latest"
+    # Seconds per stage (analysts run together, then the judge). In gate mode the signal waits.
+    agents_deadline_seconds: float = Field(default=15.0, gt=0, le=60)
+    # Gate mode with no verdict (no key, error, timeout): issue the signal (true) or reject it.
+    agents_fail_open: bool = True
     report_hour: int = 7  # daily report, local hour in report_timezone
     report_timezone: str = "Asia/Kuwait"
     # Macro score in signal confidence (±10 %): off until a backtest shows it helps (P6-T05).

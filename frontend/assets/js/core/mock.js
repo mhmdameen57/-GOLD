@@ -5,6 +5,7 @@
 import { TIMEFRAMES } from './config.js';
 import { bucketStart } from './candles.js';
 import * as account from './mock-account.js';
+import { agentRoutes } from './mock-agents.js';
 import * as backtests from './mock-backtests.js';
 import { marketRoutes, mockDailyReport, mockReportArchive } from './mock-market.js';
 
@@ -472,6 +473,7 @@ routes.push(
   ...account.adminRoutes(),
   ['GET', /^\/performance$/, ({ query }) => account.performance(query?.from)],
   ...marketRoutes({ generateCandles, priceNow }),
+  ...agentRoutes({ signals, isAdmin: account.isMockAdmin }),
 );
 
 // End-to-end tests push events through the fake socket (mock mode only, localhost only).
