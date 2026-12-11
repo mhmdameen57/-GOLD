@@ -17,54 +17,85 @@
           <h1 data-i18n="admin.title"></h1>
           <p class="muted" data-i18n="admin.subtitle"></p>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" data-refresh data-i18n="common.retry"></button>
+        <div class="page-actions">
+          <span class="muted text-xs" data-generated-at></span>
+          <button type="button" class="btn btn-secondary btn-sm" data-refresh data-i18n="admin.refresh"></button>
+        </div>
       </header>
 
       <p class="banner banner-danger" role="alert" data-forbidden hidden></p>
+      <p class="banner banner-warning" role="status" data-stale hidden></p>
 
       <div data-content>
-        <section class="admin-tiles stat-strip">
+        <section class="stat-strip admin-tiles" data-i18n-attr="aria-label:admin.summary">
+          <stat-tile data-tile="services" label-key="admin.t_services"></stat-tile>
           <stat-tile data-tile="signals" label-key="admin.signals_24h"></stat-tile>
           <stat-tile data-tile="users" label-key="admin.users"></stat-tile>
           <stat-tile data-tile="ai" label-key="admin.ai"></stat-tile>
         </section>
 
-        <div class="page-grid align-start admin-section">
-          <section class="card span-6" aria-labelledby="admin-services">
-            <h2 class="card-title" id="admin-services" data-i18n="admin.services"></h2>
-            <data-table page-size="10" caption-key="admin.services" data-services></data-table>
+        <div class="page-grid align-start admin-grid">
+          <section class="card span-7 health-card" aria-labelledby="admin-services">
+            <div class="card-header">
+              <h2 class="card-title" id="admin-services" data-i18n="admin.services"></h2>
+              <span class="health-summary" data-services-summary></span>
+            </div>
+            <ul class="health-grid" role="list" data-services aria-busy="true"></ul>
           </section>
-          <section class="card span-6" aria-labelledby="admin-data">
-            <h2 class="card-title" id="admin-data" data-i18n="admin.data"></h2>
-            <data-table page-size="10" caption-key="admin.data" data-sources></data-table>
+
+          <section class="card span-5 health-card" aria-labelledby="admin-data">
+            <div class="card-header">
+              <h2 class="card-title" id="admin-data" data-i18n="admin.data"></h2>
+            </div>
+            <ul class="source-list" role="list" data-sources aria-busy="true"></ul>
+          </section>
+
+          <section class="card span-5" aria-labelledby="admin-ai">
+            <div class="card-header">
+              <h2 class="card-title" id="admin-ai" data-i18n="admin.ai_usage"></h2>
+              <span data-ai-provider></span>
+            </div>
+            <div class="stack" data-ai aria-busy="true"></div>
+          </section>
+
+          <section class="card span-7" id="admin-learning" aria-labelledby="admin-learning-title">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="admin-learning-title" data-i18n="admin.learning"></h2>
+                <p class="muted text-xs" data-learning-at></p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-learning-run
+                data-i18n="admin.learning_run"
+              ></button>
+            </div>
+            <p class="muted text-sm" data-i18n="admin.learning_note"></p>
+            <div class="learning" data-learning-box aria-live="polite">
+              <h3 class="group-title" data-i18n="admin.learning_suggestions"></h3>
+              <ol class="suggestions" data-learning-suggestions></ol>
+              <details class="learning-full">
+                <summary data-i18n="admin.learning_full"></summary>
+                <div class="learning-text" data-learning></div>
+              </details>
+            </div>
+          </section>
+
+          <section class="card span-12" aria-labelledby="admin-integrations">
+            <h2 class="card-title" id="admin-integrations" data-i18n="admin.integrations"></h2>
+            <p class="muted text-sm" data-i18n="admin.integrations_note"></p>
+            <div class="integrations" data-integrations aria-busy="true"></div>
+          </section>
+
+          <section class="card span-12" aria-labelledby="admin-users">
+            <div class="card-header">
+              <h2 class="card-title" id="admin-users" data-i18n="admin.users"></h2>
+              <span class="muted text-xs" data-users-count></span>
+            </div>
+            <data-table page-size="20" caption-key="admin.users" data-users></data-table>
           </section>
         </div>
-
-        <section class="card admin-section" aria-labelledby="admin-learning">
-          <div class="learning-head">
-            <h2 class="card-title" id="admin-learning" data-i18n="admin.learning"></h2>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              data-learning-run
-              data-i18n="admin.learning_run"
-            ></button>
-          </div>
-          <p class="muted text-sm" data-i18n="admin.learning_note"></p>
-          <p class="muted text-xs" data-learning-at></p>
-          <div class="learning-text" data-learning aria-live="polite"></div>
-        </section>
-
-        <section class="card admin-section" aria-labelledby="admin-integrations">
-          <h2 class="card-title" id="admin-integrations" data-i18n="admin.integrations"></h2>
-          <p class="muted text-sm" data-i18n="admin.integrations_note"></p>
-          <div class="integrations" data-integrations aria-live="polite"></div>
-        </section>
-
-        <section class="card admin-section" aria-labelledby="admin-users">
-          <h2 class="card-title" id="admin-users" data-i18n="admin.users"></h2>
-          <data-table page-size="20" caption-key="admin.users" data-users></data-table>
-        </section>
       </div>
     </app-shell>
   </body>

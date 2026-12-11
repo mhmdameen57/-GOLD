@@ -14,7 +14,16 @@ async function open(page) {
 
 async function runOnce(page) {
   await page.locator('[data-submit]').click();
+  // The new run first shows as queued/running (the previous one may already read "done").
+  await expect(page.locator('[data-run-status]')).toHaveText(/في الانتظار|قيد التشغيل/);
   await expect(page.locator('[data-run-status]')).toHaveText('اكتمل', { timeout: 10_000 });
+  await openSetup(page);
+}
+
+/** Phones fold the setup away after a run; unfold it to keep editing. */
+async function openSetup(page) {
+  const toggle = page.locator('[data-config-toggle]');
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
 }
 
 test('form is generated from the strategy schema', async ({ page }) => {
@@ -34,13 +43,21 @@ test('single run: queued → done, gate, metrics, equity, trades, history, deep 
   const errors = await open(page);
   await page.locator('[data-submit]').click();
   await expect(page.locator('[data-run-status]')).toHaveText(/في الانتظار|قيد التشغيل/);
+  await expect(page.locator('.bt-progress [aria-current="step"]')).toBeVisible();
   await expect(page.locator('[data-run-status]')).toHaveText('اكتمل', { timeout: 10_000 });
 
+  // Results are tabs; a single run has no walk-forward tab.
   const result = page.locator('[data-result]');
+  await expect(page.locator('[data-tabs] [role="tab"]:visible')).toHaveCount(3);
+  await expect(page.locator('[data-tab="summary"]')).toHaveAttribute('aria-selected', 'true');
   await expect(result.locator('.bt-gate')).toBeVisible();
   await expect(result.locator('.bt-gate li')).toHaveCount(3);
   await expect(result.locator('stat-tile')).toHaveCount(8);
+  await page.locator('[data-tab="equity"]').click();
   await expect(result.locator('equity-chart canvas').first()).toBeVisible();
+  await expect(result.locator('[data-run-underwater] svg')).toBeVisible();
+  await page.locator('[data-tab="trades"]').click();
+  await expect(page.locator('[data-tab="trades"]')).toHaveText(/\(\d+\)/);
   await expect(result.locator('data-table tbody tr').first()).toBeVisible();
 
   await expect(page.locator('[data-history] tbody tr')).toHaveCount(1);
@@ -65,7 +82,61 @@ test('walk-forward: combination count and the 50-combination guard', async ({ pa
   await page.locator('#bt-param-rsi_high').fill('55');
   await runOnce(page);
   await expect(page.locator('[data-result]')).toContainText('خارج العينة');
-  await expect(page.locator('[data-result] data-table').first().locator('tbody tr')).toHaveCount(3);
+  await page.locator('[data-tab="wf"]').click();
+  await expect(page.locator('[data-result] [data-windows] tbody tr')).toHaveCount(3);
+  await expect(page.locator('[data-result] [data-windows] tbody tr').first()).toBeVisible();
+});
+
+test('result tabs: arrow keys move between tabs (RTL: left = next)', async ({ page }) => {
+  await open(page);
+  await runOnce(page);
+  await page.locator('[data-tab="summary"]').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('[data-tab="equity"]')).toBeFocused();
+  await expect(page.locator('#bt-panel-equity')).toBeVisible();
+  await expect(page.locator('#bt-panel-summary')).toBeHidden();
+  await page.keyboard.press('End');
+  await expect(page.locator('[data-tab="trades"]')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowLeft'); // wraps to the first tab
+  await expect(page.locator('[data-tab="summary"]')).toBeFocused();
+});
+
+test('costs and balance go with the run; "use these settings" fills the form', async ({ page }) => {
+  await open(page);
+  await page.locator('[data-costs] summary').click();
+  await page.locator('#bt-balance').fill('25000');
+  await page.locator('#bt-spread').fill('0.45');
+  await page.locator('#bt-commission').fill('500');
+  await page.locator('[data-submit]').click();
+  await expect(page.locator('[data-form-error]')).toContainText('0 و 100');
+  await page.locator('#bt-commission').fill('5');
+  await page.locator('#bt-risk').fill('0.5');
+  await runOnce(page);
+  const settings = page.locator('[data-panel="summary"] .bt-kv').last();
+  await expect(settings).toContainText('$25,000.00');
+  await expect(settings).toContainText('0.45');
+  await expect(settings).toContainText('$5.00');
+
+  // Change the form, then take the run's settings back.
+  await page.locator('#bt-balance').fill('1000');
+  await page.locator('#bt-risk').fill('2');
+  await page.locator('[data-reuse]').click();
+  await expect(page.locator('#bt-balance')).toHaveValue('25000');
+  await expect(page.locator('#bt-risk')).toHaveValue('0.5');
+  await expect(page.locator('#bt-spread')).toHaveValue('0.45');
+});
+
+test('phone: the setup folds above the results after a run', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone layout');
+  await open(page);
+  const toggle = page.locator('[data-config-toggle]');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.locator('[data-submit]').click();
+  await expect(page.locator('[data-run-status]')).toHaveText('اكتمل', { timeout: 10_000 });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#bt-strategy')).toBeHidden();
+  await toggle.click();
+  await expect(page.locator('#bt-strategy')).toBeVisible();
 });
 
 test('client-side validation', async ({ page }) => {
@@ -161,6 +232,7 @@ test('no horizontal overflow and screenshots', async ({ page, isMobile }, info) 
   await page.emulateMedia({ colorScheme: 'light' });
   await open(page);
   await runOnce(page);
+  await page.locator('[data-tab="trades"]').click();
   await expect(page.locator('[data-result] data-table tbody tr').first()).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

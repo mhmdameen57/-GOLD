@@ -4,6 +4,16 @@
 
 const GATE = { pf: 1.3, dd: 15, trades: 30 };
 const runs = new Map();
+// Same defaults and limits as CostsIn (app/api/v1/backtests.py) + CostModel.
+const COSTS = {
+  spread_normal: 0.3,
+  spread_wide: 0.6,
+  wide_hours_utc: [21, 22, 23, 0],
+  commission_per_lot: 7,
+  max_slippage: 0.1,
+  seed: 42,
+};
+const COST_MAX = { spread_normal: 10, spread_wide: 20, commission_per_lot: 100, max_slippage: 10 };
 let seq = 0;
 
 function rng(seed) {
@@ -95,6 +105,11 @@ function simulate(run, number) {
     win_rate: wins.length / n,
     profit_factor: gl > 0 ? gp / gl : null,
     avg_r: trades.reduce((s, t) => s + t.r_multiple, 0) / n,
+    expectancy: (equity - run.config.initial_balance) / n,
+    gross_profit: Math.round(gp * 100) / 100,
+    gross_loss: Math.round(gl * 100) / 100,
+    avg_win: wins.length ? gp / wins.length : null,
+    avg_loss: losses.length ? -gl / losses.length : null,
     max_drawdown_pct: dd * 100,
     max_drawdown_days: 12 + Math.floor(random() * 60),
     sharpe: edge > 0 ? 1.1 : -0.4,
@@ -105,6 +120,12 @@ function simulate(run, number) {
   const windows =
     run.mode === 'walk_forward'
       ? [0, 1, 2].map((k) => ({
+          train_start: new Date((start + (k / 4) * (end - start)) * 1000)
+            .toISOString()
+            .slice(0, 10),
+          train_end: new Date((start + ((k + 1) / 4) * (end - start)) * 1000)
+            .toISOString()
+            .slice(0, 10),
           test_start: new Date((start + ((k + 1) / 4) * (end - start)) * 1000)
             .toISOString()
             .slice(0, 10),
@@ -144,7 +165,7 @@ function view(run) {
     finished_at: r ? new Date(run.createdMs + 2200).toISOString() : null,
     params: run.params,
     grid: run.grid,
-    costs: { spread_normal: 0.3, spread_wide: 0.6, commission_per_lot: 7, max_slippage: 0.1 },
+    costs: run.costs,
     config: run.config,
     stats: r ? { signals: r.trades.length + 3, skipped: { gap_through_stop: 1 } } : null,
     equity: r?.equity ?? null,
@@ -184,6 +205,12 @@ export function createRun(body, strategies) {
   const unknown = Object.keys(body.params ?? {}).filter((k) => !(k in strat.defaults));
   if (unknown.length) return invalid(`unknown parameter ${unknown[0]}`);
   const combos = Object.values(body.grid ?? {}).reduce((n, vs) => n * vs.length, 1);
+  const balance = body.config?.initial_balance ?? 10000;
+  if (!(balance > 0 && balance <= 100_000_000)) return invalid('initial_balance out of range');
+  const costs = { ...COSTS, ...(body.costs ?? {}) };
+  for (const [k, max] of Object.entries(COST_MAX)) {
+    if (!(costs[k] >= 0 && costs[k] <= max)) return invalid(`${k} must be between 0 and ${max}`);
+  }
   if (body.mode === 'walk_forward' && combos > 50)
     return invalid(`${combos} parameter combinations > 50 (overfitting guard)`);
 
@@ -205,8 +232,9 @@ export function createRun(body, strategies) {
             test_months: body.test_months ?? 3,
           }
         : null,
+    costs,
     config: {
-      initial_balance: 10000,
+      initial_balance: balance,
       risk_percent: risk,
       exit_mode: body.config?.exit_mode ?? 'partial',
       partial_fraction: 0.5,

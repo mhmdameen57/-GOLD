@@ -1,9 +1,225 @@
-/* Performance (P4-T17). The eight figures are one .stat-strip (4 x 2, phones 2 x 4). */
+/*
+ * Performance (redesign v2): KPI strip · equity + underwater | breakdown · monthly heatmap ·
+ * strategies (live row over backtest row, inline bars).
+ */
 
-.perf-section {
+.perf-range {
+  align-items: center;
+}
+
+.perf-custom {
+  margin-block-end: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.perf-custom .field-error {
+  flex-basis: 100%;
+}
+
+.perf-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.perf-body[aria-busy='true'] {
+  opacity: 0.6;
+  transition: opacity var(--duration-base) var(--ease);
+}
+
+/* Six KPIs: one row on desktop, 3 × 2 on tablets, 2 × 3 on phones. */
+.perf-kpis {
+  --cols: 6;
+  --cols-md: 3;
+  --cols-sm: 2;
+}
+
+.perf-curve equity-chart .equity-legend {
+  display: none;
+}
+
+.perf-winmeter {
   margin-block-end: var(--space-4);
 }
 
-.compare-table th[scope='colgroup'] {
+/* Hidden labels inside the scrolled tables stay inside them (not at the page's edge). */
+.perf-body .table-scroll {
+  position: relative;
+}
+
+/* --- Monthly heatmap ------------------------------------------------------------------------ */
+
+.perf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.perf-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.perf-legend i {
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.perf-legend i[data-tone='gain'] {
+  background: color-mix(in srgb, var(--color-buy) 30%, var(--color-surface));
+}
+
+.perf-legend i[data-tone='loss'] {
+  background: color-mix(in srgb, var(--color-sell) 30%, var(--color-surface));
+}
+
+.hm-table {
+  border-collapse: separate;
+  border-spacing: 3px;
+}
+
+.card .hm-table th,
+.card .hm-table td {
+  padding: var(--space-2);
   text-align: center;
+}
+
+.hm-table thead th {
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.hm-table tbody th {
+  font-weight: var(--fw-semibold);
+}
+
+.hm-table tbody tr {
+  border: 0;
+}
+
+.hm-cell {
+  --i: 0;
+  --hm: var(--color-surface-2);
+
+  min-inline-size: 76px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--hm) calc(8% + var(--i) * 30%), var(--color-surface));
+  line-height: var(--lh-tight);
+}
+
+.hm-cell[data-tone='gain'] {
+  --hm: var(--color-buy);
+}
+
+.hm-cell[data-tone='loss'] {
+  --hm: var(--color-sell);
+}
+
+.hm-cell[data-tone='none'] {
+  background: var(--color-surface-2);
+}
+
+.hm-cell[data-tone='flat'] {
+  --i: 0;
+}
+
+.hm-ret {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.hm-net {
+  display: block;
+  color: var(--color-text);
+  font-size: var(--fs-xs);
+}
+
+.hm-total-head,
+.hm-total {
+  border-inline-start: 2px solid var(--color-border);
+}
+
+.hm-total .hm-ret {
+  font-weight: var(--fw-bold);
+}
+
+/* --- Strategies: inline bars ------------------------------------------------------------------ */
+
+.sb-table tbody.sb-group + tbody.sb-group tr:first-child > * {
+  border-block-start: 1px solid var(--color-border);
+}
+
+.sb-table tr[data-source='backtest'] td {
+  background: var(--color-surface-2);
+}
+
+.sb-table tbody th[scope='rowgroup'] {
+  vertical-align: top;
+  font-weight: var(--fw-semibold);
+}
+
+.sb-source {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.sb-mode {
+  display: block;
+  font-weight: var(--fw-regular);
+}
+
+.sb-metric {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 96px;
+}
+
+.sb-bar {
+  --v: 0;
+  --sb-color: var(--color-primary);
+
+  display: block;
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-3);
+}
+
+.sb-bar::before {
+  content: '';
+  display: block;
+  inline-size: calc(var(--v) * 100%);
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--sb-color);
+}
+
+.sb-bar[data-tone='gain'] {
+  --sb-color: var(--color-buy);
+}
+
+.sb-bar[data-tone='loss'] {
+  --sb-color: var(--color-sell);
+}
+
+.sb-bar[data-tone='bt'] {
+  --sb-color: var(--color-text-muted);
+}
+
+@media (width <= 1024px) {
+  .perf-curve,
+  .perf-curve + .card {
+    grid-column: span 12;
+  }
 }

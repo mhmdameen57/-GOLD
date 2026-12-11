@@ -22,9 +22,20 @@
       <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
       <p class="banner banner-warning" role="status" data-no-price hidden></p>
 
+      <!-- The positions at a glance: count, floating P/L (live from ticks), exposure, today. -->
+      <section class="trades-summary" aria-labelledby="trades-summary-title">
+        <h2 class="visually-hidden" id="trades-summary-title" data-i18n="trades.summary"></h2>
+        <div class="stat-strip" data-summary>
+          <stat-tile label-key="trades.s_open" data-stat="open" data-lead></stat-tile>
+          <stat-tile label-key="trades.s_floating" data-stat="floating"></stat-tile>
+          <stat-tile label-key="trades.s_exposure" data-stat="exposure"></stat-tile>
+          <stat-tile label-key="trades.s_realized" data-stat="realized"></stat-tile>
+        </div>
+      </section>
+
       <section class="card list-card" aria-labelledby="trades-title">
         <h2 class="visually-hidden" id="trades-title" data-i18n="trades.title"></h2>
-        <div class="tabs" role="tablist" data-tabs>
+        <div class="tabs" role="tablist" data-i18n-attr="aria-label:trades.title" data-tabs>
           <button
             type="button"
             class="tab"
@@ -54,6 +65,16 @@
             tabindex="-1"
             data-tab="external"
           ></button>
+          <button
+            type="button"
+            class="tab"
+            role="tab"
+            id="tab-log"
+            aria-controls="panel-log"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="log"
+          ></button>
         </div>
         <div role="tabpanel" id="panel-open" aria-labelledby="tab-open" tabindex="0">
           <data-table
@@ -67,13 +88,25 @@
           <data-table page-size="15" caption-key="trades.title" empty-key="trades.no_closed" data-closed></data-table>
         </div>
         <div role="tabpanel" id="panel-external" aria-labelledby="tab-external" tabindex="0" hidden>
-          <p class="muted text-xs" data-i18n="trades.external_note"></p>
+          <p class="muted text-xs panel-note" data-i18n="trades.external_note"></p>
           <data-table
             page-size="15"
             caption-key="trades.external_caption"
             empty-key="trades.no_external"
             data-external
           ></data-table>
+        </div>
+        <div role="tabpanel" id="panel-log" aria-labelledby="tab-log" tabindex="0" hidden>
+          <p class="muted text-xs panel-note" data-i18n="trades.log_note"></p>
+          <p class="banner banner-info" data-log-forbidden data-i18n="trades.log_forbidden" hidden></p>
+          <data-table page-size="50" caption-key="trades.log_caption" empty-key="trades.no_log" data-log></data-table>
+          <div class="log-foot" data-log-foot hidden>
+            <span class="muted text-xs" data-log-range></span>
+            <div class="log-pager">
+              <button type="button" class="btn btn-secondary btn-sm" data-log-prev data-i18n="table.prev"></button>
+              <button type="button" class="btn btn-secondary btn-sm" data-log-next data-i18n="table.next"></button>
+            </div>
+          </div>
         </div>
       </section>
 

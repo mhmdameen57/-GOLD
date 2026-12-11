@@ -1,36 +1,146 @@
-/* Dashboard (P4-T14, redesign 2026-12). The account figures are one .stat-strip (4, phones 2 x 2). */
+/* Dashboard as a trading desk (UI v2): pulse strip, chart + side column, tabbed dock. */
 
-/* The chart grows to the height of the market card beside it (no empty space under it). */
-.dash-chart {
+/* --- Market pulse: one dense row of label/value cells (phones: two columns) ------------------ */
+
+.desk-pulse {
+  container-type: inline-size;
+}
+
+.pulse {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+/* Each cell draws the line after it and below it; the strip's edge clips the outer ones, so the
+   separators stay right whatever the column count and the reading direction. */
+.pulse-cell {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: var(--space-2) var(--space-4);
+  box-shadow:
+    1px 0 0 var(--color-border-subtle),
+    0 1px 0 var(--color-border-subtle);
+}
+
+.pulse-wide {
+  grid-column: span 2;
+}
+
+.pulse-cell dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.pulse-cell dd {
   display: flex;
-  flex-direction: column;
-  padding: var(--space-4);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
 }
 
-.dash-chart price-chart {
-  flex: 1;
-  grid-template-rows: auto minmax(0, 1fr);
+.pulse-cell .skeleton {
+  inline-size: 70%;
 }
 
-.dash-chart .chart-canvas {
-  block-size: auto;
-  min-block-size: var(--chart-height);
+.pulse-sub {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
 }
 
-/* Market status: label / value rows; trend arrows and signed numbers line up at the end. */
-.dash-market dd .direction-label {
-  justify-content: flex-end;
+.pulse-off {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
 }
 
-.dash-market dd {
-  unicode-bidi: isolate;
+.pulse-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+}
+
+.pulse-session {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pulse-live {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-success);
+}
+
+.pulse-trend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.pulse-trend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pulse-trend-item .num {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.pulse-trend-item .icon {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.pulse-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+  min-inline-size: 0;
+}
+
+.pulse-event-title {
+  overflow: hidden;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulse-countdown {
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-warning-bg);
+  color: var(--color-text);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.pulse-error dd {
+  align-items: center;
+  font-weight: var(--fw-regular);
 }
 
 /* "+0.18  الدولار +0.31 · العائد الحقيقي -0.12": the parts wrap under the score, never mid-number. */
 .macro {
   display: inline-flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: baseline;
   gap: 2px var(--space-2);
 }
@@ -38,22 +148,344 @@
 .macro-parts {
   display: inline-flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 2px var(--space-2);
-  font-weight: var(--fw-regular);
 }
 
 .macro-part {
   white-space: nowrap;
 }
 
-.dash-signals-empty {
+/* --- Desk: chart with the dock under it; the side column (next action, risk, sessions) runs
+   down beside both. Tablets and phones stack them: chart, side column, dock. ------------------ */
+
+@media (width > 1024px) {
+  .desk-main {
+    grid-template-rows: auto 1fr;
+    align-items: start;
+  }
+
+  .desk-chart {
+    grid-row: 1;
+    grid-column: 1 / span 8;
+  }
+
+  .desk-side {
+    grid-row: 1 / span 2;
+    grid-column: 9 / span 4;
+  }
+
+  .desk-dock {
+    grid-row: 2;
+    grid-column: 1 / span 8;
+  }
+}
+
+.desk-chart {
+  --chart-height: min(60vh, 520px);
+
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+}
+
+.desk-chart price-chart {
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.desk-chart .chart-canvas {
+  block-size: auto;
+  min-block-size: var(--chart-height);
+}
+
+.desk-side {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+}
+
+.desk-side .card {
+  padding: var(--space-4);
+}
+
+.desk-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  margin-block-end: var(--space-3);
+}
+
+.desk-empty {
   padding-block: var(--space-6);
 }
 
-/* Funded account (app.risk.prop): the firm's limits above the account tiles. */
-.dash-prop .card-title {
+.desk-empty .icon {
+  inline-size: 28px;
+  block-size: 28px;
+  color: var(--color-primary);
+}
+
+.desk-empty p {
+  max-inline-size: 32ch;
+}
+
+/* --- Next action ------------------------------------------------------------------------------ */
+
+/* The side of the card takes the signal's direction (the label inside says it in words too). */
+.desk-next:has(.next-buy) {
+  border-inline-start: 3px solid var(--color-buy);
+}
+
+.desk-next:has(.next-sell) {
+  border-inline-start: 3px solid var(--color-sell);
+}
+
+.next {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.next-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.next-direction {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.next-meta {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.next-confidence {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.next-confidence .muted {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.next-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.next-levels > div {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.next-levels dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.next-levels dd {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.next-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.next-foot > span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.next-foot .icon {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.next-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+/* --- Risk room ---------------------------------------------------------------------------------- */
+
+.desk-meters {
+  gap: var(--space-3);
+}
+
+/* patterns.css leaves the fill at 0: the page sets --value (0..1) on the track. */
+.desk-side .meter-fill {
+  inline-size: calc(var(--value, 0) * 100%);
+}
+
+.meter-value {
+  font-weight: var(--fw-semibold);
+}
+
+.desk-prop {
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.desk-subtitle {
   margin-block-end: var(--space-3);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+/* --- Trading sessions: a 24 h track per session in the display zone, a line at "now" ---------- */
+
+.sess-status {
+  margin-block-end: var(--space-3);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.sess-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sess-row,
+.sess-axis {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.sess-name {
+  display: grid;
+  gap: 0 var(--space-1);
+  max-inline-size: 8rem;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+
+.sess-name-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.sess-hours {
+  color: var(--color-text-muted);
+  font-weight: var(--fw-regular);
+}
+
+.sess-now {
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-soft);
+  color: var(--color-text);
+  font-size: var(--fs-xs);
+}
+
+/* Time runs left to right like the chart's axis, in Arabic too. */
+.sess-track {
+  position: relative;
+  direction: ltr;
+  block-size: 12px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+}
+
+.sess-track::after {
+  content: '';
+  position: absolute;
+  inset-block: calc(var(--space-1) * -1);
+  inset-inline-start: calc(var(--now, 0) * 100%);
+  inline-size: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-text);
+}
+
+.sess-bar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--from) * 100%);
+  inline-size: calc(var(--len) * 100%);
+  border-radius: var(--radius-full);
+  background: var(--color-border-strong);
+}
+
+.sess-bar-live {
+  background: var(--color-primary);
+}
+
+.sess-bar-watch {
+  background: var(--color-info);
+}
+
+.sess-ticks {
+  display: flex;
+  justify-content: space-between;
+  direction: ltr;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.sess-levels {
+  margin-block-start: var(--space-3);
+}
+
+/* --- Dock: open trades / active signals / daily report ------------------------------------------ */
+
+/* The tabs stay on one line; on a phone they scroll inside the dock. */
+.desk-dock .tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.desk-dock .tab {
+  white-space: nowrap;
+}
+
+.desk-dock [role='tabpanel'] {
+  min-inline-size: 0;
+}
+
+.desk-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: var(--space-3);
+}
+
+.desk-panel-foot:empty,
+.desk-panel-foot:has(> [hidden]:only-child) {
+  display: none;
 }
 
 /* Daily report (P6-T04): the text keeps its line breaks; numbers are isolated (bidiText). */
@@ -62,4 +494,32 @@
   max-inline-size: 90ch;
   white-space: pre-line;
   line-height: 1.9;
+}
+
+/* A wide strip holds all seven cells on one row, sized to what each one shows. */
+@container (inline-size > 60rem) {
+  .pulse {
+    grid-template-columns: 0.9fr 1.3fr 1fr 0.7fr 2fr 1.3fr 1.5fr;
+  }
+
+  .pulse-wide {
+    grid-column: auto;
+  }
+}
+
+/* --- Phone: the pulse wraps to two columns inside itself; the page never scrolls sideways ---- */
+
+@media (width <= 640px) {
+  .pulse {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pulse-cell {
+    padding-inline: var(--space-3);
+  }
+
+  .next-actions .btn {
+    flex: 1;
+    justify-content: center;
+  }
 }

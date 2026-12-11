@@ -4,36 +4,53 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>منصة الذهب — حالة النظام</title>
+    <title>حالة النظام — منصة الذهب</title>
     <script src="/assets/js/core/early-init.js"></script>
-    <link rel="stylesheet" href="/assets/css/tokens.css" />
-    <link rel="stylesheet" href="/assets/css/base.css" />
+    <link rel="stylesheet" href="/assets/css/app.css" />
     <link rel="stylesheet" href="/assets/css/pages/status.css" />
     <script type="module" src="/assets/js/pages/status.js"></script>
   </head>
   <body>
-    <main class="status-page">
-      <section class="status-card" aria-labelledby="title">
-        <h1 id="title">منصة تحليل الذهب <span class="num">XAU/USD</span></h1>
-        <p class="subtitle">
-          الحالة العامة:
-          <span class="badge" data-overall data-state="pending" aria-live="polite">جارٍ الفحص…</span>
-        </p>
+    <div class="public-page">
+      <header class="public-top">
+        <a class="public-brand" href="/">
+          <span class="brand-mark" aria-hidden="true">Au</span>
+          <span data-i18n="app.name"></span>
+          <span class="public-symbol num">XAU/USD</span>
+        </a>
+        <button type="button" class="btn btn-ghost btn-sm" data-lang data-i18n="prefs.language"></button>
+      </header>
 
-        <ul class="checks" data-checks aria-label="حالة الخدمات"></ul>
+      <main class="public-main" id="main">
+        <section class="status-hero" data-overall-box data-state="pending" aria-labelledby="status-title">
+          <span class="status-hero-mark" aria-hidden="true"></span>
+          <div>
+            <h1 id="status-title" data-i18n="statuspage.title"></h1>
+            <p class="status-overall" data-overall aria-live="polite" data-i18n="statuspage.checking"></p>
+          </div>
+        </section>
 
-        <div class="status-footer">
-          <p>
-            الإصدار <span class="num" data-version>—</span> · آخر فحص
-            <span class="num" data-checked-at>—</span>
-          </p>
-          <button type="button" class="btn" data-refresh>إعادة الفحص</button>
-        </div>
+        <section class="card status-checks" aria-labelledby="checks-title">
+          <div class="card-header">
+            <h2 class="card-title" id="checks-title" data-i18n="statuspage.checks"></h2>
+            <button type="button" class="btn btn-secondary btn-sm" data-refresh data-i18n="statuspage.recheck"></button>
+          </div>
+          <ul class="checks" role="list" data-checks aria-busy="true"></ul>
+          <dl class="status-meta">
+            <div>
+              <dt data-i18n="statuspage.version"></dt>
+              <dd class="num" data-version>—</dd>
+            </div>
+            <div>
+              <dt data-i18n="statuspage.checked_at"></dt>
+              <dd data-checked-at>—</dd>
+            </div>
+          </dl>
+          <p class="muted text-xs" data-i18n="statuspage.note"></p>
+        </section>
 
-        <p class="disclaimer">
-          تنبيه: تداول الذهب بالرافعة المالية عالي المخاطر. المنصة أداة مساعدة لاتخاذ القرار ولا تضمن الربح.
-        </p>
-      </section>
-    </main>
+        <p class="public-disclaimer" data-i18n="app.disclaimer"></p>
+      </main>
+    </div>
   </body>
 </html>

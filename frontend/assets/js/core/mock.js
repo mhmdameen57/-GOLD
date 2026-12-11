@@ -6,6 +6,7 @@ import { TIMEFRAMES } from './config.js';
 import { bucketStart } from './candles.js';
 import * as account from './mock-account.js';
 import * as backtests from './mock-backtests.js';
+import { marketRoutes, mockDailyReport, mockReportArchive } from './mock-market.js';
 
 const SYMBOL = 'XAUUSD';
 const BASE_PRICE = 2650;
@@ -87,26 +88,6 @@ export function generateCandles(tf, { to, limit = 500 } = {}) {
     start -= tfSec;
   }
   return out.reverse();
-}
-
-/** Daily report (P6-T04) in the API's shape. */
-function mockReport(source) {
-  const price = round2(priceAt(Date.now() / 1000));
-  return {
-    day: new Date().toISOString().slice(0, 10),
-    created_at: new Date().toISOString(),
-    source,
-    text: [
-      `تقرير الذهب الصباحي — السعر ${price}`,
-      `H1: ترند صاعد · دعم ${round2(price - 12)} (3 لمسات) · مقاومة ${round2(price + 9)} (4 لمسات)`,
-      'H4: ترند عرضي · D1: ترند صاعد',
-      'أحداث اليوم المهمة: 15:30 USD Core PCE Price Index m/m',
-      'الاقتصاد الكلي: +0.18 (الدولار +0.31، العائد الحقيقي -0.12)',
-      'إشارات آخر 24 ساعة: 3 (معتمدة 1، مرفوضة 2).',
-      'للمساعدة في القرار فقط — ليست نصيحة مالية.',
-    ].join('\n'),
-    data: {},
-  };
 }
 
 /**
@@ -302,12 +283,19 @@ const routes = [
   ],
   ['GET', /^\/market\/status$/, async () => ok(await resolvedFixture('market-status'))],
   ['GET', /^\/market\/structure$/, ({ query }) => ok(mockStructure(query?.tf ?? 'H1'))],
-  ['GET', /^\/reports\/daily$/, () => ok({ items: [mockReport('template')] })],
+  [
+    'GET',
+    /^\/reports\/daily$/,
+    ({ query }) =>
+      ok({
+        items: mockReportArchive(priceAt, Math.min(Math.max(Number(query?.limit ?? 7), 1), 60)),
+      }),
+  ],
   [
     'POST',
     /^\/reports\/daily$/,
     () => {
-      const report = mockReport('ai');
+      const report = mockDailyReport(priceAt, 0, 'ai');
       broadcast('report.daily', 'system', report);
       return ok(report, 201);
     },
@@ -361,9 +349,13 @@ const routes = [
     'GET',
     /^\/executions$/,
     ({ query }) => {
+      // This session's executions, then the earlier ones; paged like the API.
       let items = [...state.executions.values()].reverse();
+      items.push(...account.executionLog(priceNow()));
       if (query?.signal_id) items = items.filter((e) => e.signal_id === query.signal_id);
-      return ok({ items, total: items.length });
+      const offset = Number(query?.offset ?? 0);
+      const limit = Number(query?.limit ?? 50);
+      return ok({ items: items.slice(offset, offset + limit), total: items.length });
     },
   ],
   [
@@ -479,6 +471,7 @@ routes.push(
   ...account.settingsRoutes(fixture),
   ...account.adminRoutes(),
   ['GET', /^\/performance$/, ({ query }) => account.performance(query?.from)],
+  ...marketRoutes({ generateCandles, priceNow }),
 );
 
 // End-to-end tests push events through the fake socket (mock mode only, localhost only).

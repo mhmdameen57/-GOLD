@@ -1,11 +1,14 @@
-// Admin (P4-T20): service heartbeats, data freshness, users (status and role), and which keys
-// and accounts are connected. The API enforces the admin role; the page only reflects a 403.
-import { api } from '../core/api.js';
+// Admin (P4-T20, redesign 2026-12): a system health board. Services and data sources as a status
+// grid (state, response time from /health, last heartbeat, note), AI usage against the monthly
+// budget with the per-feature breakdown and feature switches, the weekly learning report with its
+// suggestions, connections and keys, and users. The API enforces the admin role; the page only
+// reflects a 403.
+import { api, request } from '../core/api.js';
 import { errorText } from '../core/auth.js';
 import { boot } from '../core/boot.js';
-import { h } from '../core/dom.js';
-import { formatMoney } from '../core/format.js';
-import { t } from '../core/i18n.js';
+import { h, icon } from '../core/dom.js';
+import { formatDateTime, formatMoney, formatNumber } from '../core/format.js';
+import { hasKey, t } from '../core/i18n.js';
 import { store } from '../core/store.js';
 import { badge, bidiText, timeAgo } from '../core/ui.js';
 
@@ -14,38 +17,225 @@ const { toast } = await import('../components/app-toast.js');
 const { confirmDialog } = await import('../components/app-modal.js');
 
 const $ = (sel) => document.querySelector(sel);
-const services = $('[data-services]');
-const sources = $('[data-sources]');
 const users = $('[data-users]');
 const TONES = { up: 'success', down: 'danger', unknown: 'neutral' };
+let last = null; // the last overview that loaded
+let health = null; // GET /health: response time and error per dependency
 
-services.columns = [
-  { key: 'name', labelKey: 'admin.services', render: (s) => t(`admin.svc_${s.name}`) },
-  {
-    key: 'status',
-    labelKey: 'signals.col_status',
-    render: (s) =>
+const label = (prefix, name) => (hasKey(`${prefix}${name}`) ? t(`${prefix}${name}`) : name);
+
+// --- Services and data sources ------------------------------------------------------------------
+
+function fact(key, value) {
+  return h('div', {}, h('dt', {}, t(key)), h('dd', {}, value));
+}
+
+function serviceCell(s) {
+  const probe = health?.checks?.[s.name];
+  const note =
+    probe?.error ??
+    (s.note ? (hasKey(`admin.note_${s.note}`) ? t(`admin.note_${s.note}`) : s.note) : null);
+  return h(
+    'li',
+    { class: 'health-cell', dataset: { service: s.name, state: s.status } },
+    h(
+      'div',
+      { class: 'health-top' },
+      h('h3', { class: 'health-name' }, label('admin.svc_', s.name)),
+      badge(TONES[s.status] ?? 'neutral', t(`admin.${s.status}`)),
+    ),
+    h(
+      'dl',
+      { class: 'health-facts' },
+      fact('admin.last_seen', timeAgo(s.last_seen)),
+      probe
+        ? fact(
+            'admin.latency',
+            h('span', { class: 'num' }, `${formatNumber(probe.latency_ms, { digits: 1 })} ms`),
+          )
+        : null,
+    ),
+    note ? h('p', { class: 'health-note' }, icon('info'), h('span', {}, note)) : null,
+  );
+}
+
+function sourceRow(s) {
+  return h(
+    'li',
+    { class: 'source-row', dataset: { source: s.name, state: s.last_update ? 'ok' : 'none' } },
+    h('span', { class: 'source-name' }, label('admin.ds_', s.name)),
+    s.last_update
+      ? h(
+          'span',
+          { class: 'source-age' },
+          timeAgo(s.last_update),
+          h('span', { class: 'muted text-xs' }, formatDateTime(s.last_update)),
+        )
+      : badge('warning', t('admin.no_data')),
+  );
+}
+
+function renderHealth(data) {
+  const up = data.services.filter((s) => s.status === 'up').length;
+  const total = data.services.length;
+  const servicesTile = $('[data-tile="services"]');
+  servicesTile.setAttribute('value', `${up}/${total}`);
+  servicesTile.setAttribute(
+    'hint',
+    up === total ? t('admin.all_up') : t('admin.some_down', { n: total - up }),
+  );
+  $('[data-services-summary]').replaceChildren(
+    badge(up === total ? 'success' : 'danger', t('admin.up_of', { up, total })),
+  );
+  const grid = $('[data-services]');
+  grid.replaceChildren(...data.services.map(serviceCell));
+  grid.removeAttribute('aria-busy');
+  const list = $('[data-sources]');
+  list.replaceChildren(...data.data_sources.map(sourceRow));
+  list.removeAttribute('aria-busy');
+}
+
+// --- AI usage ----------------------------------------------------------------------------------
+
+function renderAi(ai = {}) {
+  const box = $('[data-ai]');
+  box.removeAttribute('aria-busy');
+  $('[data-ai-provider]').replaceChildren(
+    ai.configured
+      ? badge('success', ai.provider ?? t('admin.set'))
+      : badge('neutral', t('admin.ai_not_configured')),
+  );
+  const tile = $('[data-tile="ai"]');
+  const features = Object.entries(ai.by_feature ?? {});
+  const calls = features.reduce((n, [, f]) => n + f.calls, 0);
+  tile.setAttribute('value', formatMoney(ai.monthly_cost ?? 0));
+  tile.setAttribute(
+    'hint',
+    ai.configured
+      ? t('admin.ai_hint', { budget: formatMoney(ai.budget ?? 0), calls })
+      : t('admin.ai_off'),
+  );
+
+  const cost = ai.monthly_cost ?? 0;
+  const budget = ai.budget ?? 0;
+  const ratio = budget > 0 ? cost / budget : 0;
+  const fill = h('div', { class: 'meter-fill' });
+  const meter = h(
+    'div',
+    {
+      class: 'meter',
+      dataset: ratio >= 1 ? { level: 'danger' } : ratio >= 0.8 ? { level: 'warning' } : {},
+    },
+    h(
+      'div',
+      { class: 'meter-head' },
+      h('span', {}, ...bidiText(t('admin.ai_month', { month: ai.month ?? '' }))),
       h(
         'span',
-        { class: 'stack-sm' },
-        badge(TONES[s.status] ?? 'neutral', t(`admin.${s.status}`)),
-        s.note === 'no_token'
-          ? h('span', { class: 'muted text-xs' }, t('admin.note_no_token'))
-          : null,
+        { class: 'num' },
+        budget > 0 ? `${formatMoney(cost)} / ${formatMoney(budget)}` : formatMoney(cost),
       ),
-  },
-  { key: 'last_seen', labelKey: 'admin.last_seen', render: (s) => timeAgo(s.last_seen) },
-];
+    ),
+    h(
+      'div',
+      {
+        class: 'meter-track',
+        role: 'meter',
+        'aria-label': t('admin.ai_budget_used'),
+        'aria-valuemin': '0',
+        'aria-valuemax': String(budget),
+        'aria-valuenow': String(cost),
+        'aria-valuetext':
+          budget > 0 ? `${formatMoney(cost)} / ${formatMoney(budget)}` : formatMoney(cost),
+        style: { '--value': String(Math.min(1, ratio)) },
+      },
+      fill,
+    ),
+    h(
+      'p',
+      { class: 'meter-foot' },
+      budget > 0
+        ? t('admin.ai_budget_left', {
+            pct: formatNumber(ratio * 100, { digits: 0 }),
+            left: formatMoney(Math.max(0, budget - cost)),
+          })
+        : t('admin.ai_no_budget'),
+      ai.calls_today !== undefined ? ` · ${t('admin.ai_calls_today', { n: ai.calls_today })}` : '',
+    ),
+  );
 
-sources.columns = [
-  { key: 'name', labelKey: 'admin.data', render: (s) => t(`admin.ds_${s.name}`) },
-  {
-    key: 'last_update',
-    labelKey: 'admin.last_update',
-    render: (s) =>
-      s.last_update ? timeAgo(s.last_update) : h('span', { class: 'muted' }, t('common.never')),
-  },
-];
+  const table = features.length
+    ? h(
+        'div',
+        { class: 'table-scroll ai-table' },
+        h(
+          'table',
+          { class: 'table' },
+          h('caption', { class: 'visually-hidden' }, t('admin.ai_by_feature')),
+          h(
+            'thead',
+            {},
+            h(
+              'tr',
+              {},
+              h('th', { scope: 'col' }, t('admin.ai_feature')),
+              h('th', { scope: 'col', 'data-align': 'end' }, t('admin.ai_calls')),
+              h('th', { scope: 'col', 'data-align': 'end' }, t('admin.ai_failed')),
+              h('th', { scope: 'col', 'data-align': 'end' }, t('admin.ai_cost')),
+            ),
+          ),
+          h(
+            'tbody',
+            {},
+            features
+              .sort((a, b) => b[1].cost - a[1].cost)
+              .map(([name, f]) =>
+                h(
+                  'tr',
+                  { dataset: { feature: name } },
+                  h('th', { scope: 'row' }, label('admin.feat_', name)),
+                  h('td', { 'data-align': 'end', class: 'num' }, String(f.calls)),
+                  h(
+                    'td',
+                    { 'data-align': 'end', class: `num${f.failed ? ' text-sell' : ''}` },
+                    String(f.failed),
+                  ),
+                  h('td', { 'data-align': 'end', class: 'num' }, formatMoney(f.cost)),
+                ),
+              ),
+          ),
+        ),
+      )
+    : h('p', { class: 'muted text-sm' }, t('admin.ai_no_calls'));
+
+  const flags = Object.entries(ai.features ?? {});
+  box.replaceChildren(
+    meter,
+    h('div', {}, h('h3', { class: 'group-title' }, t('admin.ai_by_feature')), table),
+    flags.length
+      ? h(
+          'div',
+          {},
+          h('h3', { class: 'group-title' }, t('admin.ai_flags')),
+          h(
+            'ul',
+            { class: 'flag-list', role: 'list' },
+            flags.map(([name, on]) =>
+              h(
+                'li',
+                { dataset: { flag: name } },
+                h('span', {}, label('admin.feat_', name)),
+                badge(on ? 'success' : 'neutral', t(on ? 'admin.flag_on' : 'admin.flag_off')),
+              ),
+            ),
+          ),
+          h('p', { class: 'muted text-xs' }, t('admin.ai_flags_note')),
+        )
+      : '',
+  );
+}
+
+// --- Users ---------------------------------------------------------------------------------------
 
 function userActions(u) {
   const me = store.get('user');
@@ -88,7 +278,11 @@ users.columns = [
   {
     key: 'two_factor_enabled',
     labelKey: 'admin.u_2fa',
-    render: (u) => t(u.two_factor_enabled ? 'common.yes' : 'common.no'),
+    render: (u) =>
+      badge(
+        u.two_factor_enabled ? 'success' : 'warning',
+        t(u.two_factor_enabled ? 'common.yes' : 'common.no'),
+      ),
   },
   { key: 'last_login_at', labelKey: 'admin.u_last_login', render: (u) => timeAgo(u.last_login_at) },
   {
@@ -132,6 +326,19 @@ async function changeRole(u, opener) {
   }
 }
 
+function renderUsers(list) {
+  users.rows = list;
+  const admins = list.filter((u) => u.role === 'admin').length;
+  const active = list.filter((u) => u.is_active).length;
+  $('[data-users-count]').textContent = t('admin.users_count', {
+    n: list.length,
+    admins,
+    active,
+  });
+  $('[data-tile="users"]').setAttribute('value', String(list.length));
+  $('[data-tile="users"]').setAttribute('hint', t('admin.users_hint', { admins, active }));
+}
+
 // --- Connections and keys (read-only: the values stay in backend/.env) ------------------------
 
 const setBadge = (on) => badge(on ? 'success' : 'neutral', t(on ? 'admin.set' : 'admin.not_set'));
@@ -155,8 +362,9 @@ const ltr = (text) => h('span', { dir: 'ltr' }, text);
 
 function renderIntegrations(integ) {
   const box = $('[data-integrations]');
+  box.removeAttribute('aria-busy');
   if (!integ) {
-    box.replaceChildren();
+    box.replaceChildren(h('p', { class: 'muted text-sm' }, t('admin.none')));
     return;
   }
   const { ai, mt5, keys } = integ;
@@ -189,7 +397,10 @@ function renderIntegrations(integ) {
         'admin.i_type',
         badge(acc.demo ? 'neutral' : 'danger', t(acc.demo ? 'settings.demo' : 'settings.live')),
       ],
-      acc && ['admin.i_balance', `${formatMoney(acc.balance)} ${acc.currency}`],
+      acc && [
+        'admin.i_balance',
+        h('span', { class: 'num' }, `${formatMoney(acc.balance)} ${acc.currency}`),
+      ],
       acc && ['admin.i_leverage', ltr(`1:${acc.leverage}`)],
       acc && [
         'admin.i_trading',
@@ -218,14 +429,25 @@ function renderIntegrations(integ) {
 // --- Weekly learning report (app.ai.learning) ---------------------------------------------------
 
 function renderLearning(report) {
-  const box = $('[data-learning]');
+  const list = $('[data-learning-suggestions]');
+  const text = $('[data-learning]');
   const at = $('[data-learning-at]');
+  const full = $('.learning-full');
   if (!report) {
-    box.textContent = t('admin.learning_empty');
+    list.replaceChildren(h('li', { class: 'muted' }, t('admin.learning_empty')));
+    text.textContent = '';
+    full.hidden = true;
     at.textContent = '';
     return;
   }
-  box.replaceChildren(...bidiText(report.text));
+  const suggestions = report.suggestions ?? [];
+  list.replaceChildren(
+    ...(suggestions.length
+      ? suggestions.map((s) => h('li', { dir: 'auto' }, ...bidiText(s)))
+      : [h('li', { class: 'muted' }, t('admin.learning_no_suggestions'))]),
+  );
+  full.hidden = !report.text;
+  text.replaceChildren(...bidiText(report.text));
   // t() interpolates strings: pass the label, not the <time> element ("[object HTMLTimeElement]").
   at.textContent = t('admin.learning_at', { when: timeAgo(report.generated_at).textContent });
 }
@@ -233,6 +455,7 @@ function renderLearning(report) {
 $('[data-learning-run]').addEventListener('click', async (e) => {
   const button = e.currentTarget;
   button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
   try {
     renderLearning(await api.post('/admin/learning-report', {}));
     toast(t('admin.learning_done'), { type: 'success' });
@@ -240,43 +463,111 @@ $('[data-learning-run]').addEventListener('click', async (e) => {
     toast(errorText(err), { type: 'error' });
   } finally {
     button.disabled = false;
+    button.removeAttribute('aria-busy');
   }
 });
 
-async function load() {
-  for (const table of [services, sources, users]) table.state = 'loading';
-  try {
-    const data = await api.get('/admin/overview');
-    services.rows = data.services;
-    sources.rows = data.data_sources;
-    users.rows = data.users;
-    renderIntegrations(data.integrations);
-    renderLearning(data.learning);
-    $('[data-tile="signals"]').setAttribute('value', String(data.signals_24h ?? 0));
-    $('[data-tile="users"]').setAttribute('value', String(data.users.length));
-    const ai = data.ai ?? {};
-    const tile = $('[data-tile="ai"]');
-    tile.setAttribute('value', formatMoney(ai.monthly_cost ?? 0));
-    const calls = Object.values(ai.by_feature ?? {}).reduce((n, f) => n + f.calls, 0);
-    tile.setAttribute(
-      'hint',
-      ai.configured
-        ? t('admin.ai_hint', { budget: formatMoney(ai.budget ?? 0), calls })
-        : t('admin.ai_off'),
+// --- Load ----------------------------------------------------------------------------------------
+
+function render(data) {
+  renderHealth(data);
+  renderUsers(data.users);
+  renderAi(data.ai);
+  renderIntegrations(data.integrations);
+  renderLearning(data.learning);
+  $('[data-tile="signals"]').setAttribute('value', String(data.signals_24h ?? 0));
+  $('[data-generated-at]').replaceChildren(t('admin.updated'), ' ', timeAgo(data.generated_at));
+}
+
+function showStale(err) {
+  const banner = $('[data-stale]');
+  banner.replaceChildren(
+    h(
+      'span',
+      {},
+      t('admin.stale', { when: timeAgo(last.generated_at).textContent }),
+      ' — ',
+      errorText(err),
+    ),
+    h(
+      'button',
+      { type: 'button', class: 'btn btn-secondary btn-sm', onClick: load },
+      t('common.retry'),
+    ),
+  );
+  banner.hidden = false;
+}
+
+function showError(err) {
+  for (const sel of ['[data-services]', '[data-sources]', '[data-ai]', '[data-integrations]']) {
+    const box = $(sel);
+    box.removeAttribute('aria-busy');
+    box.replaceChildren(
+      h(
+        sel === '[data-services]' || sel === '[data-sources]' ? 'li' : 'div',
+        { class: 'empty-state' },
+        h('p', {}, errorText(err)),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: load },
+          t('common.retry'),
+        ),
+      ),
     );
+  }
+  users.state = 'error';
+}
+
+function skeletons() {
+  const cells = (n, cls) =>
+    Array.from({ length: n }, () => h('li', { class: cls }, h('span', { class: 'skeleton' })));
+  $('[data-services]').replaceChildren(...cells(6, 'health-cell is-loading'));
+  $('[data-sources]').replaceChildren(...cells(5, 'source-row is-loading'));
+  users.state = 'loading';
+}
+
+async function loadHealth() {
+  try {
+    const res = await request('/health', { timeoutMs: 8000, acceptStatuses: [503], raw: true });
+    health = res.data;
+  } catch {
+    health = null; // the board still shows the heartbeats; only the response times are missing
+  }
+}
+
+let loading = false;
+async function load() {
+  if (loading) return;
+  loading = true;
+  const button = $('[data-refresh]');
+  button.disabled = true;
+  try {
+    const [data] = await Promise.all([api.get('/admin/overview'), loadHealth()]);
+    last = data;
+    $('[data-stale]').hidden = true;
+    render(data);
   } catch (err) {
     if (err.status === 403) {
       $('[data-content]').hidden = true;
+      $('[data-refresh]').hidden = true;
       const banner = $('[data-forbidden]');
       banner.textContent = t('admin.forbidden');
       banner.hidden = false;
       return;
     }
-    for (const table of [services, sources, users]) table.state = 'error';
+    if (last) showStale(err);
+    else showError(err);
+  } finally {
+    loading = false;
+    button.disabled = false;
   }
 }
 
-for (const table of [services, sources, users]) table.addEventListener('retry', load);
+users.addEventListener('retry', load);
 $('[data-refresh]').addEventListener('click', load);
+document.addEventListener('languagechange', () => last && render(last));
+skeletons();
 await load();
+// The alerts bell links to #admin-learning: the card exists only now that the data is in.
+if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
 setInterval(load, 30000);

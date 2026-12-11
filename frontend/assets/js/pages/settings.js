@@ -1,5 +1,8 @@
-// Settings (P4-T19). Each section saves on its own with a toast. Risk is validated here AND by
-// the API (0.1–2%, cap enforced server-side too); only an admin may change engine settings.
+// Settings (P4-T19, redesign 2026-12): one section at a time. A vertical tab list on the
+// inline-start side (a horizontal scroller on phones), the selected section beside it, the
+// section in the URL hash, and a save bar that appears only when a section has unsaved changes.
+// Risk is validated here AND by the API (0.1–2%, cap enforced server-side too); only an admin may
+// change engine settings.
 import { api } from '../core/api.js';
 import { errorText } from '../core/auth.js';
 import { boot } from '../core/boot.js';
@@ -17,7 +20,7 @@ import { getLanguage, hasKey, setLanguage, t } from '../core/i18n.js';
 import { describeLock, levelsProblem, lockStep } from '../core/profit-lock.js';
 import { store } from '../core/store.js';
 import { setTheme } from '../core/theme.js';
-import { badge, strategyName } from '../core/ui.js';
+import { badge, bidiText, strategyName } from '../core/ui.js';
 
 await boot();
 const { toast } = await import('../components/app-toast.js');
@@ -62,6 +65,181 @@ const TIMEZONES = [
   'America/New_York',
 ];
 
+// --- Sections: tabs, hash, keyboard ------------------------------------------------------------
+
+const SECTIONS = [
+  'risk',
+  'profit-lock',
+  'strategies',
+  'execution',
+  'engine',
+  'notifications',
+  'security',
+  'prefs',
+];
+// Older links (#hours, #profit_lock …) still land on the right section.
+const ALIASES = {
+  hours: 'risk',
+  profit_lock: 'profit-lock',
+  account: 'security',
+  display: 'prefs',
+};
+const tablist = $('[role="tablist"]');
+const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+const shown = new Set(); // sections opened at least once (lazy loads)
+const onFirstShow = { strategies: () => loadAllEligibility() };
+
+function sectionFromHash() {
+  const name = decodeURIComponent(location.hash.slice(1));
+  const section = ALIASES[name] ?? name;
+  return SECTIONS.includes(section) ? section : SECTIONS[0];
+}
+
+function selectSection(name, { focus = false } = {}) {
+  for (const tab of tabs) {
+    const on = tab.dataset.tab === name;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !on;
+    if (on) {
+      if (focus) tab.focus();
+      tab.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+  }
+  if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+  // Keep the top of the section in view when switching from far down a long one.
+  const layout = $('.settings-layout');
+  if (layout.getBoundingClientRect().top < 0) layout.scrollIntoView({ block: 'start' });
+  if (!shown.has(name)) {
+    shown.add(name);
+    onFirstShow[name]?.();
+  }
+}
+
+tablist.addEventListener('click', (e) => {
+  const tab = e.target.closest('[role="tab"]');
+  if (tab) selectSection(tab.dataset.tab);
+});
+
+tablist.addEventListener('keydown', (e) => {
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const rtl = document.documentElement.dir === 'rtl';
+  const step = {
+    ArrowDown: 1,
+    ArrowUp: -1,
+    ArrowRight: rtl ? -1 : 1,
+    ArrowLeft: rtl ? 1 : -1,
+  }[e.key];
+  let next = null;
+  if (step) next = (i + step + tabs.length) % tabs.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = tabs.length - 1;
+  if (next === null) return;
+  e.preventDefault();
+  selectSection(tabs[next].dataset.tab, { focus: true });
+});
+
+addEventListener('hashchange', () => selectSection(sectionFromHash()));
+
+// Phones and tablets: the list becomes a horizontal scroller.
+const narrow = matchMedia('(width <= 1024px)');
+const setOrientation = () =>
+  tablist.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+narrow.addEventListener('change', setOrientation);
+setOrientation();
+
+/** The short line under each tab label: the current value of that section. */
+function setMeta(name, text) {
+  const el = tablist.querySelector(`[data-meta="${name}"]`);
+  if (el) el.replaceChildren(...bidiText(text ?? ''));
+}
+
+function renderMeta() {
+  if (!settings) return;
+  setMeta(
+    'risk',
+    t('settings.meta_risk', {
+      risk: formatNumber(settings.risk_percent),
+      sessions: settings.allowed_sessions.length,
+    }),
+  );
+  const lock = settings.profit_lock_mode;
+  setMeta(
+    'profit-lock',
+    lock === 'pips'
+      ? t('settings.meta_lock_pips', { pips: formatNumber(settings.profit_lock_trigger_pips) })
+      : t(`settings.meta_lock_${lock}`),
+  );
+  setMeta('execution', t(`settings.mode_${settings.execution_mode}`));
+  setMeta('prefs', `${getLanguage() === 'en' ? 'English' : 'العربية'} · ${settings.timezone}`);
+  const user = store.get('user');
+  setMeta(
+    'security',
+    t(user?.two_factor_enabled ? 'settings.meta_2fa_on' : 'settings.meta_2fa_off'),
+  );
+}
+
+// --- Unsaved changes: each form compares itself with its last loaded state ---------------------
+
+const cleanState = new WeakMap();
+
+function formState(form) {
+  return JSON.stringify(
+    [...form.elements]
+      .filter((el) => el.name && el.type !== 'submit' && el.type !== 'button')
+      .map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)),
+  );
+}
+
+function refreshDirty(form) {
+  const dirty = cleanState.has(form) && cleanState.get(form) !== formState(form);
+  form.toggleAttribute('data-dirty', dirty);
+  const bar = form.querySelector(':scope > [data-save-bar]');
+  if (bar) bar.hidden = !dirty;
+  const panel = form.closest('[role="tabpanel"]');
+  const dot = panel && document.querySelector(`[aria-controls="${panel.id}"] [data-dirty-dot]`);
+  if (dot) dot.hidden = !panel.querySelector('form[data-dirty]');
+}
+
+function markClean(form) {
+  cleanState.set(form, formState(form));
+  refreshDirty(form);
+}
+
+/** Track a form's changes; "Discard" puts back the last loaded values. */
+function trackChanges(form, discard) {
+  const update = () => refreshDirty(form);
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  form.querySelector(':scope > [data-save-bar] [data-discard]')?.addEventListener('click', () => {
+    for (const box of form.querySelectorAll('[data-error], .field-error')) box.hidden = true;
+    for (const input of form.querySelectorAll('[aria-invalid="true"]')) setFieldError(input, null);
+    discard();
+  });
+}
+
+addEventListener('beforeunload', (e) => {
+  if (document.querySelector('form[data-dirty]')) e.preventDefault();
+});
+
+/** A save bar for forms built in JS (strategies). */
+function saveBar() {
+  return h(
+    'div',
+    { class: 'save-bar', 'data-save-bar': '', hidden: true },
+    h('p', { class: 'save-bar-text' }, t('settings.unsaved')),
+    h(
+      'button',
+      { type: 'button', class: 'btn btn-ghost btn-sm', 'data-discard': '' },
+      t('settings.discard'),
+    ),
+    h('button', { type: 'submit', class: 'btn btn-sm' }, t('common.save')),
+  );
+}
+
+// --- Helpers ------------------------------------------------------------------------------------
+
 /** Validate numeric inputs against their min/max; returns the parsed values or null. */
 function readNumbers(form, fields) {
   const values = {};
@@ -87,6 +265,7 @@ async function save(form, body, { successKey = 'common.saved' } = {}) {
     try {
       settings = await api.put('/settings', body);
       toast(t(successKey), { type: 'success' });
+      renderMeta();
       return true;
     } catch (err) {
       const field = err.details?.fields?.[0]?.loc?.at(-1);
@@ -102,12 +281,16 @@ async function save(form, body, { successKey = 'common.saved' } = {}) {
   });
 }
 
-// --- Risk ----------------------------------------------------------------------------------
+const locked = () => !settings?.can_edit_risk;
+
+// --- Trading & risk (limits + trading hours, one save) ------------------------------------------
+
+// Session hours are fixed in UTC (app.signals.engine); shown in the user's display zone.
+const SESSION_HOURS = { asia: [21, 7], london: [7, 12], new_york: [12, 21] };
 
 function renderRisk() {
-  const box = $('[data-risk-fields]');
-  const locked = !settings.can_edit_risk;
-  box.replaceChildren(
+  const form = $('[data-risk-form]');
+  $('[data-risk-fields]').replaceChildren(
     ...RISK_FIELDS.map((f) => {
       const id = `s-${f.name}`;
       const hint =
@@ -128,7 +311,7 @@ function renderRisk() {
           step: f.step,
           inputmode: 'decimal',
           value: String(settings[f.name]),
-          disabled: locked,
+          disabled: locked(),
           'aria-describedby': [hint ? `${id}-hint` : null, `${id}-error`].filter(Boolean).join(' '),
         }),
         hint ? h('p', { class: 'field-hint', id: `${id}-hint` }, hint) : null,
@@ -136,15 +319,34 @@ function renderRisk() {
       );
     }),
   );
-  const lockedBanner = $('[data-locked]');
-  lockedBanner.hidden = !locked;
-  lockedBanner.textContent = locked ? t('settings.risk_admin_only') : '';
-  $('[data-risk-form] [type="submit"]').disabled = locked;
+  const hint = $('#hours-hint');
+  hint.removeAttribute('data-i18n'); // the text carries the zone, not the static key
+  hint.textContent = t('settings.hours_hint', { zone: getFormatTimeZone() });
+  for (const [name, [from, to]] of Object.entries(SESSION_HOURS)) {
+    const label = form.querySelector(`[value="${name}"] + span`);
+    label.removeAttribute('data-i18n');
+    label.textContent = t(`settings.session_${name}`, {
+      from: formatUtcHour(from),
+      to: formatUtcHour(to),
+    });
+  }
+  for (const box of form.elements.sessions) {
+    box.checked = settings.allowed_sessions.includes(box.value);
+    box.disabled = locked();
+  }
+  const banner = $('[data-locked]');
+  banner.hidden = !locked();
+  banner.textContent = locked() ? t('settings.risk_admin_only') : '';
+  form.removeAttribute('aria-busy');
+  markClean(form);
 }
+
+trackChanges($('[data-risk-form]'), renderRisk);
 
 $('[data-risk-form]').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.currentTarget;
+  setFormError(form.querySelector('[data-error]'), null);
   const values = readNumbers(
     form,
     RISK_FIELDS.map((f) =>
@@ -152,10 +354,16 @@ $('[data-risk-form]').addEventListener('submit', async (e) => {
     ),
   );
   if (!values) return;
-  await save(form, values);
+  const chosen = [...form.elements.sessions].filter((b) => b.checked).map((b) => b.value);
+  if (!chosen.length) {
+    setFormError(form.querySelector('[data-error]'), t('settings.hours_required'));
+    form.elements.sessions[0].focus();
+    return;
+  }
+  if (await save(form, { ...values, allowed_sessions: chosen })) renderRisk();
 });
 
-// --- Profit lock ---------------------------------------------------------------------------
+// --- Profit lock -------------------------------------------------------------------------------
 
 const LOCK_FIELDS = [
   { name: 'profit_lock_trigger_pips', min: 1, max: 10000 },
@@ -193,8 +401,9 @@ function lockSummary(form) {
 function updateLock() {
   const form = $('[data-lock-form]');
   const pips = form.elements.profit_lock_mode.value === 'pips';
-  const editable = settings.can_edit_risk && pips;
+  const editable = !locked() && pips;
   const level2 = form.elements.lock2_on.checked;
+  form.querySelector('[data-lock-pips]').toggleAttribute('data-inactive', !pips);
   for (const f of [...LOCK_FIELDS, ...LOCK2_FIELDS]) {
     const input = form.elements[f.name];
     input.disabled = !editable || (LOCK2_FIELDS.includes(f) && !level2);
@@ -220,7 +429,7 @@ function renderLock() {
   const form = $('[data-lock-form]');
   for (const radio of form.elements.profit_lock_mode) {
     radio.checked = radio.value === settings.profit_lock_mode;
-    radio.disabled = !settings.can_edit_risk;
+    radio.disabled = locked();
   }
   form.elements.profit_lock_trigger_pips.value = String(settings.profit_lock_trigger_pips);
   form.elements.profit_lock_pips.value = String(settings.profit_lock_pips);
@@ -233,12 +442,13 @@ function renderLock() {
   );
   form.elements.profit_lock2_pips.value = String(level2 ? settings.profit_lock2_pips : t1);
   form.elements.profit_lock_trail.checked = settings.profit_lock_trail;
-  form.querySelector('[type="submit"]').disabled = !settings.can_edit_risk;
   updateLock();
+  markClean(form);
 }
 
 $('[data-lock-form]').addEventListener('input', updateLock);
 $('[data-lock-form]').addEventListener('change', updateLock);
+trackChanges($('[data-lock-form]'), renderLock);
 $('[data-lock-form]').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.currentTarget;
@@ -267,51 +477,235 @@ async function loadOwnLocks() {
   if (settings) updateLock();
 }
 
-// --- Trading hours -------------------------------------------------------------------------
+// --- Strategies: a list, the selected strategy beside it, its auto-execution checklist ----------
 
-// Session hours are fixed in UTC (app.signals.engine); shown in the user's display zone.
-const SESSION_HOURS = { asia: [21, 7], london: [7, 12], new_york: [12, 21] };
-
-function renderHours() {
-  const form = $('[data-hours-form]');
-  const hint = $('#hours-hint');
-  hint.removeAttribute('data-i18n'); // the text carries the zone, not the static key
-  hint.textContent = t('settings.hours_hint', { zone: getFormatTimeZone() });
-  for (const [name, [from, to]] of Object.entries(SESSION_HOURS)) {
-    const label = form.querySelector(`[value="${name}"] + span`);
-    label.removeAttribute('data-i18n');
-    label.textContent = t(`settings.session_${name}`, {
-      from: formatUtcHour(from),
-      to: formatUtcHour(to),
-    });
-  }
-  for (const box of form.elements.sessions) {
-    box.checked = settings.allowed_sessions.includes(box.value);
-    box.disabled = !settings.can_edit_risk;
-  }
-  form.querySelector('[type="submit"]').disabled = !settings.can_edit_risk;
-}
-
-$('[data-hours-form]').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const form = e.currentTarget;
-  const chosen = [...form.elements.sessions].filter((b) => b.checked).map((b) => b.value);
-  if (!chosen.length) {
-    setFormError(form.querySelector('[data-error]'), t('settings.hours_required'));
-    form.elements.sessions[0].focus();
-    return;
-  }
-  await save(form, { allowed_sessions: chosen });
-});
-
-// --- Strategies ----------------------------------------------------------------------------
+let configs = null; // GET /strategy-configs
+let selectedStrategy = null;
+const eligibility = new Map(); // name → GET /strategy-configs/{name}/eligibility | 'error'
+const strategyViews = new Map(); // name → { form, pick, eligBox, autoExec, autoHint }
 
 function paramLabel(key) {
   return hasKey(`param.${key}`) ? t(`param.${key}`) : key;
 }
 
+function reasonText(reason) {
+  return hasKey(`disabled_reason.${reason}`) ? t(`disabled_reason.${reason}`) : reason;
+}
+
+/** One line under the strategy name in the list: on/off, auto, eligibility. */
+function pickStatus(config) {
+  const e = eligibility.get(config.name);
+  const parts = [config.enabled ? t('settings.s_enabled') : reasonText(config.disabled_reason)];
+  if (config.execution_enabled) parts.push(t('settings.s_auto_on'));
+  if (e && e !== 'error') {
+    parts.push(t(e.eligible ? 'settings.elig_yes_short' : 'settings.elig_no_short'));
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+
+function renderPick(config) {
+  const view = strategyViews.get(config.name);
+  const tone = !config.enabled ? 'off' : config.execution_enabled ? 'auto' : 'on';
+  view.pick.dataset.tone = tone;
+  view.pick.querySelector('[data-pick-status]').textContent = pickStatus(config);
+}
+
+function selectStrategy(name, { focus = false } = {}) {
+  selectedStrategy = name;
+  for (const [key, view] of strategyViews) {
+    const on = key === name;
+    view.form.hidden = !on;
+    if (on) view.pick.setAttribute('aria-current', 'true');
+    else view.pick.removeAttribute('aria-current');
+  }
+  if (focus) strategyViews.get(name)?.form.querySelector('h3')?.focus();
+}
+
+const fmt = (v, digits = 2) => (v === null || v === undefined ? '—' : formatNumber(v, { digits }));
+
+/** A gate check as a small pass/fail chip: "PF 1.18 (> 1.3)". */
+function checkChip(ok, text) {
+  return h(
+    'li',
+    { class: 'check-chip', dataset: { ok: String(ok) } },
+    icon(ok ? 'check' : 'close'),
+    h('span', { class: 'visually-hidden' }, t(ok ? 'settings.elig_met' : 'settings.elig_unmet')),
+    ...bidiText(text),
+  );
+}
+
+function provenDetail(value) {
+  const out = [];
+  const run = value?.backtest;
+  if (!run) out.push(h('p', { class: 'elig-detail' }, t('settings.elig_no_backtest')));
+  else {
+    const c = run.gate?.checks;
+    out.push(
+      h(
+        'div',
+        { class: 'elig-detail elig-backtest' },
+        h(
+          'a',
+          { href: `/backtest.html?run=${encodeURIComponent(run.run_id)}` },
+          t('settings.elig_backtest'),
+        ),
+        c
+          ? h(
+              'ul',
+              { class: 'check-chips', role: 'list' },
+              checkChip(
+                c.profit_factor.ok,
+                t('settings.elig_pf', {
+                  value: fmt(c.profit_factor.value),
+                  min: c.profit_factor.min,
+                }),
+              ),
+              checkChip(
+                c.max_drawdown_pct.ok,
+                t('settings.elig_dd', {
+                  value: fmt(c.max_drawdown_pct.value, 1),
+                  max: c.max_drawdown_pct.max,
+                }),
+              ),
+              checkChip(
+                c.trades.ok,
+                t('settings.elig_trades', { value: c.trades.value, min: c.trades.min }),
+              ),
+            )
+          : null,
+      ),
+    );
+  }
+  const rec = value?.track_record;
+  if (rec) {
+    out.push(
+      h(
+        'p',
+        { class: 'elig-detail' },
+        ...bidiText(
+          t('settings.elig_record', {
+            trades: rec.trades ?? 0,
+            needed: rec.needed ?? 100,
+            pf: fmt(rec.profit_factor),
+            dd: fmt(rec.max_drawdown_pct, 1),
+          }),
+        ),
+      ),
+    );
+  }
+  return out;
+}
+
+function criterionItem(c) {
+  const detail =
+    c.key === 'proven'
+      ? provenDetail(c.value)
+      : c.key === 'not_disabled' && c.value
+        ? [h('p', { class: 'elig-detail' }, reasonText(c.value))]
+        : [];
+  return h(
+    'li',
+    { class: 'elig-item', dataset: { ok: String(c.ok), key: c.key } },
+    h('span', { class: 'elig-mark' }, icon(c.ok ? 'check' : 'close')),
+    h(
+      'div',
+      { class: 'elig-body' },
+      h(
+        'p',
+        { class: 'elig-label' },
+        h(
+          'span',
+          { class: 'visually-hidden' },
+          `${t(c.ok ? 'settings.elig_met' : 'settings.elig_unmet')}: `,
+        ),
+        c.ok
+          ? t(`settings.elig_ok_${c.key}`)
+          : hasKey(`eligibility.${c.key}`)
+            ? t(`eligibility.${c.key}`)
+            : c.key,
+      ),
+      ...detail,
+    ),
+  );
+}
+
+function renderEligibility(name) {
+  const view = strategyViews.get(name);
+  const config = configs.find((c) => c.name === name);
+  if (!view || !config) return;
+  const e = eligibility.get(name);
+  const box = view.eligBox;
+  const admin = !locked();
+  if (e === undefined) {
+    box.setAttribute('aria-busy', 'true');
+    box.replaceChildren(
+      h('p', { class: 'muted text-sm' }, t('common.loading')),
+      h('span', { class: 'skeleton elig-skeleton' }),
+    );
+  } else if (e === 'error') {
+    box.removeAttribute('aria-busy');
+    box.replaceChildren(
+      h(
+        'p',
+        { class: 'row text-sm' },
+        h('span', { class: 'muted' }, t('settings.elig_error')),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            onClick: () => loadEligibility(name),
+          },
+          t('common.retry'),
+        ),
+      ),
+    );
+  } else {
+    box.removeAttribute('aria-busy');
+    const tone = e.eligible ? (e.demo_only ? 'info' : 'success') : 'warning';
+    const key = e.eligible
+      ? e.demo_only
+        ? 'settings.elig_demo_only'
+        : 'settings.elig_yes'
+      : 'settings.elig_no';
+    box.replaceChildren(
+      h('div', { class: 'elig-head' }, h('h4', {}, t('settings.elig_title')), badge(tone, t(key))),
+      h('ul', { class: 'elig-list', role: 'list' }, e.criteria.map(criterionItem)),
+      ...(e.demo_only ? [h('p', { class: 'field-hint' }, t('settings.elig_demo_hint'))] : []),
+    );
+  }
+  // The toggle: off can always be chosen; on only when every criterion holds (the API refuses
+  // otherwise with 409). Unknown eligibility (load failed) leaves the choice to the API.
+  const ready = e === 'error' || Boolean(e?.eligible);
+  view.autoExec.disabled =
+    !admin || (!ready && !view.autoExec.checked && !config.execution_enabled);
+  view.autoHint.textContent = !admin
+    ? t('settings.risk_admin_only')
+    : e === undefined
+      ? t('settings.s_auto_checking')
+      : ready
+        ? t('settings.s_auto_ready')
+        : t('settings.s_auto_locked');
+  view.modeHint.hidden = settings?.execution_mode === 'auto';
+  renderPick(config);
+}
+
+async function loadEligibility(name) {
+  eligibility.delete(name);
+  renderEligibility(name);
+  try {
+    eligibility.set(
+      name,
+      await api.get(`/strategy-configs/${encodeURIComponent(name)}/eligibility`),
+    );
+  } catch {
+    eligibility.set(name, 'error');
+  }
+  renderEligibility(name);
+}
+
 function strategyItem(config) {
-  const admin = settings.can_edit_risk;
+  const admin = !locked();
   const id = `st-${config.name}`;
   const enabled = h('input', {
     type: 'checkbox',
@@ -329,14 +723,22 @@ function strategyItem(config) {
     step: 0.1,
     value: String(config.weight),
     disabled: !admin,
-    'aria-describedby': `${id}-weight-error`,
+    'aria-describedby': `${id}-weight-hint ${id}-weight-error`,
   });
   const autoExec = h('input', {
     type: 'checkbox',
     name: 'execution_enabled',
     checked: config.execution_enabled,
-    disabled: !admin,
-    'aria-describedby': `${id}-auto-hint`,
+    disabled: true, // until the checklist is known
+    'aria-describedby': `${id}-auto-hint ${id}-elig`,
+  });
+  const autoHint = h('p', { class: 'field-hint', id: `${id}-auto-hint` });
+  const modeHint = h('p', { class: 'field-hint', hidden: true }, t('settings.s_auto_mode_hint'));
+  const eligBox = h('section', {
+    class: 'eligibility',
+    id: `${id}-elig`,
+    'data-eligibility': '',
+    'aria-live': 'polite',
   });
   const params = Object.entries(config.params).map(([key, value]) =>
     h(
@@ -356,18 +758,18 @@ function strategyItem(config) {
   const errorBox = h('p', { class: 'form-error', role: 'alert', hidden: true, 'data-error': '' });
   const form = h(
     'form',
-    { class: 'strategy-item', novalidate: true, dataset: { strategy: config.name } },
+    {
+      class: 'strategy-item settings-form',
+      novalidate: true,
+      dataset: { strategy: config.name },
+      'aria-labelledby': `${id}-title`,
+    },
     h(
       'div',
       { class: 'strategy-head' },
-      h('h3', { id: `${id}-title` }, strategyName(config.name)),
+      h('h3', { id: `${id}-title`, tabindex: '-1' }, strategyName(config.name)),
       config.disabled_reason
-        ? badge(
-            'warning',
-            hasKey(`disabled_reason.${config.disabled_reason}`)
-              ? t(`disabled_reason.${config.disabled_reason}`)
-              : config.disabled_reason,
-          )
+        ? badge('warning', reasonText(config.disabled_reason))
         : badge('success', t('settings.s_enabled')),
     ),
     h(
@@ -376,32 +778,35 @@ function strategyItem(config) {
       h('label', { class: 'checkbox' }, enabled, t('settings.s_enabled')),
       h(
         'div',
-        {},
-        h('label', { class: 'checkbox' }, autoExec, t('settings.s_auto')),
-        h('p', { class: 'field-hint', id: `${id}-auto-hint` }, t('settings.s_auto_hint')),
-      ),
-      h(
-        'div',
         { class: 'field' },
         h('label', { for: `${id}-weight` }, t('settings.s_weight')),
         weight,
+        h('p', { class: 'field-hint', id: `${id}-weight-hint` }, t('settings.s_weight_hint')),
         h('p', { class: 'field-error', id: `${id}-weight-error`, hidden: true }),
       ),
     ),
     h(
-      'details',
-      {},
-      h('summary', {}, t('settings.s_params')),
-      h('div', { class: 'strategy-params' }, params),
+      'div',
+      { class: 'settings-group auto-group' },
+      eligBox,
+      h(
+        'div',
+        { class: 'auto-toggle' },
+        h('label', { class: 'checkbox' }, autoExec, t('settings.s_auto')),
+        autoHint,
+        modeHint,
+      ),
     ),
-    errorBox,
-    admin
+    params.length
       ? h(
-          'div',
-          {},
-          h('button', { type: 'submit', class: 'btn btn-secondary btn-sm' }, t('common.save')),
+          'details',
+          { class: 'strategy-params-box' },
+          h('summary', {}, t('settings.s_params')),
+          h('div', { class: 'strategy-params' }, params),
         )
       : null,
+    errorBox,
+    admin ? saveBar() : null,
   );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -427,31 +832,215 @@ function strategyItem(config) {
     await whileBusy(form.querySelector('[type="submit"]'), 'common.saving', async () => {
       try {
         const updated = await api.put(`/strategy-configs/${encodeURIComponent(config.name)}`, body);
-        form.replaceWith(strategyItem(updated));
+        configs = configs.map((c) => (c.name === updated.name ? updated : c));
+        mountStrategy(updated, form);
         toast(t('settings.s_saved', { name: strategyName(config.name) }), { type: 'success' });
+        renderStrategiesMeta();
+        loadEligibility(updated.name); // enabling / disabling changes the checklist
       } catch (err) {
+        // The checklist above already explains it; this repeats the reason next to the button.
         const failing = (err.details?.criteria ?? []).filter((c) => !c.ok);
+        if (err.details?.criteria) {
+          eligibility.set(config.name, err.details);
+          renderEligibility(config.name);
+        }
         const why = failing.map((c) => t(`eligibility.${c.key}`)).join(' · ');
         setFormError(errorBox, why ? `${errorText(err)}: ${why}` : errorText(err));
       }
     });
   });
-  return form;
+  trackChanges(form, () => {
+    const current = configs.find((c) => c.name === config.name) ?? config;
+    mountStrategy(current, form);
+  });
+  return { form, eligBox, autoExec, autoHint, modeHint };
+}
+
+/** Build (or rebuild in place) one strategy's form and keep its list entry in step. */
+function mountStrategy(config, oldForm = null) {
+  const view = strategyItem(config);
+  const pick = strategyViews.get(config.name)?.pick ?? pickButton(config);
+  strategyViews.set(config.name, { ...view, pick });
+  if (oldForm) {
+    view.form.hidden = oldForm.hidden;
+    oldForm.replaceWith(view.form);
+  }
+  markClean(view.form);
+  renderEligibility(config.name);
+  return view.form;
+}
+
+function pickButton(config) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'strategy-pick',
+      dataset: { strategyPick: config.name },
+      onClick: () => selectStrategy(config.name),
+    },
+    h('span', { class: 'pick-dot', 'aria-hidden': 'true' }),
+    h(
+      'span',
+      { class: 'pick-text' },
+      h('span', { class: 'pick-name' }, strategyName(config.name)),
+      h('span', { class: 'pick-status', 'data-pick-status': '' }),
+    ),
+  );
+}
+
+/** The checklists load when the section is first opened (one request per strategy). */
+function loadAllEligibility() {
+  for (const c of configs ?? []) loadEligibility(c.name);
+}
+
+function renderStrategiesMeta() {
+  if (!configs) return;
+  setMeta(
+    'strategies',
+    t('settings.meta_strategies', {
+      on: configs.filter((c) => c.enabled).length,
+      total: configs.length,
+    }),
+  );
+}
+
+function renderStrategies() {
+  const list = $('[data-strategy-list]');
+  const detail = $('[data-strategy-detail]');
+  strategyViews.clear();
+  if (!configs.length) {
+    list.replaceChildren();
+    detail.replaceChildren(h('p', { class: 'empty-state' }, t('settings.s_none')));
+    return;
+  }
+  const forms = configs.map((c) => mountStrategy(c));
+  list.replaceChildren(...configs.map((c) => h('li', {}, strategyViews.get(c.name).pick)));
+  detail.replaceChildren(...forms);
+  if (!configs.some((c) => c.name === selectedStrategy)) selectedStrategy = configs[0].name;
+  selectStrategy(selectedStrategy);
+  renderStrategiesMeta();
 }
 
 async function loadStrategies() {
   const box = $('[data-strategies]');
+  box.setAttribute('aria-busy', 'true');
   try {
-    const configs = await api.get('/strategy-configs');
-    box.replaceChildren(...configs.map(strategyItem));
+    configs = await api.get('/strategy-configs');
+    renderStrategies();
+    if (shown.has('strategies')) loadAllEligibility();
   } catch (err) {
-    box.replaceChildren(h('p', { class: 'muted' }, errorText(err)));
+    $('[data-strategy-list]').replaceChildren();
+    $('[data-strategy-detail]').replaceChildren(
+      h(
+        'div',
+        { class: 'empty-state' },
+        h('p', {}, errorText(err)),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: loadStrategies },
+          t('common.retry'),
+        ),
+      ),
+    );
   } finally {
     box.removeAttribute('aria-busy');
   }
 }
 
-// --- Telegram ------------------------------------------------------------------------------
+// --- Engine (GET/PUT /engine/settings: the fields /settings does not carry) ---------------------
+
+const ENGINE_FIELDS = [
+  { name: 'max_spread_multiple', min: 0, max: 20 },
+  { name: 'health_window', min: 10, max: 500, integer: true },
+  { name: 'health_min_profit_factor', min: 0, max: 5 },
+];
+const COUNTRIES_RE = /^[A-Z]{3}(,[A-Z]{3})*$/;
+let engine = null;
+
+function renderEngine() {
+  const form = $('[data-engine-form]');
+  for (const name of ['news_countries', ...ENGINE_FIELDS.map((f) => f.name)]) {
+    form.elements[name].value = String(engine[name]);
+    form.elements[name].disabled = locked();
+  }
+  const banner = $('[data-engine-locked]');
+  banner.hidden = !locked();
+  banner.textContent = locked() ? t('settings.engine_admin_only') : '';
+  form.removeAttribute('aria-busy');
+  form.hidden = false;
+  $('[data-engine-state]').hidden = true;
+  setMeta('engine', t('settings.meta_engine', { countries: engine.news_countries }));
+  markClean(form);
+}
+
+async function loadEngine() {
+  const form = $('[data-engine-form]');
+  const state = $('[data-engine-state]');
+  form.setAttribute('aria-busy', 'true');
+  try {
+    engine = await api.get('/engine/settings');
+    renderEngine();
+  } catch (err) {
+    form.hidden = true;
+    state.hidden = false;
+    state.replaceChildren(
+      h(
+        'div',
+        { class: 'empty-state' },
+        h('p', {}, errorText(err)),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: loadEngine },
+          t('common.retry'),
+        ),
+      ),
+    );
+  }
+}
+
+trackChanges($('[data-engine-form]'), renderEngine);
+
+$('[data-engine-form]').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const errorBox = form.querySelector('[data-error]');
+  setFormError(errorBox, null);
+  const countries = form.elements.news_countries;
+  const code = countries.value.toUpperCase().replace(/\s+/g, '');
+  const countriesOk = COUNTRIES_RE.test(code);
+  setFieldError(countries, countriesOk ? null : t('settings.e_news_countries_invalid'));
+  const values = readNumbers(form, ENGINE_FIELDS);
+  if (!countriesOk) countries.focus();
+  if (!values || !countriesOk) return;
+  for (const f of ENGINE_FIELDS) {
+    if (f.integer && !Number.isInteger(values[f.name])) {
+      setFieldError(form.elements[f.name], t('settings.whole_number'));
+      form.elements[f.name].focus();
+      return;
+    }
+  }
+  await whileBusy(form.querySelector('[type="submit"]'), 'common.saving', async () => {
+    try {
+      // PUT replaces the whole document: start from the server's current values (risk may have
+      // changed in another section) and change only this section's fields.
+      const current = await api.get('/engine/settings');
+      engine = await api.put('/engine/settings', { ...current, ...values, news_countries: code });
+      toast(t('common.saved'), { type: 'success' });
+      renderEngine();
+    } catch (err) {
+      const field = err.details?.fields?.[0]?.loc?.at(-1);
+      const input = field && form.elements[field];
+      if (input instanceof HTMLInputElement) {
+        setFieldError(input, errorText(err));
+        input.focus();
+      }
+      setFormError(errorBox, errorText(err));
+    }
+  });
+});
+
+// --- Telegram ----------------------------------------------------------------------------------
 
 async function copy(text) {
   try {
@@ -494,7 +1083,7 @@ $('[data-telegram-generate]').addEventListener('click', async (e) => {
               ' ',
               icon('external', { flip: true }),
             )
-          : null,
+          : '', // replaceChildren() would print null
       );
     } catch (err) {
       toast(errorText(err), { type: 'error' });
@@ -504,6 +1093,7 @@ $('[data-telegram-generate]').addEventListener('click', async (e) => {
 
 async function loadTelegramLinks() {
   const list = $('[data-telegram-links]');
+  list.setAttribute('aria-busy', 'true');
   try {
     const links = await api.get('/telegram/links');
     list.replaceChildren(
@@ -511,22 +1101,47 @@ async function loadTelegramLinks() {
         ? links.map((l) =>
             h(
               'li',
-              { class: l.active ? '' : 'muted' },
-              l.username ? `@${l.username}` : String(l.chat_id),
-              ` · ${formatDateTime(l.linked_at)}`,
-              l.active ? '' : ` (${t('settings.telegram_inactive')})`,
+              { class: 'link-row' },
+              h(
+                'span',
+                { class: 'link-name', dir: 'auto' },
+                l.username ? `@${l.username}` : String(l.chat_id),
+              ),
+              h('span', { class: 'muted text-xs num' }, formatDateTime(l.linked_at)),
+              badge(
+                l.active ? 'success' : 'neutral',
+                t(l.active ? 'settings.telegram_active' : 'settings.telegram_inactive'),
+              ),
             ),
           )
-        : [h('li', { class: 'muted' }, t('settings.telegram_none'))]),
+        : [h('li', { class: 'muted text-sm' }, t('settings.telegram_none'))]),
     );
-  } catch {
-    list.replaceChildren(h('li', { class: 'muted' }, t('common.error_generic')));
+    setMeta(
+      'notifications',
+      t('settings.meta_telegram', { n: links.filter((l) => l.active).length }),
+    );
+  } catch (err) {
+    list.replaceChildren(
+      h(
+        'li',
+        { class: 'row text-sm' },
+        h('span', { class: 'muted' }, errorText(err)),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: loadTelegramLinks },
+          t('common.retry'),
+        ),
+      ),
+    );
+  } finally {
+    list.removeAttribute('aria-busy');
   }
 }
 
-// --- Execution mode and broker (P5) -------------------------------------------------------------
+// --- Execution mode and broker (P5) ------------------------------------------------------------
 
 let broker = null; // GET /execution/status → broker
+let brokerFailed = false;
 
 function brokerRow(labelKey, value) {
   return h('div', { class: 'broker-row' }, h('dt', {}, t(labelKey)), h('dd', {}, value));
@@ -539,7 +1154,7 @@ function renderBroker() {
       h(
         'p',
         { class: 'row' },
-        badge('neutral', t('settings.broker_off')),
+        badge('neutral', t(brokerFailed ? 'settings.broker_unknown' : 'settings.broker_off')),
         h('span', { class: 'muted text-sm' }, t('settings.broker_off_hint')),
       ),
     );
@@ -577,26 +1192,28 @@ function renderBroker() {
 
 function renderExecution() {
   const form = $('[data-execution-form]');
-  const admin = settings.can_edit_risk;
   const ready = Boolean(broker?.ready);
   for (const radio of form.elements.execution_mode) {
     radio.checked = radio.value === settings.execution_mode;
-    radio.disabled = !admin || (radio.value !== 'signals_only' && !ready);
+    radio.disabled = locked() || (radio.value !== 'signals_only' && !ready);
     radio.closest('label').classList.toggle('is-disabled', radio.disabled);
   }
-  $('[data-mode-hint]').textContent = !admin
+  $('[data-mode-hint]').textContent = locked()
     ? t('settings.risk_admin_only')
     : ready
       ? t('settings.mode_ready')
       : t('settings.mode_needs_broker');
   renderBroker();
+  for (const name of strategyViews.keys()) renderEligibility(name);
 }
 
 async function loadBroker() {
   try {
     broker = (await api.get('/execution/status')).broker;
+    brokerFailed = false;
   } catch {
     broker = null;
+    brokerFailed = true;
   }
   if (settings) renderExecution();
 }
@@ -617,28 +1234,45 @@ $('[data-execution-form]').addEventListener('change', async (e) => {
   try {
     settings = await api.put('/settings', { execution_mode: mode });
     toast(t('settings.mode_saved', { mode: t(`settings.mode_${mode}`) }), { type: 'success' });
+    renderMeta();
   } catch (err) {
     setFormError(form.querySelector('[data-error]'), errorText(err));
   }
   renderExecution();
 });
 
-// --- 2FA -----------------------------------------------------------------------------------
+// --- Account & 2FA -----------------------------------------------------------------------------
+
+function renderAccount() {
+  const user = store.get('user');
+  if (!user) return;
+  $('[data-account-info]').replaceChildren(
+    h('dt', {}, t('auth.email')),
+    h('dd', { dir: 'ltr' }, user.email),
+    h('dt', {}, t('settings.role')),
+    h('dd', {}, t(`admin.role_${user.role}`)),
+  );
+}
 
 function renderTwoFactor() {
   const user = store.get('user');
   const box = $('[data-twofa]');
   const on = Boolean(user?.two_factor_enabled);
+  renderMeta();
   const status = h(
     'p',
     { class: 'row' },
-    h('strong', {}, t('settings.twofa')),
-    badge(on ? 'success' : 'neutral', t(on ? 'settings.twofa_on' : 'settings.twofa_off')),
+    badge(on ? 'success' : 'warning', t(on ? 'settings.twofa_on' : 'settings.twofa_off')),
+    h(
+      'span',
+      { class: 'muted text-sm' },
+      t(on ? 'settings.twofa_on_hint' : 'settings.twofa_off_hint'),
+    ),
   );
   if (!on) {
     const start = h(
       'button',
-      { type: 'button', class: 'btn btn-secondary', 'data-twofa-setup': '' },
+      { type: 'button', class: 'btn', 'data-twofa-setup': '' },
       t('settings.twofa_setup'),
     );
     start.addEventListener('click', () => startSetup(start));
@@ -648,6 +1282,7 @@ function renderTwoFactor() {
   const form = h(
     'form',
     { class: 'settings-form', novalidate: true, 'data-twofa-disable': '' },
+    h('p', { class: 'text-sm' }, t('settings.twofa_disable_hint')),
     h(
       'div',
       { class: 'settings-grid' },
@@ -720,43 +1355,64 @@ async function startSetup(button) {
     'form',
     { class: 'settings-form', novalidate: true, 'data-twofa-enable': '' },
     h(
-      'div',
-      { class: 'secret-box' },
-      h('p', { class: 'text-sm' }, t('settings.twofa_secret')),
+      'ol',
+      { class: 'setup-steps' },
       h(
-        'div',
-        { class: 'code-line' },
-        h('code', { dir: 'ltr', 'data-secret': '' }, setup.secret),
+        'li',
+        {},
+        h('p', { class: 'text-sm' }, t('settings.twofa_secret')),
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'icon-btn',
-            'aria-label': t('common.copy'),
-            onClick: () => copy(setup.secret),
-          },
-          icon('copy'),
+          'div',
+          { class: 'secret-box' },
+          h(
+            'div',
+            { class: 'code-line' },
+            h('code', { dir: 'ltr', 'data-secret': '' }, setup.secret),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'icon-btn',
+                'aria-label': t('common.copy'),
+                onClick: () => copy(setup.secret),
+              },
+              icon('copy'),
+            ),
+          ),
+          h('a', { href: setup.otpauth_url, class: 'link-btn' }, t('settings.twofa_link')),
         ),
       ),
-      h('a', { href: setup.otpauth_url, class: 'link-btn' }, t('settings.twofa_link')),
-    ),
-    h(
-      'div',
-      { class: 'field' },
-      h('label', { for: 'tf-new-code' }, t('auth.code')),
-      h('input', {
-        id: 'tf-new-code',
-        class: 'input num',
-        name: 'code',
-        inputmode: 'numeric',
-        autocomplete: 'one-time-code',
-        maxlength: 6,
-        dir: 'ltr',
-        required: true,
-      }),
+      h(
+        'li',
+        {},
+        h(
+          'div',
+          { class: 'field' },
+          h('label', { for: 'tf-new-code' }, t('auth.code')),
+          h('input', {
+            id: 'tf-new-code',
+            class: 'input num code-field',
+            name: 'code',
+            inputmode: 'numeric',
+            autocomplete: 'one-time-code',
+            maxlength: 6,
+            dir: 'ltr',
+            required: true,
+          }),
+        ),
+      ),
     ),
     h('p', { class: 'form-error', role: 'alert', hidden: true, 'data-error': '' }),
-    h('div', {}, h('button', { type: 'submit', class: 'btn' }, t('settings.twofa_enable'))),
+    h(
+      'div',
+      { class: 'row' },
+      h('button', { type: 'submit', class: 'btn' }, t('settings.twofa_enable')),
+      h(
+        'button',
+        { type: 'button', class: 'btn btn-ghost', onClick: renderTwoFactor },
+        t('common.cancel'),
+      ),
+    ),
   );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -767,6 +1423,7 @@ async function startSetup(button) {
         const res = await api.post('/auth/2fa/enable', { code: form.elements.code.value.trim() });
         store.set('user', { ...store.get('user'), two_factor_enabled: true });
         toast(t('settings.twofa_enabled'), { type: 'success' });
+        renderMeta();
         showBackupCodes(res.backup_codes);
       } catch (err) {
         setFormError(errorBox, errorText(err));
@@ -779,13 +1436,13 @@ async function startSetup(button) {
 }
 
 function showBackupCodes(codes) {
-  const done = h('button', { type: 'button', class: 'btn' }, t('common.confirm'));
+  const done = h('button', { type: 'button', class: 'btn' }, t('settings.twofa_saved_codes'));
   done.addEventListener('click', renderTwoFactor);
   $('[data-twofa]').replaceChildren(
     h(
       'div',
       { class: 'secret-box', 'data-backup-codes': '' },
-      h('h3', { class: 'text-sm' }, t('settings.twofa_backup')),
+      h('h4', { class: 'text-sm' }, t('settings.twofa_backup')),
       h('p', { class: 'text-sm' }, t('settings.twofa_backup_hint')),
       h(
         'ul',
@@ -808,7 +1465,7 @@ function showBackupCodes(codes) {
   done.focus();
 }
 
-// --- Preferences ---------------------------------------------------------------------------
+// --- Display preferences -----------------------------------------------------------------------
 
 function renderPrefs() {
   const form = $('[data-prefs-form]');
@@ -819,7 +1476,10 @@ function renderPrefs() {
   form.elements.language.value = getLanguage();
   form.elements.theme.value = settings.theme;
   form.elements.timezone.value = settings.timezone;
+  markClean(form);
 }
+
+trackChanges($('[data-prefs-form]'), renderPrefs);
 
 $('[data-prefs-form]').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -832,53 +1492,53 @@ $('[data-prefs-form]').addEventListener('submit', async (e) => {
   if (await save(form, body)) {
     setTheme(body.theme);
     setFormatTimeZone(body.timezone);
-    renderHours(); // its hours follow the zone
+    renderPrefs();
+    if (!$('[data-risk-form]').hasAttribute('data-dirty')) renderRisk(); // its hours follow the zone
     if (body.language !== getLanguage()) await setLanguage(body.language);
   }
 });
 
-// --- Start ---------------------------------------------------------------------------------
+// --- Start -------------------------------------------------------------------------------------
 
 function renderAll() {
   renderRisk();
   renderLock();
-  renderHours();
   renderExecution();
+  renderAccount();
   renderTwoFactor();
   renderPrefs();
-}
-
-// Section navigation: mark the section being read, so the long page keeps its bearings.
-const sectionLinks = [...document.querySelectorAll('.settings-nav a[href^="#"]')];
-const spy = new IntersectionObserver(
-  (entries) => {
-    const visible = entries.filter((e) => e.isIntersecting).map((e) => e.target.id);
-    if (!visible.length) return;
-    for (const a of sectionLinks) {
-      // aria-current="" means false for assistive tech: give it a real value.
-      if (a.getAttribute('href') === `#${visible[0]}`) a.setAttribute('aria-current', 'location');
-      else a.removeAttribute('aria-current');
-    }
-  },
-  { rootMargin: '-20% 0px -70% 0px' },
-);
-for (const a of sectionLinks) {
-  const section = document.querySelector(a.getAttribute('href'));
-  if (section) spy.observe(section);
+  renderMeta();
+  if (engine) renderEngine();
+  if (configs) renderStrategies();
 }
 
 document.addEventListener('languagechange', () => {
   if (settings) renderAll();
-  loadStrategies();
   loadTelegramLinks();
 });
+
+selectSection(sectionFromHash());
 
 try {
   settings = await api.get('/settings');
   renderAll();
 } catch (err) {
-  toast(errorText(err), { type: 'error' });
+  const banner = $('[data-load-error]');
+  banner.replaceChildren(
+    h('span', {}, errorText(err)),
+    h(
+      'button',
+      { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => location.reload() },
+      t('common.retry'),
+    ),
+  );
+  banner.hidden = false;
 }
-await Promise.all([loadStrategies(), loadTelegramLinks(), loadBroker(), loadOwnLocks()]);
+await Promise.all([
+  loadTelegramLinks(),
+  loadBroker(),
+  loadOwnLocks(),
+  loadStrategies(),
+  loadEngine(),
+]);
 setInterval(loadBroker, 15000); // the worker refreshes the status every few seconds
-if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

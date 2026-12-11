@@ -1,44 +1,179 @@
-/* Login and registration (P4-T13): a single centred card, no app shell. */
+/*
+ * Login and registration (P4-T13, redesign 2026-12): a split screen. The brand panel (what the
+ * platform does, the risk warning) on the inline-start side in the navigation ink, the form on
+ * the other side. Phones show only the form under a compact brand header.
+ * The form panel comes first in the DOM (it is the page's task); the grid puts the brand first.
+ */
 
-.auth-page {
+.auth-split {
   display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: var(--space-4);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
   min-block-size: 100vh;
-  padding: var(--space-4);
+  background: var(--color-bg);
 }
 
-.auth-tools {
+/* --- Brand panel ------------------------------------------------------------------------------ */
+
+.auth-brand-panel {
+  position: relative;
   display: flex;
-  justify-content: flex-end;
-  inline-size: min(100%, 440px);
+  flex-direction: column;
+  order: -1;
+  gap: var(--space-8);
+  overflow: hidden;
+  padding: var(--space-12) var(--space-10);
+  background:
+    radial-gradient(
+      circle at 85% 12%,
+      color-mix(in srgb, var(--color-nav-accent) 16%, transparent),
+      transparent 55%
+    ),
+    var(--color-nav-bg);
+  color: var(--color-nav-text);
 }
 
-.auth-card {
-  display: grid;
-  gap: var(--space-5);
-  inline-size: min(100%, 440px);
-  padding: var(--space-8);
-  box-shadow: var(--shadow-md);
+/* A faint gold baseline grid: reads as a chart surface, not decoration for its own sake. */
+.auth-brand-panel::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  block-size: 40%;
+  background-image: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--color-nav-accent) 10%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 100% var(--space-8);
+  mask-image: linear-gradient(to top, var(--color-nav-bg), transparent);
+  pointer-events: none;
 }
 
-@media (width <= 640px) {
-  .auth-card {
-    padding: var(--space-5);
-  }
-}
-
-.auth-card h1 {
-  font-size: var(--fs-xl);
+.auth-brand-panel > * {
+  position: relative;
+  z-index: 1;
 }
 
 .auth-brand {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  font-size: var(--fs-lg);
+}
+
+.auth-brand .brand-mark {
+  inline-size: 44px;
+  block-size: 44px;
+  font-size: var(--fs-md);
+}
+
+.auth-brand-text {
+  display: grid;
+}
+
+.auth-brand-name {
+  font-size: var(--fs-xl);
   font-weight: var(--fw-bold);
+}
+
+.auth-brand-symbol {
+  color: var(--color-nav-accent);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.auth-tagline {
+  max-inline-size: 30ch;
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.value-points {
+  display: grid;
+  gap: var(--space-6);
+  max-inline-size: 46ch;
+}
+
+.value-points li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.value-points .icon {
+  inline-size: 40px;
+  block-size: 40px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-nav-border);
+  border-radius: var(--radius-md);
+  background: var(--color-nav-surface);
+  color: var(--color-nav-accent);
+}
+
+.value-points h2 {
+  margin-block-end: var(--space-1);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.value-points p {
+  color: var(--color-nav-muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+
+.auth-brand-disclaimer {
+  margin-block-start: auto;
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--color-nav-border);
+  color: var(--color-nav-muted);
+  font-size: var(--fs-xs);
+}
+
+/* --- Form panel ------------------------------------------------------------------------------- */
+
+.auth-form-panel {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-inline-size: 0;
+  padding: var(--space-6) var(--space-8);
+}
+
+.auth-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+/* Shown on phones only, where the brand panel is gone. */
+.auth-compact-brand {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-end: auto;
+  font-weight: var(--fw-bold);
+}
+
+.auth-form {
+  display: grid;
+  align-content: center;
+  gap: var(--space-5);
+  inline-size: min(100%, 420px);
+  margin-inline: auto;
+  padding-block: var(--space-8);
+}
+
+.auth-form h1 {
+  font-size: var(--fs-2xl);
+}
+
+.auth-form h1 + p {
+  margin-block-start: var(--space-1);
+}
+
+.auth-form .btn[type='submit'] {
+  min-block-size: var(--touch-target);
 }
 
 .auth-notice {
@@ -49,9 +184,9 @@
   font-size: var(--fs-sm);
 }
 
+/* The login page repeats the risk warning under the form on phones (the brand panel is hidden). */
 .auth-disclaimer {
-  inline-size: min(100%, 440px);
-  text-align: center;
+  display: none;
 }
 
 .password-field {
@@ -114,7 +249,8 @@
 
 .rules {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-3);
 }
 
 .rules li {
@@ -135,4 +271,50 @@
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   background: var(--color-warning-bg);
+}
+
+@media (width <= 1024px) {
+  .auth-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .auth-brand-panel {
+    padding: var(--space-8) var(--space-6);
+  }
+
+  .auth-tagline {
+    font-size: var(--fs-xl);
+  }
+}
+
+@media (width <= 760px) {
+  .auth-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-brand-panel {
+    display: none;
+  }
+
+  .auth-form-panel {
+    padding: var(--space-4);
+  }
+
+  .auth-compact-brand,
+  .auth-disclaimer {
+    display: flex;
+  }
+
+  .auth-form {
+    align-content: start;
+    padding-block: var(--space-6);
+  }
+
+  .auth-form h1 {
+    font-size: var(--fs-xl);
+  }
+
+  .rules {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

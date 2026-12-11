@@ -19,54 +19,222 @@
         </div>
       </header>
 
-      <div class="settings-layout">
-        <nav class="settings-nav" data-i18n-attr="aria-label:settings.sections">
-          <ul role="list">
-            <li><a href="#risk" data-i18n="settings.risk"></a></li>
-            <li><a href="#profit-lock" data-i18n="settings.lock"></a></li>
-            <li><a href="#hours" data-i18n="settings.hours"></a></li>
-            <li><a href="#strategies" data-i18n="settings.strategies"></a></li>
-            <li><a href="#notifications" data-i18n="settings.notifications"></a></li>
-            <li><a href="#execution" data-i18n="settings.execution"></a></li>
-            <li><a href="#security" data-i18n="settings.security"></a></li>
-            <li><a href="#prefs" data-i18n="settings.prefs"></a></li>
-          </ul>
-        </nav>
+      <p class="banner banner-danger" role="alert" data-load-error hidden></p>
 
-        <div class="stack">
-          <section class="card" id="risk" aria-labelledby="risk-title">
-            <h2 class="card-title" id="risk-title" data-i18n="settings.risk"></h2>
-            <p class="muted text-sm" data-i18n="settings.risk_hint"></p>
+      <div class="settings-layout">
+        <div
+          class="settings-tabs"
+          role="tablist"
+          aria-orientation="vertical"
+          data-i18n-attr="aria-label:settings.sections"
+        >
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-risk"
+            data-tab="risk"
+            aria-controls="panel-risk"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#shield" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.tab_risk"></span>
+              <span class="settings-tab-meta" data-meta="risk"></span>
+            </span>
+            <span class="tab-dirty" data-dirty-dot hidden
+              ><span class="visually-hidden" data-i18n="settings.unsaved"></span
+            ></span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-profit-lock"
+            data-tab="profit-lock"
+            aria-controls="panel-profit-lock"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#layers" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.lock"></span>
+              <span class="settings-tab-meta" data-meta="profit-lock"></span>
+            </span>
+            <span class="tab-dirty" data-dirty-dot hidden
+              ><span class="visually-hidden" data-i18n="settings.unsaved"></span
+            ></span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-strategies"
+            data-tab="strategies"
+            aria-controls="panel-strategies"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#flask" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.strategies"></span>
+              <span class="settings-tab-meta" data-meta="strategies"></span>
+            </span>
+            <span class="tab-dirty" data-dirty-dot hidden
+              ><span class="visually-hidden" data-i18n="settings.unsaved"></span
+            ></span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-execution"
+            data-tab="execution"
+            aria-controls="panel-execution"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#trades" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.tab_execution"></span>
+              <span class="settings-tab-meta" data-meta="execution"></span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-engine"
+            data-tab="engine"
+            aria-controls="panel-engine"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#settings" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.engine"></span>
+              <span class="settings-tab-meta" data-meta="engine"></span>
+            </span>
+            <span class="tab-dirty" data-dirty-dot hidden
+              ><span class="visually-hidden" data-i18n="settings.unsaved"></span
+            ></span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-notifications"
+            data-tab="notifications"
+            aria-controls="panel-notifications"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#bell" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.notifications"></span>
+              <span class="settings-tab-meta" data-meta="notifications"></span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-security"
+            data-tab="security"
+            aria-controls="panel-security"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#eye-off" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.tab_security"></span>
+              <span class="settings-tab-meta" data-meta="security"></span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="settings-tab"
+            role="tab"
+            id="tab-prefs"
+            data-tab="prefs"
+            aria-controls="panel-prefs"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#globe" /></svg>
+            <span class="settings-tab-text">
+              <span class="settings-tab-label" data-i18n="settings.prefs"></span>
+              <span class="settings-tab-meta" data-meta="prefs"></span>
+            </span>
+            <span class="tab-dirty" data-dirty-dot hidden
+              ><span class="visually-hidden" data-i18n="settings.unsaved"></span
+            ></span>
+          </button>
+        </div>
+
+        <div class="settings-panels">
+          <!-- Trading & risk: limits and trading hours, one form, one save. -->
+          <section class="card settings-panel" id="panel-risk" role="tabpanel" aria-labelledby="tab-risk" tabindex="0">
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.tab_risk"></h2>
+              <p class="muted text-sm" data-i18n="settings.risk_hint"></p>
+            </header>
             <p class="banner banner-warning" role="status" data-locked hidden></p>
-            <form class="settings-form" data-risk-form novalidate>
-              <div class="settings-grid" data-risk-fields></div>
+            <form class="settings-form" data-risk-form novalidate aria-busy="true">
+              <fieldset class="settings-group">
+                <legend data-i18n="settings.risk"></legend>
+                <div class="settings-grid" data-risk-fields></div>
+              </fieldset>
+              <fieldset class="settings-group" data-hours aria-describedby="hours-hint">
+                <legend data-i18n="settings.hours"></legend>
+                <p class="field-hint" id="hours-hint" data-i18n="settings.hours_hint"></p>
+                <div class="session-list">
+                  <label class="checkbox session-option"
+                    ><input type="checkbox" name="sessions" value="asia" /><span
+                      data-i18n="settings.session_asia"
+                    ></span
+                  ></label>
+                  <label class="checkbox session-option"
+                    ><input type="checkbox" name="sessions" value="london" /><span
+                      data-i18n="settings.session_london"
+                    ></span
+                  ></label>
+                  <label class="checkbox session-option"
+                    ><input type="checkbox" name="sessions" value="new_york" /><span
+                      data-i18n="settings.session_new_york"
+                    ></span
+                  ></label>
+                </div>
+              </fieldset>
               <p class="form-error" role="alert" data-error hidden></p>
-              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+              <div class="save-bar" data-save-bar hidden>
+                <p class="save-bar-text" data-i18n="settings.unsaved"></p>
+                <button type="button" class="btn btn-ghost btn-sm" data-discard data-i18n="settings.discard"></button>
+                <button type="submit" class="btn btn-sm" data-i18n="common.save"></button>
+              </div>
             </form>
           </section>
 
-          <section class="card" id="profit-lock" aria-labelledby="lock-title">
-            <h2 class="card-title" id="lock-title" data-i18n="settings.lock"></h2>
-            <p class="muted text-sm" data-i18n="settings.lock_hint"></p>
+          <section
+            class="card settings-panel"
+            id="panel-profit-lock"
+            role="tabpanel"
+            aria-labelledby="tab-profit-lock"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.lock"></h2>
+              <p class="muted text-sm" data-i18n="settings.lock_hint"></p>
+            </header>
             <form class="settings-form" data-lock-form novalidate>
-              <fieldset class="stack-sm">
-                <legend class="visually-hidden" data-i18n="settings.lock"></legend>
-                <label class="checkbox"
-                  ><input type="radio" name="profit_lock_mode" value="strategy" /><span
-                    data-i18n="settings.lock_strategy"
-                  ></span
-                ></label>
-                <label class="checkbox"
-                  ><input type="radio" name="profit_lock_mode" value="pips" /><span
-                    data-i18n="settings.lock_pips_mode"
-                  ></span
-                ></label>
-                <label class="checkbox"
-                  ><input type="radio" name="profit_lock_mode" value="off" /><span data-i18n="settings.lock_off"></span
-                ></label>
+              <fieldset class="settings-group">
+                <legend data-i18n="settings.lock_mode"></legend>
+                <div class="choice-list">
+                  <label class="checkbox choice"
+                    ><input type="radio" name="profit_lock_mode" value="strategy" /><span
+                      data-i18n="settings.lock_strategy"
+                    ></span
+                  ></label>
+                  <label class="checkbox choice"
+                    ><input type="radio" name="profit_lock_mode" value="pips" /><span
+                      data-i18n="settings.lock_pips_mode"
+                    ></span
+                  ></label>
+                  <label class="checkbox choice"
+                    ><input type="radio" name="profit_lock_mode" value="off" /><span
+                      data-i18n="settings.lock_off"
+                    ></span
+                  ></label>
+                </div>
               </fieldset>
-              <div class="stack-sm" data-lock-pips>
-                <h3 class="text-sm" data-i18n="settings.lock_level1"></h3>
+              <div class="settings-group" data-lock-pips>
+                <h3 class="group-title" data-i18n="settings.lock_level1"></h3>
                 <div class="settings-grid">
                   <div class="field">
                     <label for="s-lock-trigger" data-i18n="settings.lock_trigger"></label>
@@ -145,47 +313,179 @@
                 ></label>
                 <p class="field-hint" id="s-lock-trail-hint" data-trail-hint></p>
               </div>
-              <p class="banner banner-info" role="status" data-lock-summary></p>
+              <p class="banner banner-info lock-summary" role="status" data-lock-summary></p>
               <p class="form-error" role="alert" data-error hidden></p>
-              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+              <div class="save-bar" data-save-bar hidden>
+                <p class="save-bar-text" data-i18n="settings.unsaved"></p>
+                <button type="button" class="btn btn-ghost btn-sm" data-discard data-i18n="settings.discard"></button>
+                <button type="submit" class="btn btn-sm" data-i18n="common.save"></button>
+              </div>
             </form>
           </section>
 
-          <section class="card" id="hours" aria-labelledby="hours-title">
-            <h2 class="card-title" id="hours-title" data-i18n="settings.hours"></h2>
-            <form class="settings-form" data-hours-form novalidate>
-              <fieldset class="stack-sm" aria-describedby="hours-hint">
-                <legend class="visually-hidden" data-i18n="settings.hours"></legend>
-                <p class="muted text-sm" id="hours-hint" data-i18n="settings.hours_hint"></p>
-                <label class="checkbox"
-                  ><input type="checkbox" name="sessions" value="asia" /><span data-i18n="settings.session_asia"></span
-                ></label>
-                <label class="checkbox"
-                  ><input type="checkbox" name="sessions" value="london" /><span
-                    data-i18n="settings.session_london"
-                  ></span
-                ></label>
-                <label class="checkbox"
-                  ><input type="checkbox" name="sessions" value="new_york" /><span
-                    data-i18n="settings.session_new_york"
-                  ></span
-                ></label>
+          <section
+            class="card settings-panel"
+            id="panel-strategies"
+            role="tabpanel"
+            aria-labelledby="tab-strategies"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.strategies"></h2>
+              <p class="muted text-sm" data-i18n="settings.strategies_hint"></p>
+            </header>
+            <div class="strategy-split" data-strategies aria-busy="true">
+              <ul class="strategy-picks" role="list" data-strategy-list></ul>
+              <div class="strategy-detail" data-strategy-detail></div>
+            </div>
+          </section>
+
+          <section
+            class="card settings-panel"
+            id="panel-execution"
+            role="tabpanel"
+            aria-labelledby="tab-execution"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.tab_execution"></h2>
+              <p class="muted text-sm" data-i18n="settings.execution_hint"></p>
+            </header>
+            <section class="settings-group" aria-labelledby="broker-title">
+              <h3 class="group-title" id="broker-title" data-i18n="settings.broker"></h3>
+              <div class="broker-panel" data-broker aria-live="polite"></div>
+            </section>
+            <form class="settings-form" data-execution-form novalidate>
+              <fieldset class="settings-group">
+                <legend data-i18n="settings.execution"></legend>
+                <div class="choice-list">
+                  <label class="checkbox choice"
+                    ><input type="radio" name="execution_mode" value="signals_only" /><span
+                      data-i18n="settings.mode_signals_only"
+                    ></span
+                  ></label>
+                  <label class="checkbox choice"
+                    ><input type="radio" name="execution_mode" value="semi_auto" aria-describedby="mode-hint" /><span
+                      data-i18n="settings.mode_semi_auto"
+                    ></span
+                  ></label>
+                  <label class="checkbox choice"
+                    ><input type="radio" name="execution_mode" value="auto" aria-describedby="mode-hint" /><span
+                      data-i18n="settings.mode_auto"
+                    ></span
+                  ></label>
+                </div>
+                <p class="field-hint" id="mode-hint" data-mode-hint></p>
               </fieldset>
-              <p class="form-error" role="alert" data-error hidden></p>
-              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+              <p class="form-error" role="alert" hidden data-error></p>
             </form>
           </section>
 
-          <section class="card" id="strategies" aria-labelledby="strategies-title">
-            <h2 class="card-title" id="strategies-title" data-i18n="settings.strategies"></h2>
-            <p class="muted text-sm" data-i18n="settings.strategies_hint"></p>
-            <div class="stack" data-strategies aria-busy="true"></div>
+          <section
+            class="card settings-panel"
+            id="panel-engine"
+            role="tabpanel"
+            aria-labelledby="tab-engine"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.engine"></h2>
+              <p class="muted text-sm" data-i18n="settings.engine_hint"></p>
+            </header>
+            <p class="banner banner-warning" role="status" data-engine-locked hidden></p>
+            <div class="panel-state" data-engine-state hidden></div>
+            <form class="settings-form" data-engine-form novalidate aria-busy="true">
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="e-news_countries" data-i18n="settings.e_news_countries"></label>
+                  <input
+                    id="e-news_countries"
+                    class="input mono"
+                    type="text"
+                    name="news_countries"
+                    dir="ltr"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-describedby="e-news_countries-hint e-news_countries-error"
+                  />
+                  <p class="field-hint" id="e-news_countries-hint" data-i18n="settings.e_news_countries_hint"></p>
+                  <p class="field-error" id="e-news_countries-error" hidden></p>
+                </div>
+                <div class="field">
+                  <label for="e-max_spread_multiple" data-i18n="settings.e_max_spread"></label>
+                  <input
+                    id="e-max_spread_multiple"
+                    class="input num"
+                    type="number"
+                    name="max_spread_multiple"
+                    min="0"
+                    max="20"
+                    step="0.1"
+                    inputmode="decimal"
+                    aria-describedby="e-max_spread_multiple-hint e-max_spread_multiple-error"
+                  />
+                  <p class="field-hint" id="e-max_spread_multiple-hint" data-i18n="settings.e_max_spread_hint"></p>
+                  <p class="field-error" id="e-max_spread_multiple-error" hidden></p>
+                </div>
+                <div class="field">
+                  <label for="e-health_window" data-i18n="settings.e_health_window"></label>
+                  <input
+                    id="e-health_window"
+                    class="input num"
+                    type="number"
+                    name="health_window"
+                    min="10"
+                    max="500"
+                    step="1"
+                    inputmode="numeric"
+                    aria-describedby="e-health_window-hint e-health_window-error"
+                  />
+                  <p class="field-hint" id="e-health_window-hint" data-i18n="settings.e_health_window_hint"></p>
+                  <p class="field-error" id="e-health_window-error" hidden></p>
+                </div>
+                <div class="field">
+                  <label for="e-health_min_profit_factor" data-i18n="settings.e_health_pf"></label>
+                  <input
+                    id="e-health_min_profit_factor"
+                    class="input num"
+                    type="number"
+                    name="health_min_profit_factor"
+                    min="0"
+                    max="5"
+                    step="0.05"
+                    inputmode="decimal"
+                    aria-describedby="e-health_min_profit_factor-hint e-health_min_profit_factor-error"
+                  />
+                  <p class="field-hint" id="e-health_min_profit_factor-hint" data-i18n="settings.e_health_pf_hint"></p>
+                  <p class="field-error" id="e-health_min_profit_factor-error" hidden></p>
+                </div>
+              </div>
+              <p class="form-error" role="alert" data-error hidden></p>
+              <div class="save-bar" data-save-bar hidden>
+                <p class="save-bar-text" data-i18n="settings.unsaved"></p>
+                <button type="button" class="btn btn-ghost btn-sm" data-discard data-i18n="settings.discard"></button>
+                <button type="submit" class="btn btn-sm" data-i18n="common.save"></button>
+              </div>
+            </form>
           </section>
 
-          <section class="card" id="notifications" aria-labelledby="notifications-title">
-            <h2 class="card-title" id="notifications-title" data-i18n="settings.notifications"></h2>
-            <p class="muted text-sm" data-i18n="settings.telegram_hint"></p>
-            <div class="stack-sm">
+          <section
+            class="card settings-panel"
+            id="panel-notifications"
+            role="tabpanel"
+            aria-labelledby="tab-notifications"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.notifications"></h2>
+              <p class="muted text-sm" data-i18n="settings.telegram_hint"></p>
+            </header>
+            <section class="settings-group" aria-labelledby="tg-link-title">
+              <h3 class="group-title" id="tg-link-title" data-i18n="settings.telegram_new"></h3>
               <div>
                 <button
                   type="button"
@@ -195,45 +495,47 @@
                 ></button>
               </div>
               <div class="telegram-code" data-telegram-code aria-live="polite" hidden></div>
-              <h3 class="text-sm" data-i18n="settings.telegram_linked"></h3>
-              <ul class="stack-sm text-sm" role="list" data-telegram-links></ul>
-            </div>
+            </section>
+            <section class="settings-group" aria-labelledby="tg-linked-title">
+              <h3 class="group-title" id="tg-linked-title" data-i18n="settings.telegram_linked"></h3>
+              <ul class="link-list" role="list" data-telegram-links aria-busy="true"></ul>
+            </section>
           </section>
 
-          <section class="card" id="execution" aria-labelledby="execution-title">
-            <h2 class="card-title" id="execution-title" data-i18n="settings.execution"></h2>
-            <div class="broker-panel" data-broker aria-live="polite"></div>
-            <form class="settings-form" data-execution-form novalidate>
-              <fieldset class="stack-sm">
-                <legend class="visually-hidden" data-i18n="settings.execution"></legend>
-                <label class="checkbox"
-                  ><input type="radio" name="execution_mode" value="signals_only" /><span
-                    data-i18n="settings.mode_signals_only"
-                  ></span
-                ></label>
-                <label class="checkbox"
-                  ><input type="radio" name="execution_mode" value="semi_auto" aria-describedby="mode-hint" /><span
-                    data-i18n="settings.mode_semi_auto"
-                  ></span
-                ></label>
-                <label class="checkbox"
-                  ><input type="radio" name="execution_mode" value="auto" aria-describedby="mode-hint" /><span
-                    data-i18n="settings.mode_auto"
-                  ></span
-                ></label>
-                <p class="muted text-xs" id="mode-hint" data-mode-hint></p>
-              </fieldset>
-              <p class="form-error" role="alert" hidden data-error></p>
-            </form>
+          <section
+            class="card settings-panel"
+            id="panel-security"
+            role="tabpanel"
+            aria-labelledby="tab-security"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.tab_security"></h2>
+              <p class="muted text-sm" data-i18n="settings.security_hint"></p>
+            </header>
+            <section class="settings-group" aria-labelledby="account-title">
+              <h3 class="group-title" id="account-title" data-i18n="settings.account"></h3>
+              <dl class="kv" data-account-info></dl>
+            </section>
+            <section class="settings-group" aria-labelledby="twofa-title">
+              <h3 class="group-title" id="twofa-title" data-i18n="settings.twofa"></h3>
+              <div class="stack" data-twofa></div>
+            </section>
           </section>
 
-          <section class="card" id="security" aria-labelledby="security-title">
-            <h2 class="card-title" id="security-title" data-i18n="settings.security"></h2>
-            <div class="stack" data-twofa></div>
-          </section>
-
-          <section class="card" id="prefs" aria-labelledby="prefs-title">
-            <h2 class="card-title" id="prefs-title" data-i18n="settings.prefs"></h2>
+          <section
+            class="card settings-panel"
+            id="panel-prefs"
+            role="tabpanel"
+            aria-labelledby="tab-prefs"
+            tabindex="0"
+            hidden
+          >
+            <header class="panel-head">
+              <h2 class="card-title" data-i18n="settings.prefs"></h2>
+              <p class="muted text-sm" data-i18n="settings.prefs_hint"></p>
+            </header>
             <form class="settings-form" data-prefs-form novalidate>
               <div class="settings-grid">
                 <div class="field">
@@ -257,7 +559,11 @@
                 </div>
               </div>
               <p class="form-error" role="alert" data-error hidden></p>
-              <div><button type="submit" class="btn" data-i18n="common.save"></button></div>
+              <div class="save-bar" data-save-bar hidden>
+                <p class="save-bar-text" data-i18n="settings.unsaved"></p>
+                <button type="button" class="btn btn-ghost btn-sm" data-discard data-i18n="settings.discard"></button>
+                <button type="submit" class="btn btn-sm" data-i18n="common.save"></button>
+              </div>
             </form>
           </section>
         </div>

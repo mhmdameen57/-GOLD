@@ -1,73 +1,88 @@
+// Public status page (P0-T05, redesign 2026-12): GET /health, no sign-in. One verdict at the top,
+// then each dependency with its response time or error type. Re-checks every 30 s.
 import { request } from '../core/api.js';
+import { boot } from '../core/boot.js';
+import { h } from '../core/dom.js';
+import { formatNumber, formatTime } from '../core/format.js';
+import { getLanguage, hasKey, setLanguage, t } from '../core/i18n.js';
 
-const LABELS = {
-  database: 'قاعدة البيانات',
-  redis: 'Redis',
-};
-const STATE_TEXT = {
-  up: 'يعمل',
-  down: 'متوقف',
-  pending: 'جارٍ الفحص…',
-};
+await boot({ realtime: false, requireAuth: false });
+const { badge } = await import('../core/ui.js');
 
-const list = document.querySelector('[data-checks]');
-const overall = document.querySelector('[data-overall]');
-const version = document.querySelector('[data-version]');
-const checkedAt = document.querySelector('[data-checked-at]');
-const button = document.querySelector('[data-refresh]');
+const $ = (sel) => document.querySelector(sel);
+const list = $('[data-checks]');
+const overall = $('[data-overall]');
+const hero = $('[data-overall-box]');
+const button = $('[data-refresh]');
+let last = null; // { state, data, at }
 
-function row(name, state, latencyMs) {
-  const li = document.createElement('li');
-  const label = document.createElement('span');
-  label.textContent = LABELS[name] ?? name;
+$('[data-lang]').addEventListener('click', () => setLanguage(getLanguage() === 'ar' ? 'en' : 'ar'));
 
-  const badge = document.createElement('span');
-  badge.className = 'badge';
-  badge.dataset.state = state;
-  badge.textContent = STATE_TEXT[state];
-  if (state === 'up' && typeof latencyMs === 'number') {
-    const ms = document.createElement('span');
-    ms.className = 'num';
-    ms.textContent = ` ${latencyMs} ms`;
-    badge.append(ms);
-  }
-
-  li.append(label, badge);
-  return li;
+function row(name, check) {
+  const up = check.status === 'up';
+  return h(
+    'li',
+    { class: 'check-row', dataset: { check: name, state: check.status } },
+    h(
+      'span',
+      { class: 'check-name' },
+      hasKey(`statuspage.svc_${name}`) ? t(`statuspage.svc_${name}`) : name,
+    ),
+    h(
+      'span',
+      { class: 'check-facts' },
+      typeof check.latency_ms === 'number'
+        ? h(
+            'span',
+            { class: 'muted text-sm num' },
+            `${formatNumber(check.latency_ms, { digits: 1 })} ms`,
+          )
+        : null,
+      check.error ? h('span', { class: 'muted text-xs mono', dir: 'ltr' }, check.error) : null,
+      badge(up ? 'success' : 'danger', t(up ? 'statuspage.up' : 'statuspage.down')),
+    ),
+  );
 }
 
-function setOverall(state, text) {
-  overall.dataset.state = state;
-  overall.textContent = text;
+function render() {
+  const state = last?.state ?? 'pending';
+  hero.dataset.state = state;
+  overall.removeAttribute('data-i18n');
+  const verdict = t(`statuspage.overall_${state}`);
+  if (overall.textContent !== verdict) overall.textContent = verdict; // live region: changes only
+  button.textContent = t('statuspage.recheck');
+  if (!last) return;
+  list.removeAttribute('aria-busy');
+  if (last.data) {
+    list.replaceChildren(...Object.entries(last.data.checks).map(([name, c]) => row(name, c)));
+    $('[data-version]').textContent = last.data.version;
+  } else {
+    list.replaceChildren(row('api', { status: 'down' }));
+  }
+  $('[data-checked-at]').textContent = formatTime(last.at, { seconds: true });
 }
 
 async function refresh() {
   button.disabled = true;
-  setOverall('pending', STATE_TEXT.pending);
+  button.setAttribute('aria-busy', 'true');
   try {
     const { data } = await request('/health', {
       timeoutMs: 8000,
       acceptStatuses: [503],
       raw: true,
     });
-    list.replaceChildren(
-      ...Object.entries(data.checks).map(([name, c]) => row(name, c.status, c.latency_ms)),
-    );
-    setOverall(
-      data.status === 'ok' ? 'up' : 'down',
-      data.status === 'ok' ? 'كل الخدمات تعمل' : 'بعض الخدمات متوقفة',
-    );
-    version.textContent = data.version;
+    last = { state: data.status === 'ok' ? 'up' : 'down', data, at: new Date() };
   } catch {
-    list.replaceChildren(row('api', 'down'));
-    setOverall('down', 'تعذّر الوصول إلى الخادم');
+    last = { state: 'unreachable', data: null, at: new Date() };
   } finally {
-    checkedAt.textContent = new Intl.DateTimeFormat('ar', { timeStyle: 'medium' }).format(
-      new Date(),
-    );
     button.disabled = false;
+    button.removeAttribute('aria-busy');
   }
+  render();
 }
 
+document.addEventListener('languagechange', render);
 button.addEventListener('click', refresh);
-refresh();
+render();
+await refresh();
+setInterval(refresh, 30000);

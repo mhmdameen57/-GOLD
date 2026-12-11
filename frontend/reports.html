@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>التقارير — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/reports.css" />
+    <script type="module" src="/assets/js/pages/reports.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="reports.title"></h1>
+          <p class="muted" data-i18n="reports.subtitle"></p>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-generate hidden>
+            <span data-i18n="reports.generate"></span>
+          </button>
+        </div>
+      </header>
+
+      <p class="visually-hidden" role="status" data-announce></p>
+
+      <div class="split rp-split">
+        <section class="card rp-archive" aria-labelledby="rp-archive-title">
+          <div class="card-header">
+            <h2 class="card-title" id="rp-archive-title" data-i18n="reports.archive_title"></h2>
+            <span class="muted text-sm" data-count></span>
+          </div>
+          <div data-archive aria-busy="true"></div>
+        </section>
+
+        <article class="card split-detail rp-reader" aria-labelledby="rp-reader-title" data-reader>
+          <h2 class="visually-hidden" id="rp-reader-title" data-i18n="reports.reader_title"></h2>
+          <div data-reader-body></div>
+        </article>
+      </div>
+
+      <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

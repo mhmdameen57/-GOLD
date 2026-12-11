@@ -1,22 +1,104 @@
-.bt-layout {
+/*
+ * Backtest lab (redesign v2): a sticky configuration panel on the inline-start side, results
+ * (status, tabs) with history and comparison beside it. Phones: the panel sits above the
+ * results and folds away.
+ */
+
+.bt-lab {
   display: grid;
-  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
-  margin-block-end: var(--space-4);
 }
 
-.bt-form fieldset {
+.bt-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* --- Configuration panel -------------------------------------------------------------------- */
+
+.bt-config {
+  position: sticky;
+  inset-block-start: calc(var(--topbar-size) + var(--space-4));
+  max-block-size: calc(100vh - var(--topbar-size) - var(--space-8));
+  overflow-y: auto;
+  padding-block-end: 0;
+  overscroll-behavior: contain;
+}
+
+.bt-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-3);
+}
+
+.bt-config-head .card-title {
+  margin: 0;
+}
+
+.bt-config-toggle {
+  display: none;
+}
+
+.bt-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.bt-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
   min-inline-size: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 0 var(--space-4);
   border: 0;
+  border-block-end: 1px solid var(--color-border-subtle);
 }
 
-.bt-form legend {
+.bt-group > legend,
+.bt-costs > summary {
+  padding: 0;
+  margin-block-end: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+}
+
+.bt-costs > summary {
+  display: grid;
+  gap: 2px;
+  min-block-size: var(--touch-target);
+  align-content: center;
+  margin: 0;
+  cursor: pointer;
+}
+
+.bt-costs > summary > :first-child::after {
+  content: ' ▾';
+}
+
+.bt-costs[open] > summary {
   margin-block-end: var(--space-2);
+}
+
+.bt-label {
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
+}
+
+.bt-mode {
+  display: flex;
+}
+
+.bt-mode button {
+  flex: 1;
 }
 
 .bt-row {
@@ -35,21 +117,64 @@
   font-size: var(--fs-xs);
 }
 
-.bt-metrics {
+/* The run button stays in reach while the panel scrolls. */
+.bt-submit-bar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
-  margin-block-end: var(--space-4);
+  gap: var(--space-2);
+  margin-inline: calc(var(--space-5) * -1);
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  border-block-start: 1px solid var(--color-border-subtle);
+  background: var(--color-surface);
+}
+
+.bt-submit {
+  inline-size: 100%;
+}
+
+/* --- Results ----------------------------------------------------------------------------- */
+
+.bt-result-card {
+  min-block-size: 280px;
+}
+
+.bt-result-head {
+  align-items: flex-start;
+}
+
+.bt-panel:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: var(--space-1);
+}
+
+.bt-panel > * + * {
+  margin-block-start: var(--space-4);
+}
+
+.bt-metrics {
+  --cols: 4;
+  --cols-md: 2;
+  --cols-sm: 2;
 }
 
 .bt-gate {
   display: grid;
   gap: var(--space-2);
-  margin-block-end: var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--color-border);
+  border-inline-start-width: 4px;
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
+}
+
+.bt-gate[data-gate='passed'] {
+  border-inline-start-color: var(--color-success);
+}
+
+.bt-gate[data-gate='failed'] {
+  border-inline-start-color: var(--color-warning);
 }
 
 .bt-gate ul {
@@ -71,13 +196,122 @@
   color: var(--color-danger);
 }
 
-.bt-section-title {
-  margin-block: var(--space-6) var(--space-3);
-  font-size: var(--fs-md);
+.bt-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
 }
 
-.bt-history {
-  margin-block-end: var(--space-4);
+.bt-section-title {
+  margin-block-end: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.bt-kv dd {
+  min-inline-size: 0;
+}
+
+.bt-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.bt-nowrap {
+  white-space: nowrap;
+}
+
+.bt-empty .icon {
+  inline-size: 32px;
+  block-size: 32px;
+  color: var(--color-primary);
+}
+
+.bt-after {
+  margin-block-start: var(--space-3);
+}
+
+/* Queued → running → done. */
+.bt-progress {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-6);
+}
+
+.bt-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  font-size: var(--fs-sm);
+}
+
+.bt-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.bt-steps li[data-state='current'] {
+  color: var(--color-text);
+  font-weight: var(--fw-semibold);
+}
+
+.bt-step-dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border: 2px solid currentcolor;
+  border-radius: var(--radius-full);
+}
+
+.bt-steps li[data-state='done'] .bt-step-dot {
+  border-color: var(--color-success);
+  background: var(--color-success);
+}
+
+.bt-steps li[data-state='current'] .bt-step-dot {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.bt-progress-bar {
+  position: relative;
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+}
+
+.bt-progress-bar::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inline-size: 35%;
+  border-radius: inherit;
+  background: var(--color-primary);
+  animation: bt-indeterminate 1.4s var(--ease) infinite;
+}
+
+@keyframes bt-indeterminate {
+  from {
+    inset-inline-start: -35%;
+  }
+
+  to {
+    inset-inline-start: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bt-progress-bar::before {
+    inset-inline-start: 0;
+    inline-size: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
 }
 
 .bt-compare-table {
@@ -85,14 +319,43 @@
 }
 
 @media (width <= 1280px) {
-  .bt-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .bt-columns {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
+/* Tablets and phones: setup above the results, foldable. */
 @media (width <= 1024px) {
-  .bt-layout {
+  .bt-lab {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bt-config {
+    position: static;
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  /* Stays above the bottom tab bar. */
+  .bt-submit-bar {
+    inset-block-end: var(--tabbar-size);
+  }
+
+  .bt-config-toggle {
+    display: inline-flex;
+    min-block-size: var(--touch-target);
+  }
+
+  .bt-config[data-collapsed='true'] {
+    padding-block-end: var(--space-5);
+  }
+
+  .bt-config[data-collapsed='true'] .bt-form {
+    display: none;
+  }
+
+  .bt-config[data-collapsed='true'] .bt-config-head {
+    margin-block-end: 0;
   }
 }
 

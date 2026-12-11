@@ -1,20 +1,376 @@
-/* Signals and trades pages (P4-T15/16): filters, tabs, list cards, drawer content. */
+/*
+ * Signals and trades pages (UI v2).
+ * Signals: master–detail (.split) — a dense signal list with toolbar filters, the selected
+ * signal's details beside it (a drawer at ≤1024px). Trades: summary strip, tabs, execution log.
+ */
 
-.filters {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
-  gap: var(--space-3);
-  align-items: end;
-  margin-block-end: var(--space-4);
+/* --- Signals: master list ------------------------------------------------------------------- */
+
+.master {
+  padding: 0;
+  overflow: hidden;
 }
 
-.filters-actions {
+.master-head {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-2);
+}
+
+.signal-filters {
+  border-block-start: 0;
+}
+
+.signal-filters .field {
+  flex: 1 1 140px;
+}
+
+.filter-status {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--space-1);
+}
+
+.filter-label {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.signal-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signal-row,
+.signal-skeleton {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, auto);
+  gap: var(--space-3);
+  align-items: center;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--color-border-subtle);
+  border-inline-start: 3px solid transparent;
+}
+
+.signal-row {
+  min-block-size: var(--touch-target);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.signal-row:hover {
+  background: var(--color-surface-2);
+}
+
+.signal-row:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.signal-row[aria-current='true'] {
+  border-inline-start-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.signal-row[data-new] .row-title {
+  font-weight: var(--fw-bold);
+}
+
+.row-cell {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.row-title {
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.row-price {
+  justify-items: end;
+  text-align: end;
+}
+
+.row-entry {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.row-state {
+  justify-items: end;
+}
+
+.row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
+}
+
+.row-state .row-sub {
+  justify-content: flex-end;
+}
+
+.new-tag {
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  color: var(--color-text);
+  font-weight: var(--fw-semibold);
+}
+
+.signal-skeleton .skeleton:first-child {
+  inline-size: 3.5rem;
+}
+
+.signal-skeleton .skeleton:nth-child(2) {
+  inline-size: 60%;
+}
+
+.signal-skeleton .skeleton:last-child {
+  inline-size: 4rem;
+}
+
+.signal-skeleton {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-block-size: var(--touch-target);
+}
+
+.list-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+
+/* Direction pill: arrow + word, tinted by side (never colour alone). */
+.dir-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-inline-size: 4.5rem;
+  padding-block: 2px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+}
+
+.dir-pill[data-dir='BUY'] {
+  background: var(--color-buy-bg);
+  color: var(--color-buy);
+}
+
+.dir-pill[data-dir='SELL'] {
+  background: var(--color-sell-bg);
+  color: var(--color-sell);
+}
+
+/* --- Signals: detail panel ------------------------------------------------------------------ */
+
+.signal-detail {
+  padding: var(--space-5);
+}
+
+.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.detail-head {
+  display: grid;
   gap: var(--space-2);
 }
 
-.list-card {
-  margin-block-end: var(--space-4);
+.detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.detail-title {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.detail-figures {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.detail-section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.detail-section > h4 {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.detail-section .broker-list {
+  margin: 0;
+}
+
+.explanation {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+  white-space: pre-line;
+}
+
+.detail-empty {
+  padding-block: var(--space-12);
+}
+
+.detail-empty .icon {
+  inline-size: var(--space-8);
+  block-size: var(--space-8);
+  color: var(--color-primary);
+}
+
+.detail-empty-title {
+  color: var(--color-text);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.detail-loading {
+  gap: var(--space-3);
+}
+
+.skeleton-title {
+  inline-size: 50%;
+  block-size: var(--space-6);
+}
+
+.skeleton-block {
+  block-size: calc(var(--space-12) * 3);
+}
+
+/* Levels ladder: highest price on top, a rail with one mark per level. */
+.ladder {
+  position: relative;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ladder::before {
+  position: absolute;
+  inset-block: var(--space-4);
+  inset-inline-start: calc(var(--space-2) - 1px);
+  inline-size: 2px;
+  background: var(--color-border);
+  content: '';
+}
+
+.rung {
+  --rung-color: var(--color-text-muted);
+
+  display: grid;
+  grid-template-columns: var(--space-4) minmax(0, 1fr) auto minmax(7rem, auto);
+  gap: var(--space-3);
+  align-items: center;
+  padding-block: var(--space-2);
+  border-block-end: 1px dashed var(--color-border-subtle);
+  font-size: var(--fs-sm);
+}
+
+.rung:last-child {
+  border-block-end: 0;
+}
+
+.rung[data-kind='tp'] {
+  --rung-color: var(--color-success);
+}
+
+.rung[data-kind='entry'] {
+  --rung-color: var(--color-primary);
+}
+
+.rung[data-kind='sl'] {
+  --rung-color: var(--color-danger);
+}
+
+.rung[data-kind='now'] {
+  --rung-color: var(--color-info);
+
+  border-radius: var(--radius-sm);
+  background: var(--color-info-bg);
+}
+
+.rung-mark {
+  position: relative;
+  inline-size: 10px;
+  block-size: 10px;
+  justify-self: center;
+  border: 2px solid var(--color-surface);
+  border-radius: 50%;
+  background: var(--rung-color);
+  box-shadow: 0 0 0 1px var(--rung-color);
+}
+
+.rung-label {
+  color: var(--rung-color);
+  font-weight: var(--fw-semibold);
+}
+
+.rung[data-kind='now'] .rung-label {
+  color: var(--color-text);
+}
+
+.rung-price {
+  font-weight: var(--fw-semibold);
+}
+
+.rung-dist {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-2);
+  font-size: var(--fs-xs);
 }
 
 .reject-box {
@@ -32,6 +388,10 @@
   padding-inline-start: var(--space-5);
   list-style: disc;
   font-size: var(--fs-sm);
+}
+
+.mini-scroll {
+  overflow-x: auto;
 }
 
 .mini-table {
@@ -54,14 +414,165 @@
   font-weight: var(--fw-semibold);
 }
 
-@media (width <= 1280px) {
-  .filters {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+/* The side panel is only for wide screens; below, the details open in the drawer. */
+@media (width <= 1024px) {
+  .signal-detail {
+    display: none;
   }
 }
 
 @media (width <= 640px) {
-  .filters {
-    grid-template-columns: minmax(0, 1fr);
+  .signal-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .signal-filters .field {
+    min-inline-size: 0;
+  }
+
+  .filter-status,
+  .signal-filters [data-reset] {
+    grid-column: 1 / -1;
+  }
+
+  .signal-filters [data-reset] {
+    justify-self: end;
+  }
+
+  .filter-status .chips {
+    flex-wrap: nowrap;
+    padding-block-end: var(--space-1);
+    overflow-x: auto;
+  }
+
+  .filter-status .chip {
+    flex: none;
+  }
+
+  /* Phone row: direction + strategy on top, entry and status below. */
+  .signal-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'dir main state'
+      'dir price state';
+    gap: 2px var(--space-3);
+  }
+
+  .signal-row > .dir-pill {
+    grid-area: dir;
+    min-inline-size: 0;
+  }
+
+  .row-main {
+    grid-area: main;
+  }
+
+  .row-price {
+    display: flex;
+    flex-wrap: wrap;
+    grid-area: price;
+    gap: 0 var(--space-2);
+    align-items: baseline;
+    text-align: start;
+  }
+
+  .row-state {
+    grid-area: state;
+  }
+
+  .rung {
+    grid-template-columns: var(--space-4) minmax(0, 1fr) auto;
+  }
+
+  .rung-dist {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+}
+
+/* --- Trades --------------------------------------------------------------------------------- */
+
+.trades-summary {
+  margin-block-end: var(--space-4);
+}
+
+.trades-summary stat-tile[data-sign='pos'] .stat-value {
+  color: var(--color-success);
+}
+
+.trades-summary stat-tile[data-sign='neg'] .stat-value {
+  color: var(--color-danger);
+}
+
+.list-card {
+  margin-block-end: var(--space-4);
+}
+
+.list-card .tabs {
+  margin-block-start: 0;
+}
+
+.tab-count {
+  margin-inline-start: var(--space-1);
+}
+
+.panel-note {
+  margin-block-end: var(--space-3);
+}
+
+.log-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.log-pager {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.exec-status {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.exec-error {
+  max-inline-size: 32ch;
+  color: var(--color-danger);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.exec-error-detail {
+  max-inline-size: 32ch;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* A failed order stands out from the filled ones (its status text says so too). */
+[data-log] tr:has([data-failed]) {
+  background: var(--color-danger-bg);
+}
+
+[data-log] tr:has([data-failed]) td:first-child {
+  border-inline-start: 3px solid var(--color-danger);
+}
+
+@media (width <= 640px) {
+  /* Four tabs stay on one line and scroll sideways instead of wrapping. */
+  .list-card .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .list-card .tab {
+    flex: none;
+    white-space: nowrap;
   }
 }

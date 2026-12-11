@@ -12,6 +12,12 @@ const PAGES = [
   '/guide.html',
   '/admin.html',
   '/register.html',
+  '/status.html',
+  '/404.html',
+  '/levels.html',
+  '/calendar.html',
+  '/reports.html',
+  '/audit.html',
 ];
 
 async function audit(page) {
@@ -34,14 +40,28 @@ for (const path of PAGES) {
   });
 }
 
+test('axe: every settings section', async ({ page }) => {
+  await page.goto('/settings.html?mock=1');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('[role="tab"][aria-selected="true"]')).toHaveCount(1);
+  for (const tab of await page.locator('[role="tab"]').all()) {
+    await tab.click();
+    await page.waitForTimeout(400);
+    expect(await audit(page), await tab.getAttribute('data-tab')).toEqual([]);
+  }
+});
+
 test('axe: login page', async ({ page }) => {
   await page.goto('/?mock=1');
   await page.locator('[data-logout]').click();
   await expect(page).toHaveURL(/login/);
+  // Audit the finished page: under load the labels are still empty for a moment after navigation.
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#auth-title')).not.toBeEmpty();
   expect(await audit(page)).toEqual([]);
 });
 
-test('axe: dashboard and signals drawer in English + dark', async ({ page }) => {
+test('axe: dashboard and signal details in English + dark', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('lang', 'en');
     localStorage.setItem('theme', 'dark');
@@ -49,8 +69,9 @@ test('axe: dashboard and signals drawer in English + dark', async ({ page }) => 
   await page.goto('/?mock=1');
   await page.waitForLoadState('networkidle');
   expect(await audit(page)).toEqual([]);
+  // Beside the list on wide screens, in a drawer at ≤1024px.
   await page.goto('/signals.html?id=sig-1001');
-  await expect(page.locator('dialog.drawer')).toBeVisible();
+  await expect(page.locator('[data-signal-detail="sig-1001"]')).toBeVisible();
   await page.waitForTimeout(400);
   expect(await audit(page)).toEqual([]);
 });

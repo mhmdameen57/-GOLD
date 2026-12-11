@@ -4,18 +4,32 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>الصفحة غير موجودة</title>
+    <title>الصفحة غير موجودة — منصة الذهب</title>
     <script src="/assets/js/core/early-init.js"></script>
-    <link rel="stylesheet" href="/assets/css/tokens.css" />
-    <link rel="stylesheet" href="/assets/css/base.css" />
+    <link rel="stylesheet" href="/assets/css/app.css" />
     <link rel="stylesheet" href="/assets/css/pages/status.css" />
+    <script type="module" src="/assets/js/pages/notfound.js"></script>
   </head>
   <body>
-    <main class="status-page">
-      <section class="status-card">
-        <h1><span class="num">404</span> — الصفحة غير موجودة</h1>
-        <p class="subtitle"><a href="/">العودة إلى الصفحة الرئيسية</a></p>
-      </section>
-    </main>
+    <div class="public-page">
+      <header class="public-top">
+        <a class="public-brand" href="/">
+          <span class="brand-mark" aria-hidden="true">Au</span>
+          <span data-i18n="app.name">منصة الذهب</span>
+          <span class="public-symbol num">XAU/USD</span>
+        </a>
+        <button type="button" class="btn btn-ghost btn-sm" data-lang data-i18n="prefs.language">English</button>
+      </header>
+
+      <main class="public-main notfound" id="main">
+        <p class="notfound-code num" aria-hidden="true">404</p>
+        <h1 data-i18n="notfound.title">الصفحة غير موجودة</h1>
+        <p class="muted" data-i18n="notfound.text">ربما تغيّر الرابط أو حُذفت الصفحة.</p>
+        <div class="row notfound-actions">
+          <a class="btn" href="/" data-i18n="notfound.home">العودة إلى لوحة التحكم</a>
+          <a class="btn btn-secondary" href="/status.html" data-i18n="notfound.status">حالة النظام</a>
+        </div>
+      </main>
+    </div>
   </body>
 </html>

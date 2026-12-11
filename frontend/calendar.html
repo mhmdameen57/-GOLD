@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>التقويم الاقتصادي — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/calendar.css" />
+    <script type="module" src="/assets/js/pages/calendar.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="calendar.title"></h1>
+          <p class="muted" data-i18n="calendar.subtitle"></p>
+        </div>
+        <div class="page-actions">
+          <div class="segmented" role="group" data-i18n-attr="aria-label:calendar.range" data-range>
+            <button
+              type="button"
+              data-range-value="today"
+              aria-pressed="false"
+              data-i18n="calendar.range_today"
+            ></button>
+            <button type="button" data-range-value="week" aria-pressed="true" data-i18n="calendar.range_week"></button>
+            <button type="button" data-range-value="next" aria-pressed="false" data-i18n="calendar.range_next"></button>
+          </div>
+        </div>
+      </header>
+
+      <p class="banner banner-info" data-news-filter></p>
+
+      <!-- The next high-impact event, counting down. -->
+      <section class="card cal-next" aria-labelledby="cal-next-title" data-next aria-busy="true">
+        <h2 class="cal-next-eyebrow" id="cal-next-title" data-i18n="calendar.next_title"></h2>
+        <div class="cal-next-body" data-next-body>
+          <span class="skeleton cal-next-skeleton"></span>
+        </div>
+      </section>
+
+      <section class="card cal-card" aria-labelledby="cal-agenda-title">
+        <div class="card-header">
+          <h2 class="card-title" id="cal-agenda-title" data-i18n="calendar.agenda_title"></h2>
+          <span class="muted text-sm" data-count aria-live="polite"></span>
+        </div>
+        <div class="toolbar cal-toolbar">
+          <div class="cal-filter">
+            <span class="cal-filter-label" id="cal-impact-label" data-i18n="calendar.impact"></span>
+            <div class="chips" role="group" aria-labelledby="cal-impact-label" data-impact-chips></div>
+          </div>
+          <div class="field">
+            <label for="cal-country" data-i18n="calendar.country"></label>
+            <select id="cal-country" class="select" data-country></select>
+          </div>
+          <label class="cal-check">
+            <input type="checkbox" data-hide-past />
+            <span data-i18n="calendar.hide_past"></span>
+          </label>
+        </div>
+        <div data-agenda aria-busy="true"></div>
+      </section>
+    </app-shell>
+  </body>
+</html>

@@ -26,6 +26,8 @@ export function authRoutes(fixture) {
   const me = async () => {
     const user = await fixture('me');
     if (auth.twoFactor !== null) user.two_factor_enabled = auth.twoFactor;
+    // localStorage mock_role=user: a non-admin session (tests of the admin-only parts).
+    if (load('mock_role')) user.role = load('mock_role');
     return user;
   };
   const checkCode = (code) => code === DEMO.code || /^[0-9a-f]{4}-[0-9a-f]{4}$/.test(code ?? '');
@@ -151,12 +153,150 @@ export async function allTrades(resolvedFixture, price) {
   );
 }
 
+const isMockAdmin = () => (load('mock_role') ?? 'admin') === 'admin';
+
+// Same shape as app.risk.prop.report().
+const MOCK_PROP = {
+  initial_balance: 10000,
+  equity: 10051,
+  daily_loss: 180,
+  daily_limit: 500,
+  daily_cap: 400,
+  total_loss: 0,
+  total_limit: 1000,
+  total_cap: 800,
+  profit: 51,
+  profit_target: 800,
+  trading_days: 3,
+  min_trading_days: 5,
+  day_profit: -180,
+  day_profit_cap: null,
+};
+
+/**
+ * Broker executions from earlier sessions (GET /executions, newest first): an open position, a
+ * closed winner and loser, and two orders the broker refused. None belongs to an active signal,
+ * so "execute" stays available on those (P5 tests).
+ */
+export function executionLog(price) {
+  const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+  const p = (offset) => round(price + offset, 2);
+  const row = (fields) => ({
+    stage: 0,
+    actor: 'auto',
+    broker: 'mt5',
+    account: '5039874@MetaQuotes-Demo',
+    symbol: 'XAUUSD',
+    remaining_lots: fields.lots,
+    risk_amount: null,
+    risk_budget: null,
+    tp1: null,
+    opened_at: null,
+    closed_at: null,
+    close_reason: null,
+    pnl: null,
+    error_code: null,
+    error_message: null,
+    resting: false,
+    order_kind: 'MARKET',
+    expires_at: null,
+    ...fields,
+  });
+  return [
+    row({
+      id: 'ex-sig-0998',
+      signal_id: 'sig-0998',
+      status: 'open',
+      actor: `user:${DEMO.email}`,
+      side: 'BUY',
+      lots: 0.08,
+      risk_amount: 96,
+      requested_price: p(-18.1),
+      fill_price: p(-18),
+      stop_loss: p(-30),
+      take_profit: p(42),
+      tp1: p(24),
+      ticket: '4821',
+      opened_at: at(290),
+    }),
+    row({
+      id: 'ex-sig-0994',
+      signal_id: 'sig-0994',
+      status: 'failed',
+      actor: 'telegram:412093311',
+      side: 'SELL',
+      lots: 0.05,
+      requested_price: p(6.4),
+      fill_price: null,
+      stop_loss: p(15),
+      take_profit: p(-12),
+      ticket: null,
+      error_code: 'PRICE_CHANGED',
+      error_message: 'TRADE_RETCODE_PRICE_CHANGED (10020): prices changed',
+    }),
+    row({
+      id: 'ex-sig-0985',
+      signal_id: 'sig-0985',
+      status: 'closed',
+      stage: 1,
+      side: 'BUY',
+      lots: 0.1,
+      remaining_lots: 0,
+      risk_amount: 100,
+      requested_price: p(-40.2),
+      fill_price: p(-40),
+      stop_loss: p(-40),
+      take_profit: p(-10),
+      tp1: p(-25),
+      ticket: '4790',
+      opened_at: at(47 * 60),
+      closed_at: at(40 * 60),
+      close_reason: 'tp2',
+      pnl: 150,
+    }),
+    row({
+      id: 'ex-sig-0982',
+      signal_id: 'sig-0982',
+      status: 'failed',
+      side: 'BUY',
+      lots: 0.12,
+      requested_price: p(-31),
+      fill_price: null,
+      stop_loss: p(-42),
+      take_profit: p(-8),
+      ticket: null,
+      error_code: 'NO_MONEY',
+      error_message: 'TRADE_RETCODE_NO_MONEY (10019): not enough money',
+    }),
+    row({
+      id: 'ex-sig-0980',
+      signal_id: 'sig-0980',
+      status: 'closed',
+      side: 'SELL',
+      lots: 0.09,
+      remaining_lots: 0,
+      risk_amount: 99,
+      requested_price: p(12),
+      fill_price: p(11.9),
+      stop_loss: p(23),
+      take_profit: p(-22),
+      tp1: p(-5),
+      ticket: '4772',
+      opened_at: at(72 * 60),
+      closed_at: at(70 * 60),
+      close_reason: 'sl',
+      pnl: -99,
+    }),
+  ];
+}
+
 export function tradeRoutes({ resolvedFixture, priceNow, broadcast }) {
   return [
     [
       'GET',
       /^\/trades$/,
       async ({ query }) => {
+        if (!isMockAdmin()) return error(403, 'FORBIDDEN', 'Admin only');
         let items = await allTrades(resolvedFixture, priceNow());
         if (query?.state) items = items.filter((t) => t.state === query.state);
         return ok({ items, total: items.length });
@@ -193,6 +333,7 @@ export function tradeRoutes({ resolvedFixture, priceNow, broadcast }) {
       'GET',
       /^\/account$/,
       async () => {
+        if (!isMockAdmin()) return error(403, 'FORBIDDEN', 'Admin only');
         const trades = await allTrades(resolvedFixture, priceNow());
         const open = trades.filter((t) => t.state === 'open');
         const floating = open.reduce((sum, t) => sum + (t.pnl ?? 0), 0);
@@ -211,8 +352,12 @@ export function tradeRoutes({ resolvedFixture, priceNow, broadcast }) {
             percent: pct,
           };
         };
+        // localStorage mock_prop=1: a funded demo account with the firm's limits (app.risk.prop).
+        const funded = load('mock_prop') === '1';
         return ok({
-          mode: 'paper',
+          mode: funded ? 'demo' : 'paper',
+          broker_account: funded ? '5039874@MetaQuotes-Demo' : null,
+          prop: funded ? MOCK_PROP : null,
           balance: round(balance, 2),
           equity: round(balance + floating, 2),
           floating: round(floating, 2),
@@ -368,7 +513,7 @@ export function performance(fromIso) {
 // Settings, strategies, telegram, admin
 // ---------------------------------------------------------------------------
 
-const state = { settings: null, configs: null, links: [] };
+const state = { settings: null, configs: null, links: [], engine: null };
 
 const DISABLED = {
   trend_pullback: 'NO_EDGE_P2',
@@ -454,22 +599,108 @@ export function settingsRoutes(fixture) {
         }),
     ],
     ['GET', /^\/telegram\/links$/, () => ok(state.links)],
+    ...engineRoutes(fixture),
   ];
 }
 
 /** No mock strategy has a backtest that passes the gate, like the real research so far. */
+const MOCK_BACKTESTS = {
+  // Same run as the performance comparison: 433 trades, PF 1.18 — under the 1.3 gate.
+  london_breakout: {
+    run_id: 'bt-mock',
+    gate: {
+      passed: false,
+      checks: {
+        profit_factor: { value: 1.1819, min: 1.3, ok: false },
+        max_drawdown_pct: { value: 9.42, max: 15, ok: true },
+        trades: { value: 433, min: 30, ok: true },
+      },
+    },
+  },
+};
+
 function eligibility(config) {
+  const record = {
+    trades: config.name === 'london_breakout' ? 23 : 0,
+    profit_factor: config.name === 'london_breakout' ? 1.42 : null,
+    max_drawdown_pct: config.name === 'london_breakout' ? 2.1 : 0,
+    passed: false,
+    needed: 100,
+  };
   const criteria = [
     { key: 'enabled', ok: config.enabled, value: config.enabled },
     { key: 'not_disabled', ok: !config.disabled_reason, value: config.disabled_reason },
     {
       key: 'proven',
       ok: false,
-      value: { backtest: null, track_record: { trades: 0, profit_factor: null, passed: false } },
+      value: { backtest: MOCK_BACKTESTS[config.name] ?? null, track_record: record },
     },
     { key: 'healthy', ok: true, value: true },
   ];
-  return { strategy: config.name, eligible: false, criteria };
+  return {
+    strategy: config.name,
+    eligible: false,
+    eligible_unproven: criteria.every((c) => c.ok || c.key === 'proven'),
+    demo_only: false,
+    criteria,
+  };
+}
+
+/** GET/PUT /engine/settings (app.api.v1.signals.EngineSettingsIO): the engine's full document. */
+const ENGINE_EXTRA = {
+  news_countries: 'USD',
+  max_spread_multiple: 2,
+  health_window: 40,
+  health_min_profit_factor: 1,
+};
+const ENGINE_LIMITS = {
+  min_confidence: [0, 1],
+  news_filter_minutes: [0, 240],
+  max_spread_multiple: [0, 20],
+  risk_percent: [0, 2],
+  daily_loss_limit_percent: [0, 10],
+  weekly_loss_limit_percent: [0, 20],
+  max_open_trades: [1, 10],
+  min_risk_reward: [0, 10],
+  account_balance: [0, 100000000],
+  health_window: [10, 500],
+  health_min_profit_factor: [0, 5],
+};
+
+function engineRoutes(fixture) {
+  const view = async () => {
+    const s = await currentSettings(fixture);
+    state.engine ??= { ...ENGINE_EXTRA };
+    return {
+      ...Object.fromEntries(Object.keys(ENGINE_LIMITS).map((k) => [k, s[k] ?? state.engine[k]])),
+      ...state.engine,
+      allowed_sessions: s.allowed_sessions.join(','),
+    };
+  };
+  return [
+    ['GET', /^\/engine\/settings$/, async () => ok(await view())],
+    [
+      'PUT',
+      /^\/engine\/settings$/,
+      async ({ body }) => {
+        const bad = (field) =>
+          error(422, 'VALIDATION_ERROR', 'Invalid request', {
+            fields: [{ loc: ['body', field], msg: 'out of range', type: 'value_error' }],
+          });
+        for (const [key, [min, max]] of Object.entries(ENGINE_LIMITS)) {
+          const v = body?.[key];
+          if (typeof v !== 'number' || v < min || v > max) return bad(key);
+        }
+        if (!/^[A-Z]{3}(,[A-Z]{3})*$/.test(body?.news_countries ?? ''))
+          return bad('news_countries');
+        const s = await currentSettings(fixture);
+        for (const key of Object.keys(ENGINE_LIMITS)) if (key in s) s[key] = body[key];
+        s.allowed_sessions = String(body.allowed_sessions).split(',');
+        for (const key of Object.keys(ENGINE_EXTRA)) state.engine[key] = body[key];
+        return ok(await view());
+      },
+    ],
+  ];
 }
 
 const users = [

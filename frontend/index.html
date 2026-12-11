@@ -12,10 +12,23 @@
   </head>
   <body>
     <app-shell>
+      <!-- Trading desk (UI v2): what the market is doing (pulse), the chart beside the next
+           action and the risk room left today, then the open trades / signals / report dock.
+           Balance, equity and today's P/L live in the shell's market bar. -->
       <header class="page-header">
         <div>
           <h1 data-i18n="dashboard.title"></h1>
           <p class="muted" data-i18n="dashboard.subtitle"></p>
+        </div>
+        <div class="page-actions">
+          <a class="btn btn-ghost btn-sm" href="/trades.html" data-admin-only hidden>
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#trades" /></svg>
+            <span data-i18n="dashboard.go_trades"></span>
+          </a>
+          <a class="btn btn-secondary btn-sm" href="/signals.html">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#signal" /></svg>
+            <span data-i18n="dashboard.go_signals"></span>
+          </a>
         </div>
       </header>
 
@@ -23,62 +36,111 @@
       <p class="banner banner-warning" role="status" data-kill-banner hidden></p>
       <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
 
-      <section class="dash-tiles stat-strip section-gap" data-i18n-attr="aria-label:dashboard.today">
-        <stat-tile data-tile="balance" label-key="dashboard.balance"></stat-tile>
-        <stat-tile data-tile="today" label-key="dashboard.today_pnl"></stat-tile>
-        <stat-tile data-tile="daily" label-key="dashboard.daily_left"></stat-tile>
-        <stat-tile data-tile="open" label-key="dashboard.open_trades"></stat-tile>
+      <section class="desk-pulse section-gap" aria-labelledby="desk-pulse-title">
+        <h2 class="visually-hidden" id="desk-pulse-title" data-i18n="dashboard.pulse"></h2>
+        <dl class="pulse" data-market aria-busy="true"></dl>
       </section>
 
-      <section class="dash-prop section-gap" aria-labelledby="dash-prop" data-prop hidden>
-        <h2 class="card-title" id="dash-prop" data-i18n="dashboard.prop_title"></h2>
-        <div class="dash-tiles stat-strip">
-          <stat-tile data-tile="prop-daily" label-key="dashboard.prop_daily"></stat-tile>
-          <stat-tile data-tile="prop-total" label-key="dashboard.prop_total"></stat-tile>
-          <stat-tile data-tile="prop-profit" label-key="dashboard.prop_profit"></stat-tile>
-          <stat-tile data-tile="prop-days" label-key="dashboard.prop_days"></stat-tile>
-        </div>
-      </section>
-
-      <!-- Market first (chart + what the session looks like), then what is at stake now:
-           open trades beside the active signals, then the daily report. -->
-      <div class="page-grid section-gap">
-        <section class="card span-8 dash-chart" aria-labelledby="dash-chart-title">
-          <h2 class="visually-hidden" id="dash-chart-title" data-i18n="chart.label"></h2>
+      <div class="page-grid desk-main section-gap">
+        <section class="card span-8 desk-chart" aria-labelledby="desk-chart-title">
+          <h2 class="visually-hidden" id="desk-chart-title" data-chart-title></h2>
           <price-chart timeframe="H1" timeframes="M1,M5,M15,H1,H4,D1" structure></price-chart>
         </section>
 
-        <section class="card span-4 dash-market-card" aria-labelledby="dash-market">
-          <h2 class="card-title" id="dash-market" data-i18n="dashboard.market"></h2>
-          <dl class="kv dash-market" data-market aria-busy="true"></dl>
-        </section>
-      </div>
+        <div class="span-4 desk-side">
+          <section class="card desk-next" aria-labelledby="desk-next-title">
+            <div class="desk-card-head">
+              <h2 class="card-title" id="desk-next-title" data-i18n="dashboard.next_action"></h2>
+              <p class="muted text-xs" data-i18n="dashboard.next_action_hint"></p>
+            </div>
+            <div data-next aria-busy="true"></div>
+          </section>
 
-      <div class="page-grid align-start section-gap">
-        <section class="card span-5" aria-labelledby="dash-trades">
-          <div class="card-header">
-            <h2 class="card-title" id="dash-trades" data-i18n="dashboard.open_trades"></h2>
-            <a class="link-btn" href="/trades.html" data-i18n="common.view_all"></a>
-          </div>
-          <data-table page-size="5" caption-key="dashboard.open_trades" data-trades></data-table>
-        </section>
+          <section class="card desk-risk" aria-labelledby="desk-risk-title" data-risk data-admin-only hidden>
+            <div class="desk-card-head">
+              <h2 class="card-title" id="desk-risk-title" data-i18n="dashboard.risk_title"></h2>
+              <p class="muted text-xs" data-risk-note></p>
+            </div>
+            <div class="stack-sm desk-meters" data-risk-body aria-busy="true"></div>
+            <div class="desk-prop" data-prop hidden>
+              <h3 class="desk-subtitle" data-i18n="dashboard.prop_title"></h3>
+              <div class="stack-sm desk-meters" data-prop-body></div>
+            </div>
+          </section>
 
-        <section class="card span-7" aria-labelledby="dash-signals">
-          <div class="card-header">
-            <h2 class="card-title" id="dash-signals" data-i18n="dashboard.active_signals"></h2>
-            <a class="link-btn" href="/signals.html?status=active" data-i18n="common.view_all"></a>
-          </div>
-          <div class="stack" data-signals aria-live="polite"></div>
-        </section>
-      </div>
-
-      <section class="card dash-report" aria-labelledby="dash-report">
-        <div class="card-header">
-          <h2 class="card-title" id="dash-report" data-i18n="report.title"></h2>
-          <button type="button" class="link-btn" data-report-generate hidden data-i18n="report.generate"></button>
+          <section class="card desk-sessions" aria-labelledby="desk-sessions-title">
+            <div class="desk-card-head">
+              <h2 class="card-title" id="desk-sessions-title" data-i18n="dashboard.sessions_title"></h2>
+              <p class="muted text-xs" data-sessions-zone></p>
+            </div>
+            <div data-sessions></div>
+          </section>
         </div>
-        <div class="stack-sm" data-report aria-live="polite"></div>
-      </section>
+
+        <section class="card span-8 desk-dock" aria-labelledby="desk-dock-title">
+          <h2 class="visually-hidden" id="desk-dock-title" data-i18n="dashboard.dock"></h2>
+          <div class="tabs" role="tablist" data-i18n-attr="aria-label:dashboard.dock">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-trades"
+              aria-controls="panel-trades"
+              aria-selected="false"
+              tabindex="-1"
+              data-tab="trades"
+              data-admin-only
+              hidden
+            ></button>
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-signals"
+              aria-controls="panel-signals"
+              aria-selected="true"
+              data-tab="signals"
+            ></button>
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-report"
+              aria-controls="panel-report"
+              aria-selected="false"
+              tabindex="-1"
+              data-tab="report"
+            ></button>
+          </div>
+
+          <div role="tabpanel" id="panel-trades" aria-labelledby="tab-trades" tabindex="0" hidden>
+            <data-table page-size="5" caption-key="dashboard.open_trades" data-trades></data-table>
+            <p class="desk-panel-foot">
+              <a class="link-btn" href="/trades.html" data-i18n="common.view_all"></a>
+            </p>
+          </div>
+
+          <div role="tabpanel" id="panel-signals" aria-labelledby="tab-signals" tabindex="0">
+            <data-table page-size="5" row-clickable caption-key="dashboard.active_signals" data-signals></data-table>
+            <p class="desk-panel-foot">
+              <a class="link-btn" href="/signals.html?status=active" data-i18n="common.view_all"></a>
+            </p>
+          </div>
+
+          <div role="tabpanel" id="panel-report" aria-labelledby="tab-report" tabindex="0" hidden>
+            <div class="stack-sm" data-report aria-live="polite"></div>
+            <p class="desk-panel-foot">
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-report-generate
+                hidden
+                data-i18n="report.generate"
+              ></button>
+            </p>
+          </div>
+        </section>
+      </div>
 
       <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
     </app-shell>

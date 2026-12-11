@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>المستويات والمؤشرات — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/levels.css" />
+    <script type="module" src="/assets/js/pages/levels.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="levels.title"></h1>
+          <p class="muted" data-i18n="levels.subtitle"></p>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-refresh>
+            <span data-i18n="levels.refresh"></span>
+          </button>
+        </div>
+      </header>
+
+      <p class="banner banner-warning" role="status" data-stale hidden></p>
+
+      <!-- Where the price sits right now: the live quote and the nearest level on each side. -->
+      <section class="lv-quote" aria-labelledby="lv-quote-title" data-quote>
+        <h2 class="visually-hidden" id="lv-quote-title" data-i18n="levels.quote_title"></h2>
+        <div class="lv-quote-item lv-quote-price">
+          <span class="lv-quote-label" data-i18n="levels.price_now"></span>
+          <span class="lv-quote-value num" data-q="price">—</span>
+          <span class="lv-quote-foot" data-q="price-at"></span>
+        </div>
+        <div class="lv-quote-item" data-side="above">
+          <span class="lv-quote-label" data-i18n="levels.nearest_above"></span>
+          <span class="lv-quote-value num" data-q="above">—</span>
+          <span class="lv-quote-foot num" data-q="above-dist"></span>
+        </div>
+        <div class="lv-quote-item" data-side="below">
+          <span class="lv-quote-label" data-i18n="levels.nearest_below"></span>
+          <span class="lv-quote-value num" data-q="below">—</span>
+          <span class="lv-quote-foot num" data-q="below-dist"></span>
+        </div>
+        <div class="lv-quote-item">
+          <span class="lv-quote-label" data-i18n="levels.daily_pivot"></span>
+          <span class="lv-quote-value num" data-q="pivot">—</span>
+          <span class="lv-quote-foot" data-q="pivot-side"></span>
+        </div>
+      </section>
+
+      <div class="lv-layout">
+        <section class="card lv-ladder-card" aria-labelledby="lv-ladder-title">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="lv-ladder-title" data-i18n="levels.ladder_title"></h2>
+              <p class="card-subtitle" data-i18n="levels.ladder_hint"></p>
+            </div>
+            <div class="segmented" role="group" data-i18n-attr="aria-label:levels.timeframe" data-level-tf>
+              <button type="button" data-tf="H1" aria-pressed="false">H1</button>
+              <button type="button" data-tf="H4" aria-pressed="true">H4</button>
+              <button type="button" data-tf="D1" aria-pressed="false">D1</button>
+            </div>
+          </div>
+          <div class="lv-ladder-body" data-ladder-body aria-live="off">
+            <ol class="ladder" data-ladder aria-busy="true"></ol>
+          </div>
+        </section>
+
+        <div class="lv-side">
+          <section class="card" aria-labelledby="lv-pivots-title">
+            <h2 class="card-title" id="lv-pivots-title" data-i18n="levels.pivots_title"></h2>
+            <p class="muted text-sm" data-i18n="levels.pivots_hint"></p>
+            <div data-pivots aria-busy="true"></div>
+          </section>
+
+          <section class="card lv-ind" aria-labelledby="lv-ind-title">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="lv-ind-title" data-i18n="levels.ind_title"></h2>
+                <p class="card-subtitle" data-ind-asof></p>
+              </div>
+            </div>
+            <div class="tabs" role="tablist" data-i18n-attr="aria-label:levels.timeframe" data-ind-tabs>
+              <button type="button" role="tab" class="tab" id="ind-tab-M15" aria-controls="ind-panel" data-tf="M15">
+                M15
+              </button>
+              <button type="button" role="tab" class="tab" id="ind-tab-H1" aria-controls="ind-panel" data-tf="H1">
+                H1
+              </button>
+              <button type="button" role="tab" class="tab" id="ind-tab-H4" aria-controls="ind-panel" data-tf="H4">
+                H4
+              </button>
+              <button type="button" role="tab" class="tab" id="ind-tab-D1" aria-controls="ind-panel" data-tf="D1">
+                D1
+              </button>
+            </div>
+            <div id="ind-panel" role="tabpanel" tabindex="0" data-ind-panel aria-busy="true"></div>
+          </section>
+        </div>
+      </div>
+
+      <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
+    </app-shell>
+  </body>
+</html>

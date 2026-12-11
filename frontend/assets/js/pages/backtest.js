@@ -1,5 +1,7 @@
-// Backtest page (P4-T18): run form generated from each strategy's JSON schema, polling,
-// results (eligibility gate, metrics, equity, windows, trades), history and comparison (≤ 4).
+// Backtest lab (P4-T18, redesign v2): a sticky configuration panel (form generated from each
+// strategy's JSON schema, risk, profit lock, costs) beside the results — tabs Summary (verdict +
+// KPIs + run settings), Equity (+ underwater), Trades and Walk-forward folds, only those the run
+// returns — with polling while queued/running, history to reopen or reuse runs, and comparison.
 import { api } from '../core/api.js';
 import { boot } from '../core/boot.js';
 import { h } from '../core/dom.js';
@@ -11,8 +13,10 @@ import {
   formatPrice,
   formatR,
 } from '../core/format.js';
-import { t } from '../core/i18n.js';
+import { hasKey, t } from '../core/i18n.js';
 import { describeLock, levelsProblem } from '../core/profit-lock.js';
+import { bidiText, timeAgo } from '../core/ui.js';
+import { renderUnderwater } from './underwater.js';
 
 const MAX_GRID = 50;
 const MAX_COMPARE = 4;
@@ -40,7 +44,10 @@ let mode = 'single';
 let current = null; // last loaded run detail
 let pollTimer = null;
 let historyRows = [];
+let activeTab = 'summary';
 const selected = new Set();
+const COSTS = ['spread_normal', 'spread_wide', 'commission_per_lot', 'max_slippage'];
+const phone = matchMedia('(width <= 1024px)');
 
 // --- Helpers ----------------------------------------------------------------------
 
@@ -220,6 +227,21 @@ async function submit(event) {
     if (problem) return showFormError(problem);
   }
 
+  const balance = Number(data.get('initial_balance'));
+  if (!(balance > 0 && balance <= 100_000_000)) return showFormError(t('backtest.invalid_balance'));
+  const costs = {};
+  for (const name of COSTS) {
+    const input = form.elements[name];
+    const value = Number(input.value);
+    if (input.value === '' || !(value >= Number(input.min) && value <= Number(input.max))) {
+      input.closest('details').open = true;
+      return showFormError(
+        t('backtest.invalid_cost', { name: t(`backtest.cost_${name}`), max: input.max }),
+      );
+    }
+    costs[name] = value;
+  }
+
   let params;
   let grid;
   try {
@@ -237,7 +259,9 @@ async function submit(event) {
     start: `${start}T00:00:00Z`,
     end: `${end}T00:00:00Z`,
     params,
+    costs,
     config: {
+      initial_balance: balance,
       risk_percent: risk,
       exit_mode: data.get('exit_mode'),
       profit_lock: lockMode,
@@ -258,7 +282,13 @@ async function submit(event) {
   try {
     const run = await api.post('/backtests', body);
     await loadHistory();
+    activeTab = 'summary';
     showRun(run.id);
+    // On a phone the form sits above the results: fold it away and show the run.
+    if (phone.matches) {
+      setConfigOpen(false);
+      $('.bt-result-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   } catch (err) {
     showFormError(err.message || t('common.error_generic'));
   } finally {
@@ -308,7 +338,7 @@ function metricTiles(m) {
   const toneOf = (v) => (v > 0 ? 'positive' : v < 0 ? 'negative' : 'neutral');
   return h(
     'div',
-    { class: 'bt-metrics' },
+    { class: 'stat-strip bt-metrics' },
     tile('m_trades', formatNumber(m.trades, { digits: 0 })),
     tile('m_win_rate', formatPercent(m.win_rate)),
     tile('m_profit_factor', isNil(m.profit_factor) ? '—' : formatNumber(m.profit_factor)),
@@ -329,7 +359,14 @@ function windowsTable(windows) {
   const table = document.createElement('data-table');
   table.setAttribute('page-size', '12');
   table.setAttribute('caption-key', 'backtest.windows');
+  table.dataset.windows = '';
   table.columns = [
+    {
+      key: 'train_start',
+      labelKey: 'backtest.w_train',
+      render: (w) =>
+        w.train_start ? h('span', { class: 'num' }, `${w.train_start} → ${w.train_end}`) : '—',
+    },
     {
       key: 'test_start',
       labelKey: 'backtest.w_period',
@@ -400,9 +437,21 @@ function tradesTable(trades) {
     },
     {
       key: 'entry_price',
-      labelKey: 'signal.entry',
+      labelKey: 'backtest.t_entry_price',
       align: 'end',
       render: (x) => h('span', { class: 'num' }, formatPrice(x.entry_price)),
+    },
+    {
+      key: 'exit_time',
+      labelKey: 'backtest.t_exit',
+      sortable: true,
+      render: (x) => formatDateTime(x.exit_time),
+    },
+    {
+      key: 'lots',
+      labelKey: 'backtest.t_lots',
+      align: 'end',
+      render: (x) => h('span', { class: 'num' }, isNil(x.lots) ? '—' : formatNumber(x.lots)),
     },
     {
       key: 'exit_reason',
@@ -432,77 +481,353 @@ function tradesTable(trades) {
   return table;
 }
 
-async function renderResult(run) {
+// --- Tabs ----------------------------------------------------------------------------------
+
+const tabList = $('[data-tabs]');
+const tabs = [...tabList.querySelectorAll('[role="tab"]')];
+
+function visibleTabs() {
+  return tabs.filter((tab) => !tab.hidden);
+}
+
+function selectTab(name, focus = false) {
+  if (!visibleTabs().some((tab) => tab.dataset.tab === name)) name = 'summary';
+  activeTab = name;
+  for (const tab of tabs) {
+    const on = tab.dataset.tab === name;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    const box = document.getElementById(tab.getAttribute('aria-controls'));
+    if (box) box.hidden = !on;
+    if (on && focus) tab.focus();
+  }
+  // The chart is drawn once its panel is visible: a hidden canvas has no size to fit into.
+  if (name === 'equity') drawEquity();
+}
+
+for (const tab of tabs) {
+  tab.addEventListener('click', () => selectTab(tab.dataset.tab));
+  tab.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const list = visibleTabs();
+    const i = list.indexOf(tab);
+    // Arrow keys follow the reading direction: in RTL the next tab is on the left.
+    const forward = (e.key === 'ArrowLeft') === (document.documentElement.dir === 'rtl');
+    const next =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? list.length - 1
+          : (i + (forward ? 1 : -1) + list.length) % list.length;
+    selectTab(list[next].dataset.tab, true);
+  });
+}
+
+function panel(name, ...children) {
+  return h(
+    'div',
+    {
+      class: 'bt-panel',
+      role: 'tabpanel',
+      id: `bt-panel-${name}`,
+      'aria-labelledby': `bt-tab-${name}`,
+      tabindex: '0',
+      dataset: { panel: name },
+      hidden: true,
+    },
+    ...children,
+  );
+}
+
+// --- Result --------------------------------------------------------------------------------
+
+function modeName(run) {
+  return t(run.mode === 'walk_forward' ? 'backtest.mode_wf' : 'backtest.mode_single');
+}
+
+function setStatus(run) {
   runStatus.hidden = false;
   runStatus.setAttribute('tone', statusTone[run.status] ?? 'neutral');
   runStatus.toggleAttribute('pulse', run.status === 'queued' || run.status === 'running');
   runStatus.textContent = t(`backtest.status_${run.status}`);
+  const meta = $('[data-run-meta]');
+  meta.hidden = false;
+  meta.replaceChildren(
+    `${strategyName(run.strategy)} · ${modeName(run)} · `,
+    h('span', { class: 'num bt-nowrap' }, period(run)),
+  );
+  $('[data-reuse]').hidden = !run.config;
+}
+
+/** Queued → running → done, with the time since it was queued (the API gives no percentage). */
+function progressView(run) {
+  const steps = ['queued', 'running', 'done'];
+  const at = steps.indexOf(run.status);
+  return h(
+    'div',
+    { class: 'bt-progress', dataset: { status: run.status } },
+    h(
+      'ol',
+      { class: 'bt-steps', role: 'list' },
+      steps.map((step, i) =>
+        h(
+          'li',
+          {
+            dataset: { state: i < at ? 'done' : i === at ? 'current' : 'todo' },
+            'aria-current': i === at ? 'step' : null,
+          },
+          h('span', { class: 'bt-step-dot', 'aria-hidden': 'true' }),
+          t(`backtest.status_${step}`),
+        ),
+      ),
+    ),
+    h('div', {
+      class: 'bt-progress-bar',
+      role: 'progressbar',
+      'aria-label': t(`backtest.status_${run.status}`),
+    }),
+    h(
+      'p',
+      { class: 'muted text-sm' },
+      t('backtest.queued_at'),
+      ' ',
+      timeAgo(run.created_at),
+      ' · ',
+      t('backtest.polling'),
+    ),
+  );
+}
+
+function figures(rows) {
+  return h(
+    'dl',
+    { class: 'kv bt-kv' },
+    rows.filter(Boolean).flatMap(([key, value]) => [h('dt', {}, t(key)), h('dd', {}, value)]),
+  );
+}
+
+const moneyText = (v) => h('span', { class: 'num' }, formatMoney(v));
+const plain = (v) => h('span', { class: 'num' }, isNil(v) ? '—' : String(v));
+/** A row only when the API returned the value. */
+const opt = (key, value, render) => (isNil(value) ? null : [key, render(value)]);
+
+function lockData(run) {
+  return {
+    lock: run.config?.lock_unit ?? 'R',
+    locked: String(Boolean(run.config?.lock_levels?.length)),
+  };
+}
+
+function settingsView(run) {
+  const c = run.config ?? {};
+  const costs = run.costs ?? {};
+  const params = Object.entries(run.params ?? {});
+  const grid = Object.entries(run.grid?.values ?? {});
+  return figures([
+    ['backtest.h_period', h('span', { class: 'num bt-nowrap' }, period(run))],
+    opt('backtest.initial_balance', c.initial_balance, moneyText),
+    opt('backtest.risk', c.risk_percent, plain),
+    opt('backtest.exit_mode', c.exit_mode, (v) => t(`backtest.exit_${v}`)),
+    ['backtest.lock', h('span', { dataset: lockData(run) }, lockOf(run))],
+    [
+      'backtest.g_costs',
+      h(
+        'span',
+        {},
+        ...bidiText(
+          t('backtest.costs_value', {
+            spread: formatNumber(costs.spread_normal),
+            wide: formatNumber(costs.spread_wide),
+            commission: formatMoney(costs.commission_per_lot),
+            slippage: formatNumber(costs.max_slippage),
+          }),
+        ),
+      ),
+    ],
+    run.grid
+      ? ['backtest.wf_months', plain(`${run.grid.train_months} / ${run.grid.test_months}`)]
+      : null,
+    [
+      'backtest.params',
+      h('span', { class: 'num text-xs' }, params.map(([k, v]) => `${k}=${v}`).join(', ') || '—'),
+    ],
+    grid.length
+      ? [
+          'backtest.grid',
+          h(
+            'span',
+            { class: 'num text-xs' },
+            grid.map(([k, v]) => `${k}=${[].concat(v).join('|')}`).join(', '),
+          ),
+        ]
+      : null,
+  ]);
+}
+
+function statsView(run) {
+  const m = run.metrics ?? {};
+  const s = run.stats ?? {};
+  const skipped = Object.entries(s.skipped ?? {}).filter(([, n]) => n);
+  const signedMoney = (v) => signed(v, (x) => formatMoney(x, { sign: true }));
+  return figures([
+    opt('backtest.m_return', m.return_pct, (v) =>
+      signed(v, (x) => formatPercent(x / 100, { digits: 2, sign: true })),
+    ),
+    opt('backtest.m_expectancy', m.expectancy, signedMoney),
+    opt('backtest.m_gross_profit', m.gross_profit, moneyText),
+    opt('backtest.m_gross_loss', m.gross_loss, moneyText),
+    opt('backtest.m_avg_win', m.avg_win, moneyText),
+    opt('backtest.m_avg_loss', m.avg_loss, moneyText),
+    opt('backtest.m_dd_days', m.max_drawdown_days, (v) =>
+      h('span', {}, ...bidiText(t('backtest.days', { n: formatNumber(v, { digits: 0 }) }))),
+    ),
+    isNil(m.long_trades)
+      ? null
+      : ['backtest.m_long_short', plain(`${m.long_trades} / ${m.short_trades}`)],
+    opt('backtest.s_signals', s.signals, plain),
+    skipped.length
+      ? [
+          'backtest.s_skipped',
+          h('span', {}, ...bidiText(skipped.map(([k, n]) => `${skipName(k)}: ${n}`).join(' · '))),
+        ]
+      : null,
+  ]);
+}
+
+/** Known skip reasons are translated; an unknown one (newer engine) shows its code. */
+function skipName(code) {
+  const key = `backtest.skip_${code}`;
+  return hasKey(key) ? t(key) : code;
+}
+
+let equityDrawn = null; // run id whose equity is on the chart
+
+function drawEquity() {
+  const run = current;
+  if (!run || run.status !== 'done' || equityDrawn === run.id) return;
+  const water = resultBox.querySelector('[data-run-underwater]');
+  if (!water) return;
+  equityDrawn = run.id;
+  // Created in the visible panel and filled a frame later, once the chart has its size:
+  // fitted while hidden (no width) the curve would be squeezed to one edge.
+  const chart = document.createElement('equity-chart');
+  chart.dataset.runEquity = '';
+  water.before(chart);
+  const series = equitySeries(run, strategyName(run.strategy));
+  requestAnimationFrame(() => {
+    if (!chart.isConnected) return;
+    chart.setSeries([series]);
+    renderUnderwater(water, series.points, chart);
+  });
+}
+
+async function renderResult(run) {
+  setStatus(run);
+  equityDrawn = null;
 
   if (run.status === 'failed') {
+    tabList.hidden = true;
     resultBox.replaceChildren(
       h(
         'p',
-        { class: 'field-error', role: 'alert' },
+        { class: 'banner banner-danger', role: 'alert' },
         `${t('backtest.status_failed')}: ${run.error ?? ''}`,
       ),
+      h('p', { class: 'muted text-sm bt-after' }, t('backtest.failed_hint')),
     );
     return;
   }
   if (run.status !== 'done') {
-    resultBox.replaceChildren(
-      h(
-        'div',
-        { class: 'stack-sm' },
-        h('p', { class: 'muted' }, `${strategyName(run.strategy)} · ${period(run)}`),
-        h('span', { class: 'skeleton' }),
-      ),
-    );
+    tabList.hidden = true;
+    resultBox.replaceChildren(progressView(run));
     return;
   }
 
-  const chart = document.createElement('equity-chart');
-  const parts = [
-    h(
-      'p',
-      { class: 'muted text-sm' },
-      `${strategyName(run.strategy)} · ${t(run.mode === 'walk_forward' ? 'backtest.mode_wf' : 'backtest.mode_single')} · `,
-      h('span', { class: 'num' }, period(run)),
-    ),
-    h(
-      'p',
-      {
-        class: 'text-sm',
-        dataset: {
-          lock: run.config?.lock_unit ?? 'R',
-          locked: String(Boolean(run.config?.lock_levels?.length)),
-        },
-      },
-      `${t('backtest.lock')}: ${lockOf(run)}`,
-    ),
-    run.mode === 'walk_forward' ? h('p', { class: 'text-sm' }, t('backtest.oos_note')) : null,
+  const wf = Boolean(run.windows?.length);
+  tabs.find((tab) => tab.dataset.tab === 'wf').hidden = !wf;
+  tabs.find((tab) => tab.dataset.tab === 'trades').textContent =
+    `${t('backtest.trades')} (${run.trade_count})`;
+  tabList.hidden = false;
+
+  const summary = panel(
+    'summary',
+    run.mode === 'walk_forward'
+      ? h('p', { class: 'banner banner-info' }, t('backtest.oos_note'))
+      : null,
     gateView(run),
     metricTiles(run.metrics),
-    h('h3', { class: 'bt-section-title' }, t('backtest.equity')),
-    chart,
-  ];
-  if (run.windows?.length)
-    parts.push(
-      h('h3', { class: 'bt-section-title' }, t('backtest.windows')),
-      windowsTable(run.windows),
-    );
-  const tradesHost = h('div', {}, h('span', { class: 'skeleton' }));
-  parts.push(
-    h('h3', { class: 'bt-section-title' }, `${t('backtest.trades')} (${run.trade_count})`),
-    tradesHost,
+    h(
+      'div',
+      { class: 'bt-columns' },
+      h(
+        'section',
+        { class: 'bt-sub' },
+        h('h3', { class: 'bt-section-title' }, t('backtest.more_figures')),
+        statsView(run),
+      ),
+      h(
+        'section',
+        { class: 'bt-sub' },
+        h('h3', { class: 'bt-section-title' }, t('backtest.run_settings')),
+        settingsView(run),
+      ),
+    ),
   );
-  resultBox.replaceChildren(...parts.filter(Boolean));
-  chart.setSeries([equitySeries(run, strategyName(run.strategy))]);
+
+  const equity = panel(
+    'equity',
+    h(
+      'div',
+      { class: 'bt-chart' },
+      h('div', { class: 'underwater', dataset: { runUnderwater: '' }, hidden: true }),
+    ),
+  );
+
+  const tradesHost = h('div', { 'aria-busy': 'true' }, h('span', { class: 'skeleton' }));
+  const parts = [summary, equity, panel('trades', tradesHost)];
+  if (wf) {
+    parts.push(
+      panel(
+        'wf',
+        h('p', { class: 'muted text-sm bt-after' }, t('backtest.wf_hint')),
+        windowsTable(run.windows),
+      ),
+    );
+  }
+  resultBox.replaceChildren(...parts);
+  selectTab(activeTab);
 
   try {
     const page = await api.get(`/backtests/${run.id}/trades`, { query: { limit: 1000 } });
-    if (current?.id === run.id) tradesHost.replaceChildren(tradesTable(page.items));
+    if (current?.id !== run.id) return;
+    tradesHost.removeAttribute('aria-busy');
+    tradesHost.replaceChildren(
+      page.items.length
+        ? tradesTable(page.items)
+        : h('p', { class: 'empty-state' }, t('backtest.no_trades')),
+      page.total > page.items.length
+        ? h(
+            'p',
+            { class: 'muted text-xs' },
+            t('backtest.trades_capped', { shown: page.items.length, total: page.total }),
+          )
+        : '',
+    );
   } catch {
-    tradesHost.replaceChildren(h('p', { class: 'field-error' }, t('table.error')));
+    tradesHost.removeAttribute('aria-busy');
+    tradesHost.replaceChildren(
+      h(
+        'div',
+        { class: 'banner banner-danger bt-retry', role: 'alert' },
+        h('span', {}, t('table.error')),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => renderResult(run) },
+          t('common.retry'),
+        ),
+      ),
+    );
   }
 }
 
@@ -514,6 +839,10 @@ async function showRun(id, retries = 0) {
   try {
     const run = await api.get(`/backtests/${id}`);
     const finishedNow = current?.id === id && current.status !== 'done' && run.status === 'done';
+    if (current?.id !== id || current.status !== run.status) {
+      $('[data-live]').textContent =
+        `${strategyName(run.strategy)}: ${t(`backtest.status_${run.status}`)}`;
+    }
     current = run;
     await renderResult(run);
     if (run.status === 'queued' || run.status === 'running') {
@@ -532,8 +861,97 @@ async function showRun(id, retries = 0) {
       pollTimer = setTimeout(() => showRun(id, retries + 1), POLL_MS * 2);
       return;
     }
-    resultBox.replaceChildren(h('p', { class: 'field-error', role: 'alert' }, err.message));
+    tabList.hidden = true;
+    resultBox.replaceChildren(
+      h(
+        'div',
+        { class: 'banner banner-danger bt-retry', role: 'alert' },
+        h('span', {}, err.message || t('common.error_generic')),
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => showRun(id) },
+          t('common.retry'),
+        ),
+      ),
+    );
   }
+}
+
+// --- Reuse a run's settings in the form ------------------------------------------------------
+
+function applyRun(run) {
+  const el = form.elements;
+  const c = run.config ?? {};
+  if (strategies.some((s) => s.name === run.strategy)) strategySelect.value = run.strategy;
+  renderParams();
+  setMode(run.mode === 'walk_forward' ? 'walk_forward' : 'single');
+  el.start.value = run.start.slice(0, 10);
+  el.end.value = run.end.slice(0, 10);
+  if (!isNil(c.risk_percent)) el.risk.value = String(c.risk_percent);
+  if (c.exit_mode) el.exit_mode.value = c.exit_mode;
+  if (!isNil(c.initial_balance)) el.initial_balance.value = String(c.initial_balance);
+  for (const name of COSTS) if (!isNil(run.costs?.[name])) el[name].value = String(run.costs[name]);
+  // The stored lock is resolved: pip levels, the strategy's own R levels, or none.
+  if (c.lock_unit === 'pips' && c.lock_levels?.length) {
+    el.profit_lock.value = 'pips';
+    const [[t1, a1], second] = c.lock_levels;
+    el.lock_trigger_pips.value = String(t1);
+    el.lock_pips.value = String(a1);
+    el.lock2_on.checked = Boolean(second);
+    if (second) {
+      el.lock2_trigger_pips.value = String(second[0]);
+      el.lock2_pips.value = String(second[1]);
+    }
+    el.lock_trail.checked = Boolean(c.lock_trail);
+  } else {
+    el.profit_lock.value = c.lock_levels?.length ? 'strategy' : 'off';
+  }
+  for (const [key, value] of Object.entries(run.params ?? {})) {
+    const input = paramsBox.querySelector(`[name="${CSS.escape(key)}"]`);
+    if (input) input.value = String(value);
+  }
+  for (const [key, values] of Object.entries(run.grid?.values ?? {})) {
+    const input = paramsBox.querySelector(`[name="${CSS.escape(key)}"]`);
+    if (input) input.value = [].concat(values).join(', ');
+  }
+  if (run.grid) {
+    el.train_months.value = String(run.grid.train_months);
+    el.test_months.value = String(run.grid.test_months);
+  }
+  updateLock();
+  updateCombos();
+  updateCostsSummary();
+  setConfigOpen(true);
+  showFormError(null);
+  strategySelect.focus();
+  toast(t('backtest.reused'), { type: 'success' });
+}
+
+// --- Config panel: collapsible on phones, costs summary --------------------------------------
+
+const config = $('[data-config]');
+const toggle = $('[data-config-toggle]');
+
+function setConfigOpen(open) {
+  config.dataset.collapsed = String(!open);
+  toggle.setAttribute('aria-expanded', String(open));
+  const label = toggle.querySelector('[data-toggle-text]');
+  label.dataset.i18n = open ? 'backtest.hide_setup' : 'backtest.show_setup';
+  label.textContent = t(label.dataset.i18n);
+}
+
+function updateCostsSummary() {
+  const el = form.elements;
+  $('[data-costs-summary]').replaceChildren(
+    ...bidiText(
+      t('backtest.costs_value', {
+        spread: el.spread_normal.value || '—',
+        wide: el.spread_wide.value || '—',
+        commission: `$${el.commission_per_lot.value || '—'}`,
+        slippage: el.max_slippage.value || '—',
+      }),
+    ),
+  );
 }
 
 // --- History & compare ---------------------------------------------------------------------
@@ -729,6 +1147,12 @@ async function init() {
     if (b) setMode(b.dataset.value);
   });
   form.addEventListener('submit', submit);
+  for (const name of COSTS) form.elements[name].addEventListener('input', updateCostsSummary);
+  updateCostsSummary();
+  $('[data-reuse]').addEventListener('click', () => current && applyRun(current));
+  toggle.addEventListener('click', () =>
+    setConfigOpen(toggle.getAttribute('aria-expanded') !== 'true'),
+  );
   historyTable.addEventListener('row-select', (e) => showRun(e.detail.id));
   compareBtn.addEventListener('click', compare);
   document.addEventListener('languagechange', () => {
@@ -736,6 +1160,8 @@ async function init() {
       opt.textContent = `${strategyName(opt.value)} (${strategies.find((s) => s.name === opt.value)?.timeframe})`;
     updateCombos();
     updateLock();
+    updateCostsSummary();
+    setConfigOpen(toggle.getAttribute('aria-expanded') === 'true');
     renderHistory();
     if (current) renderResult(current);
   });
@@ -743,11 +1169,23 @@ async function init() {
   historyTable.state = 'loading';
   await loadHistory();
   const fromUrl = new URLSearchParams(location.search).get('run');
-  if (fromUrl) showRun(fromUrl);
+  if (fromUrl) {
+    if (phone.matches) setConfigOpen(false); // opened to read a run: results first
+    showRun(fromUrl);
+  }
 }
 
 init().catch((err) => {
   resultBox.replaceChildren(
-    h('p', { class: 'field-error', role: 'alert' }, err.message || t('common.error_generic')),
+    h(
+      'div',
+      { class: 'banner banner-danger bt-retry', role: 'alert' },
+      h('span', {}, err.message || t('common.error_generic')),
+      h(
+        'button',
+        { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => location.reload() },
+        t('common.retry'),
+      ),
+    ),
   );
 });

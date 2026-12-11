@@ -1,0 +1,423 @@
+/* Levels & indicators: quote strip, the price ladder, pivots and the indicator snapshot. */
+
+/* --- Quote strip: the live price and the nearest level on each side ------------------------- */
+
+.lv-quote {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-block-end: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.lv-quote-item {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 1px solid var(--color-border-subtle);
+}
+
+.lv-quote-item:first-of-type {
+  border-inline-start: 0;
+}
+
+.lv-quote-label {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.lv-quote-value {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.lv-quote-price .lv-quote-value {
+  color: var(--color-primary);
+}
+
+.lv-quote-foot {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.lv-quote-item[data-side='above'] .lv-quote-label::before,
+.lv-quote-item[data-side='below'] .lv-quote-label::before {
+  content: '';
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: var(--space-1);
+  border-radius: 2px;
+  background: var(--color-sell);
+}
+
+.lv-quote-item[data-side='below'] .lv-quote-label::before {
+  background: var(--color-buy);
+}
+
+/* --- Layout ---------------------------------------------------------------------------------- */
+
+.lv-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.lv-side {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+/* --- Ladder ---------------------------------------------------------------------------------- */
+
+.ladder {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rung {
+  display: grid;
+  grid-template-columns: 6.5rem 5.5rem minmax(0, 1fr) auto;
+  grid-template-areas:
+    'price kind strength dist'
+    'price meta meta tag';
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-inline-start: 3px solid var(--color-sell);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.rung[data-kind='support'] {
+  border-inline-start-color: var(--color-buy);
+}
+
+.rung[data-nearest] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.rung-skeleton {
+  display: block;
+  border-inline-start-color: var(--color-border-subtle);
+}
+
+.rung-price {
+  grid-area: price;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.rung-kind {
+  grid-area: kind;
+}
+
+.rung-strength {
+  display: flex;
+  grid-area: strength;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.rung-bar {
+  flex: 1;
+  max-inline-size: 8rem;
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-3);
+}
+
+.rung-bar-fill {
+  display: block;
+  inline-size: calc(var(--strength, 0) * 100%);
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--color-primary);
+}
+
+.rung-touches {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.rung-dist {
+  grid-area: dist;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  text-align: end;
+  white-space: nowrap;
+}
+
+.rung-meta {
+  grid-area: meta;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.rung-tag {
+  grid-area: tag;
+  justify-self: end;
+  color: var(--color-primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.rung-tag[hidden] {
+  display: none;
+}
+
+/* The live price marker: a dashed line across the ladder. */
+.rung-now {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+  color: var(--color-primary);
+  font-weight: var(--fw-bold);
+}
+
+.rung-now::after {
+  content: '';
+  flex: 1;
+  border-block-start: 2px dashed var(--color-primary);
+  order: 1;
+}
+
+.rung-now-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+}
+
+.rung-now-price {
+  order: 2;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+  font-size: var(--fs-sm);
+}
+
+.ladder-state {
+  list-style: none;
+}
+
+/* --- Pivots ---------------------------------------------------------------------------------- */
+
+.lv-pivots th[scope='row'] {
+  font-weight: var(--fw-regular);
+  text-align: start;
+}
+
+.lv-pivot-name {
+  font-weight: var(--fw-bold);
+}
+
+.lv-pivots tr[data-pivot='R'] .lv-pivot-name {
+  color: var(--color-sell);
+}
+
+.lv-pivots tr[data-pivot='S'] .lv-pivot-name {
+  color: var(--color-buy);
+}
+
+.lv-pivots tr[data-pivot='P'] {
+  background: var(--color-surface-2);
+}
+
+.lv-pivot-notes {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-start: var(--space-3);
+  padding-inline-start: var(--space-5);
+}
+
+.lv-pivots-skeleton {
+  block-size: 12rem;
+}
+
+/* --- Indicators ------------------------------------------------------------------------------ */
+
+.lv-ind .tabs {
+  margin-block-start: 0;
+}
+
+.ind-group + .ind-group {
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.ind-group-title {
+  margin-block-end: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.ind-figs {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.ind-fig {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.ind-fig dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.ind-fig dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}
+
+.ind-reading {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.ind-reading[data-tone='up'] {
+  color: var(--color-success);
+}
+
+.ind-reading[data-tone='down'] {
+  color: var(--color-danger);
+}
+
+.ind-reading[data-tone='warn'] {
+  color: var(--color-warning);
+}
+
+.ind-reading[data-tone='neutral'] {
+  color: var(--color-text-muted);
+}
+
+.ind-foot {
+  margin-block-start: var(--space-2);
+}
+
+/* 0..100 oscillator gauge: the extreme zones shaded, the value as a mark. */
+.ind-gauge {
+  position: relative;
+  flex-basis: 100%;
+  block-size: 8px;
+  margin-block: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+}
+
+.ind-gauge-zone {
+  position: absolute;
+  inset-block: 0;
+  background: var(--color-warning-bg);
+}
+
+.ind-gauge-low {
+  inset-inline-start: 0;
+  inline-size: calc(var(--low) * 100%);
+  border-start-start-radius: var(--radius-full);
+  border-end-start-radius: var(--radius-full);
+}
+
+.ind-gauge-high {
+  inset-inline-end: 0;
+  inline-size: calc((1 - var(--high)) * 100%);
+  border-start-end-radius: var(--radius-full);
+  border-end-end-radius: var(--radius-full);
+}
+
+.ind-gauge-mark {
+  position: absolute;
+  inset-block: -4px;
+  inset-inline-start: calc(var(--value) * 100% - 2px);
+  inline-size: 4px;
+  border-radius: 2px;
+  background: var(--color-text);
+}
+
+.ind-note {
+  margin-block-start: var(--space-4);
+}
+
+.ind-skeleton {
+  block-size: 5rem;
+  margin-block-end: var(--space-3);
+}
+
+/* --- Responsive ------------------------------------------------------------------------------ */
+
+@media (width <= 1024px) {
+  .lv-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 640px) {
+  .lv-quote {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lv-quote-item:nth-of-type(3) {
+    border-inline-start: 0;
+  }
+
+  .lv-quote-item:nth-of-type(n + 3) {
+    border-block-start: 1px solid var(--color-border-subtle);
+  }
+
+  .lv-quote-value {
+    font-size: var(--fs-lg);
+  }
+
+  .rung {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'price dist'
+      'strength kind'
+      'meta tag';
+    padding-inline: var(--space-2);
+  }
+
+  .rung-kind {
+    justify-self: end;
+  }
+
+  .ind-fig {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+.lv-pivots tbody th {
+  background: none;
+}

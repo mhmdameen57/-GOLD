@@ -1,0 +1,281 @@
+/* Daily reports: archive list beside the reader (shared .split pattern). */
+
+.rp-split {
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+}
+
+/* --- Archive --------------------------------------------------------------------------------- */
+
+.rp-archive {
+  padding-inline: var(--space-3);
+}
+
+.rp-archive .card-header {
+  padding-inline: var(--space-2);
+}
+
+/* The archive scrolls on its own, so 60 days never push the page far below the reader. */
+.rp-archive [data-archive] {
+  max-block-size: calc(100vh - var(--topbar-size) - 12rem);
+  margin-inline: calc(var(--space-1) * -1);
+  padding-inline: var(--space-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.rp-month + .rp-month {
+  margin-block-start: var(--space-4);
+}
+
+.rp-month-title {
+  margin-block-end: var(--space-1);
+  padding-inline: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.rp-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rp-item {
+  display: grid;
+  gap: var(--space-1);
+  inline-size: 100%;
+  min-block-size: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.rp-item:hover {
+  background: var(--color-surface-2);
+}
+
+.rp-item[aria-current='true'] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.rp-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rp-item-day {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.rp-item-price {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.rp-item-preview {
+  display: block;
+  max-block-size: calc(2em * var(--lh-base));
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-base);
+}
+
+.rp-skeleton {
+  block-size: 3.25rem;
+  margin-block-end: var(--space-2);
+}
+
+.rp-skeleton-lg {
+  block-size: 4rem;
+  margin-block-end: var(--space-3);
+}
+
+/* --- Reader ---------------------------------------------------------------------------------- */
+
+.rp-reader[hidden] {
+  display: none;
+}
+
+.rp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block-end: var(--space-4);
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.rp-title {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.rp-title:focus {
+  outline: none;
+}
+
+.rp-title:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.rp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-block-start: var(--space-1);
+}
+
+.rp-nav {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.rp-body {
+  padding-block: var(--space-4);
+}
+
+.rp-body + .rp-body {
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.rp-section-title {
+  margin-block-end: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+/* The report reads like a document: comfortable measure and line height. */
+.rp-text {
+  display: grid;
+  gap: var(--space-2);
+  max-inline-size: 72ch;
+  font-size: var(--fs-md);
+  line-height: 1.9;
+}
+
+.rp-facts {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-start: var(--space-3);
+}
+
+.rp-facts-head {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.rp-facts-title {
+  margin-block-end: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.rp-frames th[scope='row'] {
+  font-family: var(--font-mono);
+  text-align: start;
+}
+
+.rp-trend {
+  font-weight: var(--fw-semibold);
+}
+
+.rp-trend[data-trend='up'] {
+  color: var(--color-success);
+}
+
+.rp-trend[data-trend='down'] {
+  color: var(--color-danger);
+}
+
+.rp-events,
+.rp-results {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rp-events li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.rp-ev-time {
+  font-weight: var(--fw-bold);
+}
+
+.rp-ccy {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.rp-ev-title {
+  unicode-bidi: isolate;
+}
+
+.rp-ev-figs {
+  inline-size: 100%;
+}
+
+.rp-results li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.rp-reasons {
+  margin-block-start: var(--space-2);
+}
+
+.rp-note {
+  margin-block-start: var(--space-2);
+}
+
+.rp-json {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 1024px) {
+  .rp-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Phone/tablet: the archive becomes a short scrollable list above the reader. */
+  .rp-archive [data-archive] {
+    max-block-size: 22rem;
+    overflow: auto;
+  }
+}

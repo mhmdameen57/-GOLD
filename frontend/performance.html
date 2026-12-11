@@ -7,6 +7,7 @@
     <title>الأداء — منصة الذهب</title>
     <script src="/assets/js/core/early-init.js"></script>
     <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/underwater.css" />
     <link rel="stylesheet" href="/assets/css/pages/performance.css" />
     <script type="module" src="/assets/js/pages/performance.js"></script>
   </head>
@@ -17,50 +18,127 @@
           <h1 data-i18n="performance.title"></h1>
           <p class="muted" data-subtitle data-i18n="performance.subtitle"></p>
         </div>
-        <div class="segmented" role="group" data-range data-i18n-attr="aria-label:performance.range">
-          <button type="button" data-value="30" aria-pressed="false" data-i18n="performance.range_30"></button>
-          <button type="button" data-value="90" aria-pressed="false" data-i18n="performance.range_90"></button>
-          <button type="button" data-value="365" aria-pressed="false" data-i18n="performance.range_365"></button>
-          <button type="button" data-value="all" aria-pressed="true" data-i18n="performance.range_all"></button>
+        <div class="page-actions perf-range">
+          <div class="segmented" role="group" data-range data-i18n-attr="aria-label:performance.range">
+            <button type="button" data-value="30" aria-pressed="false" data-i18n="performance.range_30"></button>
+            <button type="button" data-value="90" aria-pressed="false" data-i18n="performance.range_90"></button>
+            <button type="button" data-value="365" aria-pressed="false" data-i18n="performance.range_365"></button>
+            <button type="button" data-value="all" aria-pressed="true" data-i18n="performance.range_all"></button>
+            <button
+              type="button"
+              data-value="custom"
+              aria-pressed="false"
+              aria-controls="perf-custom"
+              data-i18n="performance.range_custom"
+            ></button>
+          </div>
+          <button
+            type="button"
+            class="icon-btn"
+            data-refresh
+            data-i18n-attr="aria-label:performance.refresh;title:performance.refresh"
+          >
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#history"></use></svg>
+          </button>
         </div>
       </header>
 
+      <form class="toolbar card perf-custom" id="perf-custom" data-custom hidden novalidate>
+        <div class="field">
+          <label for="perf-from" data-i18n="performance.from"></label>
+          <input id="perf-from" class="input" type="date" name="from" required />
+        </div>
+        <div class="field">
+          <label for="perf-to" data-i18n="performance.to"></label>
+          <input id="perf-to" class="input" type="date" name="to" />
+        </div>
+        <button type="submit" class="btn btn-secondary" data-i18n="performance.apply"></button>
+        <p class="field-error" role="alert" data-custom-error hidden></p>
+      </form>
+
       <p class="banner banner-info" data-mode-banner data-i18n="common.paper_mode"></p>
-
-      <section class="perf-tiles stat-strip section-gap" aria-live="polite" data-tiles>
-        <stat-tile data-tile="net" label-key="performance.net"></stat-tile>
-        <stat-tile data-tile="win_rate" label-key="performance.win_rate"></stat-tile>
-        <stat-tile data-tile="profit_factor" label-key="performance.profit_factor"></stat-tile>
-        <stat-tile data-tile="max_dd" label-key="performance.max_dd"></stat-tile>
-        <stat-tile data-tile="avg_r" label-key="performance.avg_r"></stat-tile>
-        <stat-tile data-tile="trades" label-key="performance.trades"></stat-tile>
-        <stat-tile data-tile="return" label-key="performance.return"></stat-tile>
-        <stat-tile data-tile="streak" label-key="performance.streak"></stat-tile>
-      </section>
-
       <p class="banner banner-info" data-perf-note hidden></p>
+      <div class="banner banner-danger perf-error" role="alert" data-error hidden>
+        <span data-error-text></span>
+        <button type="button" class="btn btn-secondary btn-sm" data-retry data-i18n="common.retry"></button>
+      </div>
+      <p class="empty-state card" data-forbidden hidden data-i18n="admin.forbidden"></p>
+      <p class="visually-hidden" aria-live="polite" data-status></p>
 
-      <section class="card perf-section" aria-labelledby="perf-equity">
-        <h2 class="card-title" id="perf-equity" data-i18n="performance.equity"></h2>
-        <p class="empty-state" data-empty hidden></p>
-        <equity-chart data-equity></equity-chart>
-      </section>
-
-      <div class="page-grid align-start perf-section">
-        <section class="card span-5" aria-labelledby="perf-monthly">
-          <h2 class="card-title" id="perf-monthly" data-i18n="performance.monthly"></h2>
-          <data-table page-size="12" caption-key="performance.monthly" data-monthly></data-table>
+      <div class="perf-body" data-body aria-busy="true">
+        <section class="stat-strip perf-kpis section-gap" data-i18n-attr="aria-label:performance.kpis" data-tiles>
+          <stat-tile data-tile="net" label-key="performance.net"></stat-tile>
+          <stat-tile data-tile="win_rate" label-key="performance.win_rate"></stat-tile>
+          <stat-tile data-tile="profit_factor" label-key="performance.profit_factor"></stat-tile>
+          <stat-tile data-tile="avg_r" label-key="performance.expectancy"></stat-tile>
+          <stat-tile data-tile="max_dd" label-key="performance.max_dd"></stat-tile>
+          <stat-tile data-tile="trades" label-key="performance.trades"></stat-tile>
         </section>
-        <section class="card span-7" aria-labelledby="perf-strategy">
-          <h2 class="card-title" id="perf-strategy" data-i18n="performance.by_strategy"></h2>
-          <data-table page-size="10" caption-key="performance.by_strategy" data-by-strategy></data-table>
+
+        <div class="page-grid align-start section-gap">
+          <section class="card span-8 perf-curve" aria-labelledby="perf-equity">
+            <div class="card-header">
+              <h2 class="card-title" id="perf-equity" data-i18n="performance.curve_title"></h2>
+              <span class="muted text-sm" data-curve-range></span>
+            </div>
+            <p class="empty-state" data-empty hidden></p>
+            <div class="perf-chart" data-chart-box>
+              <equity-chart data-equity></equity-chart>
+              <div class="underwater" data-underwater hidden></div>
+            </div>
+          </section>
+
+          <section class="card span-4" aria-labelledby="perf-breakdown">
+            <h2 class="card-title" id="perf-breakdown" data-i18n="performance.breakdown"></h2>
+            <div class="meter perf-winmeter" data-winmeter>
+              <div class="meter-head">
+                <span data-i18n="performance.win_rate"></span>
+                <span class="num" data-win-text></span>
+              </div>
+              <div class="meter-track"><div class="meter-fill" data-win-fill></div></div>
+              <div class="meter-foot" data-win-foot></div>
+            </div>
+            <dl class="kv" data-breakdown></dl>
+          </section>
+        </div>
+
+        <section class="card section-gap" aria-labelledby="perf-monthly">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="perf-monthly" data-i18n="performance.heatmap"></h2>
+              <p class="card-subtitle" data-i18n="performance.heatmap_hint"></p>
+            </div>
+            <div class="perf-legend" aria-hidden="true">
+              <span><i data-tone="loss"></i><span data-i18n="performance.legend_loss"></span></span>
+              <span><i data-tone="flat"></i><span data-i18n="performance.no_month"></span></span>
+              <span><i data-tone="gain"></i><span data-i18n="performance.legend_gain"></span></span>
+            </div>
+          </div>
+          <div
+            class="table-scroll perf-heatmap-scroll"
+            tabindex="0"
+            role="region"
+            data-i18n-attr="aria-label:performance.heatmap"
+            data-monthly
+          ></div>
+        </section>
+
+        <section class="card" aria-labelledby="perf-strategy">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="perf-strategy" data-i18n="performance.by_strategy"></h2>
+              <p class="card-subtitle" data-strategy-hint></p>
+            </div>
+          </div>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            data-i18n-attr="aria-label:performance.by_strategy"
+            data-by-strategy
+          ></div>
         </section>
       </div>
-
-      <section class="card perf-section" aria-labelledby="perf-compare">
-        <h2 class="card-title" id="perf-compare" data-i18n="performance.comparison"></h2>
-        <div class="table-scroll" data-comparison></div>
-      </section>
 
       <p class="page-disclaimer" data-i18n="app.disclaimer"></p>
     </app-shell>

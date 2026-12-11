@@ -11,93 +11,128 @@
     <script type="module" src="/assets/js/pages/register.js"></script>
   </head>
   <body>
-    <main class="auth-page" id="main">
-      <div class="auth-tools">
-        <button type="button" class="btn btn-ghost btn-sm" data-lang data-i18n="prefs.language"></button>
-      </div>
-      <section class="card auth-card" aria-labelledby="auth-title">
-        <div class="auth-brand">
-          <span class="brand-mark" aria-hidden="true">Au</span>
-          <span data-i18n="app.name"></span>
+    <main class="auth-split" id="main">
+      <section class="auth-form-panel" aria-labelledby="auth-title">
+        <div class="auth-tools">
+          <div class="auth-compact-brand">
+            <span class="brand-mark" aria-hidden="true">Au</span>
+            <span data-i18n="app.name"></span>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" data-lang data-i18n="prefs.language"></button>
         </div>
-
-        <form class="stack" method="post" data-register-form novalidate>
-          <div>
-            <h1 id="auth-title" data-i18n="auth.register_title"></h1>
-            <p class="muted" data-i18n="auth.register_subtitle"></p>
-          </div>
-          <div class="field">
-            <label for="reg-email" data-i18n="auth.email"></label>
-            <input
-              id="reg-email"
-              class="input"
-              type="email"
-              name="email"
-              autocomplete="email"
-              dir="ltr"
-              required
-              aria-describedby="reg-email-error"
-            />
-            <p class="field-error" id="reg-email-error" hidden></p>
-          </div>
-          <div class="field">
-            <label for="reg-password" data-i18n="auth.password"></label>
-            <div class="password-field">
+        <div class="auth-form">
+          <form class="stack" method="post" data-register-form novalidate>
+            <div>
+              <h1 id="auth-title" data-i18n="auth.register_title"></h1>
+              <p class="muted" data-i18n="auth.register_subtitle"></p>
+            </div>
+            <div class="field">
+              <label for="reg-email" data-i18n="auth.email"></label>
               <input
-                id="reg-password"
+                id="reg-email"
+                class="input"
+                type="email"
+                name="email"
+                autocomplete="email"
+                dir="ltr"
+                required
+                aria-describedby="reg-email-error"
+              />
+              <p class="field-error" id="reg-email-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="reg-password" data-i18n="auth.password"></label>
+              <div class="password-field">
+                <input
+                  id="reg-password"
+                  class="input"
+                  type="password"
+                  name="password"
+                  autocomplete="new-password"
+                  dir="ltr"
+                  required
+                  aria-describedby="reg-strength reg-rules"
+                />
+                <button
+                  type="button"
+                  class="icon-btn"
+                  data-reveal="reg-password"
+                  aria-pressed="false"
+                  data-i18n-attr="aria-label:auth.show_password"
+                ></button>
+              </div>
+              <div class="strength" data-strength="0" aria-hidden="true"><span></span></div>
+              <p class="text-xs" id="reg-strength" aria-live="polite" data-strength-text></p>
+              <ul class="rules text-xs" id="reg-rules" role="list" data-rules></ul>
+            </div>
+            <div class="field">
+              <label for="reg-confirm" data-i18n="auth.password_confirm"></label>
+              <input
+                id="reg-confirm"
                 class="input"
                 type="password"
-                name="password"
+                name="confirm"
                 autocomplete="new-password"
                 dir="ltr"
                 required
-                aria-describedby="reg-strength reg-rules"
+                aria-describedby="reg-confirm-error"
               />
-              <button
-                type="button"
-                class="icon-btn"
-                data-reveal="reg-password"
-                aria-pressed="false"
-                data-i18n-attr="aria-label:auth.show_password"
-              ></button>
+              <p class="field-error" id="reg-confirm-error" hidden></p>
             </div>
-            <div class="strength" data-strength="0" aria-hidden="true"><span></span></div>
-            <p class="text-xs" id="reg-strength" aria-live="polite" data-strength-text></p>
-            <ul class="rules text-xs" id="reg-rules" role="list" data-rules></ul>
-          </div>
-          <div class="field">
-            <label for="reg-confirm" data-i18n="auth.password_confirm"></label>
-            <input
-              id="reg-confirm"
-              class="input"
-              type="password"
-              name="confirm"
-              autocomplete="new-password"
-              dir="ltr"
-              required
-              aria-describedby="reg-confirm-error"
-            />
-            <p class="field-error" id="reg-confirm-error" hidden></p>
-          </div>
 
-          <section class="disclaimer-box" aria-labelledby="disclaimer-title">
-            <h2 id="disclaimer-title" class="text-sm" data-i18n="auth.disclaimer_title"></h2>
-            <p class="text-sm" data-i18n="auth.disclaimer_text"></p>
-            <label class="checkbox">
-              <input type="checkbox" name="disclaimer" required aria-describedby="reg-disclaimer-error" />
-              <span data-i18n="auth.disclaimer_accept"></span>
-            </label>
-            <p class="field-error" id="reg-disclaimer-error" hidden></p>
-          </section>
+            <section class="disclaimer-box" aria-labelledby="disclaimer-title">
+              <h2 id="disclaimer-title" class="text-sm" data-i18n="auth.disclaimer_title"></h2>
+              <p class="text-sm" data-i18n="auth.disclaimer_text"></p>
+              <label class="checkbox">
+                <input type="checkbox" name="disclaimer" required aria-describedby="reg-disclaimer-error" />
+                <span data-i18n="auth.disclaimer_accept"></span>
+              </label>
+              <p class="field-error" id="reg-disclaimer-error" hidden></p>
+            </section>
 
-          <p class="form-error" role="alert" data-form-error hidden></p>
-          <button type="submit" class="btn" data-submit disabled data-i18n="auth.submit_register"></button>
-          <p class="text-sm">
-            <span data-i18n="auth.have_account"></span>
-            <a href="/login.html" data-i18n="auth.login_link"></a>
-          </p>
-        </form>
+            <p class="form-error" role="alert" data-form-error hidden></p>
+            <button type="submit" class="btn" data-submit disabled data-i18n="auth.submit_register"></button>
+            <p class="text-sm">
+              <span data-i18n="auth.have_account"></span>
+              <a href="/login.html" data-i18n="auth.login_link"></a>
+            </p>
+          </form>
+        </div>
       </section>
+      <aside class="auth-brand-panel" aria-labelledby="brand-title">
+        <div class="auth-brand">
+          <span class="brand-mark" aria-hidden="true">Au</span>
+          <span class="auth-brand-text">
+            <span class="auth-brand-name" id="brand-title" data-i18n="app.name"></span>
+            <span class="auth-brand-symbol num">XAU/USD</span>
+          </span>
+        </div>
+        <p class="auth-tagline" data-i18n="auth.brand_tagline"></p>
+        <ul class="value-points" role="list">
+          <li>
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#flask" /></svg>
+            <div>
+              <h2 data-i18n="auth.point_tested_title"></h2>
+              <p data-i18n="auth.point_tested_text"></p>
+            </div>
+          </li>
+          <li>
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#shield" /></svg>
+            <div>
+              <h2 data-i18n="auth.point_risk_title"></h2>
+              <p data-i18n="auth.point_risk_text"></p>
+            </div>
+          </li>
+          <li>
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#bell" /></svg>
+            <div>
+              <h2 data-i18n="auth.point_alerts_title"></h2>
+              <p data-i18n="auth.point_alerts_text"></p>
+            </div>
+          </li>
+        </ul>
+        <p class="auth-brand-disclaimer" data-i18n="app.disclaimer"></p>
+      </aside>
     </main>
   </body>
 </html>

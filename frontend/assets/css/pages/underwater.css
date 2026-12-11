@@ -1,0 +1,76 @@
+/*
+ * Underwater chart (drawdown from peak) under an <equity-chart>: performance and backtest pages.
+ * The plot keeps the equity chart's inline margins (--uw-start / --uw-end, measured in JS), so
+ * both share one time axis. Like the chart canvas, it always runs left to right.
+ */
+
+.underwater {
+  --uw-start: 0;
+  --uw-end: var(--space-12);
+
+  display: grid;
+  gap: var(--space-1);
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.uw-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-xs);
+}
+
+.uw-title {
+  color: var(--color-text-muted);
+  font-weight: var(--fw-semibold);
+}
+
+.uw-deepest {
+  color: var(--color-sell);
+  font-weight: var(--fw-semibold);
+}
+
+.uw-plot {
+  position: relative;
+  block-size: 96px;
+  padding-inline: var(--uw-start) var(--uw-end);
+  direction: ltr;
+}
+
+.uw-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.uw-area {
+  fill: color-mix(in srgb, var(--color-sell) 22%, transparent);
+}
+
+.uw-line {
+  fill: none;
+  stroke: var(--color-sell);
+  stroke-width: 1.5;
+}
+
+.uw-zero {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.uw-axis {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  inline-size: var(--uw-end);
+  padding-inline-start: var(--space-2);
+  color: var(--chart-text);
+  font-size: var(--fs-xs);
+}

@@ -7,15 +7,17 @@
 
 .tabs {
   display: flex;
-  flex-wrap: wrap;
+  overflow: auto hidden; /* one row; scrolls sideways on narrow screens instead of wrapping */
+  scrollbar-width: none;
   gap: var(--space-1);
   margin-block: calc(var(--space-2) * -1) var(--space-4);
-  border-block-end: 1px solid var(--color-border-subtle);
+  box-shadow: inset 0 -1px 0 var(--color-border-subtle); /* baseline under the scrolling row */
 }
 
 .tab {
+  flex: none;
+  white-space: nowrap;
   min-block-size: var(--touch-target);
-  margin-block-end: -1px;
   padding-inline: var(--space-4);
   border: 0;
   border-block-end: 2px solid transparent;
@@ -25,6 +27,10 @@
   font-weight: var(--fw-semibold);
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease);
+}
+
+.tab:focus-visible {
+  outline-offset: -2px; /* inside the tab: the scrolling row would clip an outer ring */
 }
 
 .tab:hover {
@@ -57,6 +63,7 @@
 .meter-track {
   --meter-color: var(--color-success);
 
+  display: block;
   position: relative;
   block-size: 8px;
   overflow: hidden;
@@ -64,9 +71,11 @@
   background: var(--color-surface-2);
 }
 
+/* Track and fill must be block-level (div/span with display block). */
 .meter-fill {
+  display: block;
   block-size: 100%;
-  inline-size: 0;
+  inline-size: calc(min(max(var(--value, 0), 0), 1) * 100%);
   border-radius: inherit;
   background: var(--meter-color);
   transition: inline-size var(--duration-base) var(--ease);

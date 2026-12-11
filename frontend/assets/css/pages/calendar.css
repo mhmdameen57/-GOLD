@@ -1,0 +1,354 @@
+/* Economic calendar: next high-impact countdown, then a day-grouped agenda. */
+
+/* --- Next high-impact event ------------------------------------------------------------------ */
+
+.cal-next {
+  margin-block-end: var(--space-4);
+  border-inline-start: 4px solid var(--color-danger);
+}
+
+.cal-next-eyebrow {
+  margin-block-end: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.cal-next-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.cal-next-what {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.cal-next-tags {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cal-next-title {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.cal-next-clock {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.cal-next-in {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.cal-countdown {
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.cal-next-figs {
+  margin-block-start: var(--space-4);
+}
+
+.cal-pause {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+  color: var(--color-text-muted);
+}
+
+.cal-next-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.cal-next-skeleton {
+  block-size: 4.5rem;
+}
+
+/* --- Toolbar --------------------------------------------------------------------------------- */
+
+.cal-card {
+  padding-block-end: var(--space-2);
+}
+
+.cal-toolbar {
+  margin-inline: calc(var(--space-5) * -1);
+  margin-block-end: var(--space-2);
+  padding-inline: var(--space-5);
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.cal-filter {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.cal-filter-label {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.cal-chip-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+
+.cal-chip-dot[data-impact='high'] {
+  background: var(--color-danger);
+}
+
+.cal-chip-dot[data-impact='medium'] {
+  background: var(--color-warning);
+}
+
+.cal-chip-dot[data-impact='holiday'] {
+  background: var(--color-info);
+}
+
+.cal-chip-count {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.cal-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--touch-target);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.cal-check input {
+  inline-size: 18px;
+  block-size: 18px;
+  accent-color: var(--color-primary);
+}
+
+/* --- Agenda table ---------------------------------------------------------------------------- */
+
+.cal-skeleton {
+  block-size: 2.75rem;
+  margin-block: var(--space-2);
+}
+
+.cal-table {
+  inline-size: 100%;
+}
+
+.cal-day th {
+  padding-block: var(--space-4) var(--space-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  text-align: start;
+  text-transform: none;
+  white-space: normal;
+}
+
+.cal-day th > * + * {
+  margin-inline-start: var(--space-2);
+}
+
+.cal-day-meta {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.cal-ev td {
+  vertical-align: middle;
+}
+
+.cal-time {
+  inline-size: 5rem;
+  font-weight: var(--fw-semibold);
+}
+
+.cal-impact {
+  inline-size: 7rem;
+}
+
+.cal-country {
+  inline-size: 4rem;
+}
+
+.cal-ccy {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.cal-en {
+  unicode-bidi: isolate;
+}
+
+.cal-title .cal-en {
+  display: block;
+}
+
+.cal-ev[data-impact='high'] .cal-title {
+  font-weight: var(--fw-semibold);
+}
+
+.cal-fig {
+  inline-size: 7rem;
+  white-space: nowrap;
+}
+
+.cal-actual {
+  display: inline-grid;
+  justify-items: end;
+  gap: 2px;
+  font-weight: var(--fw-bold);
+}
+
+.cal-cmp {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.cal-cmp .icon {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+/* Released events step back; the words "(passed)" are there for screen readers. */
+.cal-ev[data-past='true'] td {
+  color: var(--color-text-muted);
+}
+
+.cal-ev[data-past='true'] .cal-actual {
+  color: var(--color-text);
+}
+
+.cal-now td {
+  padding-block: var(--space-1);
+  border-block-end: 0;
+}
+
+.cal-now-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.cal-now-label::after {
+  content: '';
+  flex: 1;
+  border-block-start: 2px solid var(--color-primary);
+}
+
+/* --- Phone: each event becomes a small card -------------------------------------------------- */
+
+@media (width <= 760px) {
+  .cal-table thead {
+    display: none;
+  }
+
+  .cal-table,
+  .cal-table tbody,
+  .cal-table tr,
+  .cal-table th,
+  .cal-table td {
+    display: block;
+  }
+
+  .cal-day th {
+    padding-inline: 0;
+  }
+
+  .cal-table .cal-ev {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'time impact country'
+      'title title title'
+      'actual forecast previous';
+    gap: var(--space-2) var(--space-3);
+    margin-block-end: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .cal-ev td {
+    inline-size: auto;
+    padding: 0;
+    border: 0;
+  }
+
+  .cal-time {
+    grid-area: time;
+  }
+
+  .cal-impact {
+    grid-area: impact;
+  }
+
+  .cal-country {
+    grid-area: country;
+    justify-self: end;
+  }
+
+  .cal-title {
+    grid-area: title;
+  }
+
+  .cal-fig {
+    display: grid;
+    gap: 2px;
+    text-align: start;
+    white-space: normal;
+  }
+
+  .cal-fig::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--color-text-muted);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-regular);
+  }
+
+  .cal-fig .cal-actual {
+    justify-items: start;
+  }
+
+  .cal-now td {
+    padding-block: var(--space-2);
+  }
+}

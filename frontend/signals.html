@@ -19,39 +19,57 @@
         </div>
       </header>
 
-      <!-- One surface: the list's title and count, its filters, then the rows they filter. -->
-      <section class="card list-card" aria-labelledby="signals-list">
-        <div class="card-header">
-          <h2 class="card-title" id="signals-list" data-i18n="signals.title"></h2>
-          <span class="muted text-sm" data-count aria-live="polite"></span>
-        </div>
-        <form class="filters" data-filters data-i18n-attr="aria-label:signals.filters">
-          <div class="field">
-            <label for="f-status" data-i18n="signals.f_status"></label>
-            <select id="f-status" class="select" name="status"></select>
+      <!-- Master–detail: the signal list with its filters, and the selected signal beside it
+           (in a drawer on tablets and phones). The selection lives in the URL hash. -->
+      <div class="split signals-split">
+        <section class="card master" aria-labelledby="signals-list">
+          <div class="master-head">
+            <h2 class="card-title" id="signals-list" data-i18n="signals.list_title"></h2>
+            <span class="muted text-sm" data-count aria-live="polite"></span>
           </div>
-          <div class="field">
-            <label for="f-strategy" data-i18n="signals.f_strategy"></label>
-            <select id="f-strategy" class="select" name="strategy"></select>
+          <form class="toolbar signal-filters" data-filters data-i18n-attr="aria-label:signals.filters">
+            <div class="filter-status">
+              <span class="filter-label" id="f-status-label" data-i18n="signals.f_status"></span>
+              <div class="chips" role="group" aria-labelledby="f-status-label" data-status-chips></div>
+            </div>
+            <div class="field">
+              <label for="f-strategy" data-i18n="signals.f_strategy"></label>
+              <select id="f-strategy" class="select" name="strategy"></select>
+            </div>
+            <div class="field">
+              <label for="f-direction" data-i18n="signals.f_direction"></label>
+              <select id="f-direction" class="select" name="direction"></select>
+            </div>
+            <div class="field">
+              <label for="f-from" data-i18n="signals.f_from"></label>
+              <input id="f-from" class="input" type="date" name="from" />
+            </div>
+            <div class="field">
+              <label for="f-to" data-i18n="signals.f_to"></label>
+              <input id="f-to" class="input" type="date" name="to" />
+            </div>
+            <button
+              type="reset"
+              class="btn btn-ghost btn-sm toolbar-end"
+              data-reset
+              data-i18n="signals.clear_filters"
+            ></button>
+          </form>
+          <div class="signal-list-wrap" data-list-wrap>
+            <ol class="signal-list" data-list data-i18n-attr="aria-label:signals.list_label"></ol>
+            <div data-list-state></div>
+            <div class="list-foot" data-list-foot hidden>
+              <span class="muted text-xs" data-shown></span>
+              <button type="button" class="btn btn-secondary btn-sm" data-more data-i18n="signals.load_more"></button>
+            </div>
           </div>
-          <div class="field">
-            <label for="f-direction" data-i18n="signals.f_direction"></label>
-            <select id="f-direction" class="select" name="direction"></select>
-          </div>
-          <div class="field">
-            <label for="f-from" data-i18n="signals.f_from"></label>
-            <input id="f-from" class="input" type="date" name="from" />
-          </div>
-          <div class="field">
-            <label for="f-to" data-i18n="signals.f_to"></label>
-            <input id="f-to" class="input" type="date" name="to" />
-          </div>
-          <div class="filters-actions">
-            <button type="reset" class="btn btn-secondary" data-i18n="common.reset"></button>
-          </div>
-        </form>
-        <data-table page-size="15" row-clickable caption-key="signals.title" data-table></data-table>
-      </section>
+        </section>
+
+        <section class="card split-detail signal-detail" data-detail aria-labelledby="signal-detail-title">
+          <h2 class="visually-hidden" id="signal-detail-title" data-i18n="signals.details"></h2>
+          <div data-detail-body></div>
+        </section>
+      </div>
 
       <app-drawer data-drawer></app-drawer>
       <p class="page-disclaimer" data-i18n="app.disclaimer"></p>

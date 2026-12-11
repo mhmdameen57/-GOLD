@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>سجل التدقيق — منصة الذهب</title>
+    <script src="/assets/js/core/early-init.js"></script>
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="stylesheet" href="/assets/css/pages/audit.css" />
+    <script type="module" src="/assets/js/pages/audit.js"></script>
+  </head>
+  <body>
+    <app-shell>
+      <header class="page-header">
+        <div>
+          <h1 data-i18n="audit.title"></h1>
+          <p class="muted" data-i18n="audit.subtitle"></p>
+        </div>
+      </header>
+
+      <section class="card au-denied" data-denied hidden aria-labelledby="au-denied-title">
+        <div class="empty-state">
+          <svg class="icon au-denied-icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#shield"></use></svg>
+          <h2 class="card-title" id="au-denied-title" data-i18n="audit.denied_title"></h2>
+          <p data-i18n="audit.denied_body"></p>
+          <a class="btn btn-secondary btn-sm" href="/" data-i18n="audit.denied_back"></a>
+        </div>
+      </section>
+
+      <section class="card au-card" data-log hidden aria-labelledby="au-log-title">
+        <div class="card-header">
+          <h2 class="card-title" id="au-log-title" data-i18n="audit.log_title"></h2>
+          <span class="muted text-sm" data-count aria-live="polite"></span>
+        </div>
+
+        <div class="au-presets">
+          <span class="au-presets-label" id="au-presets-label" data-i18n="audit.presets"></span>
+          <div class="chips" role="group" aria-labelledby="au-presets-label" data-presets></div>
+        </div>
+
+        <form class="toolbar au-filters" data-filters novalidate data-i18n-attr="aria-label:audit.filters">
+          <div class="field">
+            <label for="au-entity" data-i18n="audit.f_entity"></label>
+            <select id="au-entity" class="select" name="entity"></select>
+          </div>
+          <div class="field">
+            <label for="au-entity-id" data-i18n="audit.f_entity_id"></label>
+            <input id="au-entity-id" class="input" name="entity_id" autocomplete="off" dir="ltr" />
+          </div>
+          <div class="field au-field-action">
+            <label for="au-action" data-i18n="audit.f_action"></label>
+            <input id="au-action" class="input" name="action" list="au-actions" autocomplete="off" dir="ltr" />
+            <datalist id="au-actions" data-actions></datalist>
+          </div>
+          <div class="field au-field-limit">
+            <label for="au-limit" data-i18n="audit.f_limit"></label>
+            <select id="au-limit" class="select" name="limit">
+              <option value="100">100</option>
+              <option value="200">200</option>
+              <option value="500">500</option>
+            </select>
+          </div>
+          <div class="au-filter-actions">
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="audit.apply"></button>
+            <button type="button" class="btn btn-ghost btn-sm" data-reset data-i18n="audit.reset"></button>
+          </div>
+        </form>
+
+        <div data-results aria-busy="true"></div>
+      </section>
+    </app-shell>
+  </body>
+</html>
