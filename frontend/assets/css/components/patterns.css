@@ -1,0 +1,189 @@
+/*
+ * Shared layout patterns (redesign 2026-12): tabs, meters, master-detail split, toolbar, chips,
+ * key-figure rows. Pages compose these instead of re-styling the same thing per page.
+ */
+
+/* --- Tabs (role="tablist" > role="tab"); the active tab has a primary underline ------------- */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-block: calc(var(--space-2) * -1) var(--space-4);
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.tab {
+  min-block-size: var(--touch-target);
+  margin-block-end: -1px;
+  padding-inline: var(--space-4);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.tab:hover {
+  color: var(--color-text);
+}
+
+.tab[aria-selected='true'] {
+  border-block-end-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+/* --- Meter: a labelled usage bar (risk used, limit reached). Value via --value (0..1). ------- */
+
+.meter {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.meter-head > :first-child {
+  color: var(--color-text-muted);
+}
+
+.meter-track {
+  --meter-color: var(--color-success);
+
+  position: relative;
+  block-size: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+}
+
+.meter-fill {
+  block-size: 100%;
+  inline-size: 0;
+  border-radius: inherit;
+  background: var(--meter-color);
+  transition: inline-size var(--duration-base) var(--ease);
+}
+
+.meter[data-level='warning'] .meter-track {
+  --meter-color: var(--color-warning);
+}
+
+.meter[data-level='danger'] .meter-track {
+  --meter-color: var(--color-danger);
+}
+
+.meter-foot {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+/* --- Master-detail split: a list on the inline-start, the selected item beside it ----------- */
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.split-detail {
+  position: sticky;
+  inset-block-start: calc(var(--topbar-size) + var(--space-4));
+  max-block-size: calc(100vh - var(--topbar-size) - var(--space-8));
+  overflow: auto;
+}
+
+@media (width <= 1024px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split-detail {
+    position: static;
+    max-block-size: none;
+  }
+}
+
+/* --- Toolbar: filters and actions in one row above a list ----------------------------------- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.toolbar .field {
+  min-inline-size: 140px;
+}
+
+.toolbar-end {
+  margin-inline-start: auto;
+}
+
+/* --- Chips: small toggle filters (aria-pressed) ---------------------------------------------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: 32px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+.chip:hover {
+  color: var(--color-text);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-text);
+}
+
+/* --- Figures: label over value, in a row that wraps ------------------------------------------- */
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  margin: 0;
+}
+
+.figures > div {
+  display: grid;
+  gap: 2px;
+}
+
+.figures dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.figures dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}

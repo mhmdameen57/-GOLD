@@ -24,6 +24,15 @@
   --color-primary-hover: #724f00;
   --color-primary-contrast: #fff;
   --color-primary-soft: #f5ecd8;
+
+  /* Navigation rail: dark ink in both themes, so the app frame reads as one tool around the work. */
+  --color-nav-bg: #16140f;
+  --color-nav-surface: #221f18;
+  --color-nav-active: #2e2716;
+  --color-nav-text: #f1efe8;
+  --color-nav-muted: #aaa392;
+  --color-nav-accent: #e3b64e;
+  --color-nav-border: #2b2822;
   --color-buy: #0d6e37;
   --color-buy-bg: #e1f2e8;
   --color-sell: #b3261e;
@@ -89,8 +98,10 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   /* Layout */
-  --sidebar-size: 248px;
-  --topbar-size: 56px;
+  --sidebar-size: 232px;
+  --rail-collapsed: 68px;
+  --topbar-size: 60px;
+  --tabbar-size: 60px;
   --content-max: 1520px;
   --touch-target: 44px;
   --z-sticky: 10;

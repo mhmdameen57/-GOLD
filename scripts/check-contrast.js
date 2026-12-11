@@ -53,6 +53,11 @@ const PAIRS = [
     [`color-${k}`, `color-${k}-bg`],
   ]),
   ['chart-text', 'color-surface'],
+  ...['nav-bg', 'nav-surface', 'nav-active'].flatMap((bg) => [
+    ['color-nav-text', `color-${bg}`],
+    ['color-nav-muted', `color-${bg}`],
+    ['color-nav-accent', `color-${bg}`],
+  ]),
 ];
 
 let failures = 0;

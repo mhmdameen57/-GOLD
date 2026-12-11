@@ -23,7 +23,18 @@
     "guide": "User guide",
     "group_trading": "Trading",
     "group_analysis": "Analysis",
-    "group_system": "System"
+    "group_system": "System",
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
+    "group_market": "Market",
+    "levels": "Levels & indicators",
+    "calendar": "Economic calendar",
+    "reports": "Reports",
+    "audit": "Audit log",
+    "tabbar": "Quick navigation",
+    "more": "More",
+    "levels_short": "Levels",
+    "calendar_short": "Calendar"
   },
   "prefs": {
     "theme_to_dark": "Switch to dark mode",
@@ -1025,5 +1036,42 @@
       "too_small": "Account too small for the minimum lot: 0.01 lot loses {loss} at the stop, {pct} of the balance. The signal will be rejected.",
       "invalid": "Enter positive values, with risk between 0.1 and 2."
     }
+  },
+  "shell": {
+    "market": "Live gold price",
+    "price": "Price",
+    "spread": "Spread",
+    "waiting": "Waiting for price",
+    "up": "up",
+    "down": "down",
+    "account": "Account summary",
+    "balance": "Balance",
+    "equity": "Equity",
+    "today": "Today"
+  },
+  "alerts": {
+    "title": "Alerts",
+    "open": "Alerts",
+    "open_unread": "Alerts: {count} unread",
+    "empty_title": "No alerts yet",
+    "empty": "System alerts appear here as they arrive: risk limits, stalled prices, a strategy losing its edge, execution errors.",
+    "scope": "This session only. The full history goes to Telegram.",
+    "mark_read": "Mark all as read",
+    "clear": "Clear list",
+    "data_stale": "{symbol} prices stopped. Signals are paused until data returns.",
+    "data_recovered": "{symbol} prices are flowing again; signals resumed.",
+    "kill_on": "Kill switch turned on by {by}.",
+    "kill_off": "Trading resumed by {by}.",
+    "strategy_unhealthy": "{strategy} is underperforming: profit factor {pf} over the last {window} signals (minimum {min}). Auto-execution is off for it.",
+    "strategy_recovered": "{strategy} recovered (profit factor {pf}). Auto-execution stays off until you turn it back on.",
+    "risk_limit": "{reason}. No new signals will be approved until the next period.",
+    "execution_failed": "Execution failed: {message}",
+    "execution_orphan": "A position on the account the platform does not know: {tickets}. It will not be managed; check it in MT5.",
+    "kill_close_failed": "Could not close positions after the kill switch: {tickets}. Close them manually in MT5.",
+    "worker_error": "Unexpected execution worker error: {error}",
+    "ai_budget": "AI spend reached its monthly cap ({spent} of {budget}). Explanations use templates until the month resets.",
+    "report_daily": "The daily report is ready.",
+    "report_learning": "The weekly learning report is ready.",
+    "view": "View"
   }
 }
