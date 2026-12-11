@@ -12,9 +12,11 @@ from app.strategies.structure_bounce import StructureBounce
 from app.strategies.sweep_bos import SweepBOS
 from app.strategies.sweep_reversal import SweepReversal
 from app.strategies.trend_pullback import TrendPullback
+from app.strategies.tsmom import TSMOM
 
 __all__ = [
     "REGISTRY",
+    "TSMOM",
     "AIScalper",
     "DailyTrend",
     "ICTSweepIFVG",

@@ -130,7 +130,8 @@
     "squeeze_breakout": "Volatility squeeze breakout",
     "ict_sweep_ifvg": "HTF POI + sweep + IFVG + CISD",
     "structure_bounce": "S/R bounce with market structure",
-    "ai_scalper": "AI scalper"
+    "ai_scalper": "AI scalper",
+    "tsmom": "Time-series momentum (1/3/12 months)"
   },
   "reason": {
     "manual": "Trade from Claude's analysis",
@@ -151,6 +152,8 @@
     "rsi_divergence": "RSI divergence on {tf}",
     "rsi_pullback": "RSI at {value} — healthy pullback",
     "channel_breakout": "Close beyond the {days}-day channel ({side})",
+    "tsmom_signal": "Momentum score {score} over {days} days",
+    "momentum_regime": "{months}-month momentum agrees",
     "liquidity_sweep": "Swept the Asian range {side}, then closed back inside",
     "news_momentum": "Momentum after the {event} release",
     "m1_sweep": "Swept a prior M1 {side} and rejected it",

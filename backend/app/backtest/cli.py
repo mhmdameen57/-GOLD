@@ -70,6 +70,13 @@ async def _main(argv: list[str]) -> int:
     parser.add_argument("--train-months", type=int, default=12)
     parser.add_argument("--test-months", type=int, default=3)
     parser.add_argument("--risk", type=float, default=1.0)
+    parser.add_argument("--balance", type=float, default=10_000.0, help="starting account (USD)")
+    parser.add_argument(
+        "--swap-long", type=float, default=CostModel.swap_long_pct, help="%% a year, + = cost"
+    )
+    parser.add_argument(
+        "--swap-short", type=float, default=CostModel.swap_short_pct, help="%% a year, + = cost"
+    )
     parser.add_argument(
         "--exit-mode", choices=["partial", "tp1", "tp2", "trail"], default="partial"
     )
@@ -107,7 +114,7 @@ async def _main(argv: list[str]) -> int:
     await dispose_engine()
     loaded = time.perf_counter() - t0
 
-    costs = CostModel()
+    costs = CostModel(swap_long_pct=args.swap_long, swap_short_pct=args.swap_short)
     if ":" in args.lock:
         parts = args.lock.split(",")
         levels = [tuple(float(x) for x in p.split(":")) for p in parts if ":" in p]
@@ -116,6 +123,7 @@ async def _main(argv: list[str]) -> int:
         lock = resolve(args.lock, [], False, cls)
     config = EngineConfig(
         **{
+            "initial_balance": args.balance,
             "risk_percent": args.risk,
             "exit_mode": args.exit_mode,
             **cls.engine_overrides,

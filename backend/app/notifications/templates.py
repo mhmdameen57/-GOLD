@@ -22,6 +22,7 @@ STRATEGY = {
     "london_breakout": "كسر افتتاح لندن",
     "sr_bounce": "ارتداد الدعم/المقاومة",
     "rsi_divergence": "دايفرجنس RSI",
+    "tsmom": "الزخم الزمني متعدد الآفاق (1/3/12 شهراً)",
 }
 REASON = {
     "manual": "صفقة من تحليل Claude",
@@ -36,6 +37,8 @@ REASON = {
     "trend_up": "اتجاه صاعد على {tf}",
     "trend_down": "اتجاه هابط على {tf}",
     "channel_breakout": "إغلاق خارج قناة {days} يوماً ({side})",
+    "tsmom_signal": "درجة الزخم {score} على {days} يوماً",
+    "momentum_regime": "زخم {months} شهراً في الاتجاه نفسه",
     "liquidity_sweep": "كنس {side} النطاق الآسيوي ثم إغلاق داخله",
     "news_momentum": "زخم بعد صدور {event}",
     "m1_sweep": "كنس {side} سابق على M1 ثم رفضه",
@@ -67,7 +70,7 @@ REJECT = {
     "KILL_SWITCH": "إيقاف الطوارئ مفعّل",
     "DATA_STALE": "بيانات الأسعار متأخرة",
     "LATE_CANDLE": "شمعة فائتة قُيّمت بعد عودة المحرك: للسجل فقط",
-    "AGENT_VETO": "رفضتها لجنة الوكلاء (وضع البوابة)",
+    "AGENT_VETO": "رفضتها لجنة الوكلاء",
     "RISK_BELOW_MIN_LOT": "الحساب أصغر من أدنى لوت",
     "RISK_NO_EQUITY": "لا يوجد رصيد كافٍ",
     "FILTER_SESSION": "خارج أوقات التداول المحددة",

@@ -26,6 +26,11 @@ Bar-by-bar, with the *same* Strategy.evaluate() used live (FR-BT-07). Convention
 - Daily guards (trading day = 17:00 New York): no new entry after max_trades_per_day entries,
   after max_consecutive_losses losing trades in a row, or once the day's closed P/L reaches
   -daily_loss_limit_pct of the equity at the day's first signal. Counted per entry day.
+- signal_exit: when the strategy's `exit_signal` feature column is true at a bar's close (its
+  signal changed), the open position closes at the next bar's OPEN, and that same bar's signal
+  may open the next position at the same open (a rebalance, e.g. time-series momentum).
+- Swap (CostModel.swap_*): each closed part pays the overnight financing for the rollovers it
+  was held through; the marked equity accrues it too, so a long hold's drawdown includes it.
 """
 
 from collections import Counter
@@ -65,6 +70,7 @@ class EngineConfig:
     lock_unit: LockUnit = "R"
     lock_trail: bool = False
     intrabar: bool = False  # manage open positions on M1 candles (the runner loads them)
+    signal_exit: bool = False  # exit at the next open when features["exit_signal"] is true
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -75,7 +81,7 @@ class Exit:
     time: pd.Timestamp
     price: float
     lots: float
-    reason: str  # sl | be | tp1 | tp2 | time | end
+    reason: str  # sl | be | tp1 | tp2 | trail | signal | time | end
 
 
 @dataclass
@@ -93,6 +99,7 @@ class Trade:
     exits: list[Exit] = field(default_factory=list)
     pnl: float = 0.0
     commission: float = 0.0
+    swap: float = 0.0  # overnight financing paid (negative = earned), already in pnl
 
     @property
     def exit_time(self) -> pd.Timestamp:
@@ -128,6 +135,7 @@ class Trade:
             "exit_reason": self.exit_reason,
             "pnl": round(self.pnl, 2),
             "commission": round(self.commission, 2),
+            "swap": round(self.swap, 2),
             "r_multiple": round(self.r_multiple, 3),
             "confidence": self.confidence,
             "reasons": self.reasons,
@@ -155,6 +163,7 @@ class _Position:
     stop: float
     stage: int  # 0 = before TP1, 1 = after partial TP1
     entry_index: int
+    entry_roll: float = 0.0  # CostModel.rollovers at the entry time
 
 
 def _round_lots(x: float) -> float:
@@ -190,6 +199,11 @@ def run_backtest(
         raise ValueError("exit_mode='trail' needs trail_long/trail_short feature columns")
     trail_long = features["trail_long"].to_numpy(dtype=float) if trailing else None
     trail_short = features["trail_short"].to_numpy(dtype=float) if trailing else None
+    if config.signal_exit and "exit_signal" not in features.columns:
+        raise ValueError("signal_exit needs an exit_signal feature column")
+    exit_signal = features["exit_signal"].to_numpy(dtype=bool) if config.signal_exit else None
+    swap_on = costs.has_swap
+    rolls = costs.rollovers(pd.DatetimeIndex(times)) if swap_on else np.zeros(len(times))
     rng = np.random.default_rng(costs.seed)
     lock = (
         ProfitLock(tuple(config.lock_levels), config.lock_unit, config.lock_trail)
@@ -198,12 +212,13 @@ def run_backtest(
     )
     # M1 bars [sub_start[i], sub_end[i]) lie inside bar i (trailing exits keep the bar logic).
     m_times = pd.DatetimeIndex([], tz="UTC")
-    mo = mh = ml = m_spreads = np.empty(0)
+    mo = mh = ml = m_spreads = m_rolls = np.empty(0)
     sub_start = sub_end = None
     if intrabar is not None and not intrabar.empty and not trailing:
         m_times = pd.DatetimeIndex(intrabar.index)
         mo, mh, ml = (intrabar[k].to_numpy(dtype=float) for k in ("open", "high", "low"))
         m_spreads = np.asarray(costs.spreads(m_times), dtype=float)
+        m_rolls = costs.rollovers(m_times) if swap_on else np.zeros(len(m_times))
         sub_start = m_times.searchsorted(times)
         sub_end = np.append(sub_start[1:], len(m_times))
 
@@ -227,13 +242,20 @@ def run_backtest(
         slippage as a stop (B9: time and end exits had none)."""
         return float(c[i] - slip() if buy else c[i] + spreads[i] + slip())
 
-    def close(p: _Position, when: pd.Timestamp, price: float, lots: float, reason: str) -> None:
+    def close(
+        p: _Position, when: pd.Timestamp, price: float, lots: float, reason: str, roll: float
+    ) -> None:
+        """`roll`: CostModel.rollovers at `when` (the swap nights are roll - entry_roll)."""
         t = p.trade
         sign = 1 if t.direction == "BUY" else -1
         t.pnl += sign * (price - t.entry_price) * CONTRACT * lots
         fee = costs.commission_per_lot * lots
         t.commission += fee
         t.pnl -= fee
+        if swap_on:
+            swap = costs.swap(t.direction, roll - p.entry_roll, t.entry_price, CONTRACT * lots)
+            t.swap += swap
+            t.pnl -= swap
         t.exits.append(Exit(when, price, round(lots, 2), reason))
         p.remaining = round(p.remaining - lots, 2)
 
@@ -276,7 +298,7 @@ def run_backtest(
             confidence=vote.confidence,
             reasons=[{"code": r.code, "params": r.params} for r in vote.reasons],
         )
-        return _Position(trade, lots_f, vote.stop_loss, 0, j)
+        return _Position(trade, lots_f, vote.stop_loss, 0, j, float(rolls[j]))
 
     def target(p: _Position) -> tuple[float, str]:
         tps = p.trade.take_profits
@@ -293,6 +315,7 @@ def run_backtest(
         bid_high: float,
         bid_low: float,
         sp: float,
+        roll: float,
     ) -> bool:
         """Stop, targets and profit lock on one bar (a strategy bar, or one M1 bar inside it).
         Returns True when fully closed."""
@@ -303,14 +326,14 @@ def run_backtest(
         stop_reason = "be" if p.stage == 1 or p.stop != p.trade.stop_loss else "sl"
         if (buy and bar_low <= p.stop) or (not buy and bar_high >= p.stop):
             fill = (min(p.stop, bar_open) - slip()) if buy else (max(p.stop, bar_open) + slip())
-            close(p, when, fill, p.remaining, stop_reason)
+            close(p, when, fill, p.remaining, stop_reason, roll)
             return True
         tp, tp_reason = target(p)
         if (buy and bar_high >= tp) or (not buy and bar_low <= tp):
             if config.exit_mode == "partial" and p.stage == 0 and len(p.trade.take_profits) > 1:
                 part = _round_lots(p.remaining * config.partial_fraction)
                 if part >= LOT_STEP and p.remaining - part >= LOT_STEP - 1e-9:
-                    close(p, when, tp, part, "tp1")
+                    close(p, when, tp, part, "tp1", roll)
                 # Too small to split (0.01 lot): as the live monitor does, nothing closes, but
                 # TP1 counts as reached: break-even stop, the whole position on to TP2 (B9).
                 p.stage = 1
@@ -319,10 +342,10 @@ def run_backtest(
                 p.stop = max(p.stop, entry) if buy else min(p.stop, entry)
                 tp2, _ = target(p)
                 if (buy and bar_high >= tp2) or (not buy and bar_low <= tp2):
-                    close(p, when, tp2, p.remaining, "tp2")
+                    close(p, when, tp2, p.remaining, "tp2", roll)
                     return True
                 return False
-            close(p, when, tp, p.remaining, tp_reason)
+            close(p, when, tp, p.remaining, tp_reason, roll)
             return True
         if lock is not None:
             # Known at this bar's close, so the new stop applies from the next bar.
@@ -349,29 +372,41 @@ def run_backtest(
             if (buy and bar_low <= p.stop) or (not buy and bar_high >= p.stop):
                 reason = "trail" if p.stop != p.trade.stop_loss else "sl"
                 fill = (min(p.stop, bar_open) - slip()) if buy else (max(p.stop, bar_open) + slip())
-                close(p, times[i], fill, p.remaining, reason)
+                close(p, times[i], fill, p.remaining, reason, rolls[i])
                 return True
             if config.max_hold_bars is not None and i - p.entry_index + 1 >= config.max_hold_bars:
-                close(p, times[i], market_exit(buy, i), p.remaining, "time")
+                close(p, times[i], market_exit(buy, i), p.remaining, "time", rolls[i])
                 return True
             # Known at this bar's close, so it applies from the next bar (no lookahead).
             level = trail_long[i] if buy else trail_short[i] + sp
             if not np.isnan(level):
                 p.stop = max(p.stop, level) if buy else min(p.stop, level)
-            return False
+            return signal_exit(p, i)
         if sub_start is not None and sub_end is not None and sub_end[i] > sub_start[i]:
             for j in range(int(sub_start[i]), int(sub_end[i])):
-                if on_bar(p, m_times[j], mo[j], mh[j], ml[j], m_spreads[j]):
+                if on_bar(p, m_times[j], mo[j], mh[j], ml[j], m_spreads[j], m_rolls[j]):
                     return True
-        elif on_bar(p, times[i], o[i], h[i], lo_[i], sp):
+        elif on_bar(p, times[i], o[i], h[i], lo_[i], sp, rolls[i]):
             return True
         held = i - p.entry_index + 1
         if (config.max_hold_bars is not None and held >= config.max_hold_bars) or (
             config.time_stop_bars is not None and p.stage == 0 and held >= config.time_stop_bars
         ):
-            close(p, times[i], market_exit(buy, i), p.remaining, "time")
+            close(p, times[i], market_exit(buy, i), p.remaining, "time", rolls[i])
             return True
-        return False
+        return signal_exit(p, i)
+
+    def signal_exit(p: _Position, i: int) -> bool:
+        """The strategy's signal changed at bar i's close: close at bar i+1's open (bid for a
+        long, ask for a short, adverse slippage), where the next position may open too. The
+        last bar has no next open: the position runs to the end-of-data exit."""
+        if exit_signal is None or not exit_signal[i] or i + 1 >= hi:
+            return False
+        j = i + 1
+        buy = p.trade.direction == "BUY"
+        fill = o[j] - slip() if buy else o[j] + spreads[j] + slip()
+        close(p, times[j], float(fill), p.remaining, "signal", rolls[j])
+        return True
 
     guarded = any(
         v is not None
@@ -411,8 +446,13 @@ def run_backtest(
         buy = t.direction == "BUY"
         exit_price = c[i] if buy else c[i] + spreads[i]
         sign = 1 if buy else -1
+        floating = sign * (exit_price - t.entry_price) * CONTRACT * p.remaining
+        if swap_on:  # accrued on the open lots, paid when they close
+            floating -= costs.swap(
+                t.direction, rolls[i] - p.entry_roll, t.entry_price, CONTRACT * p.remaining
+            )
         mark_t.append(times[i])
-        mark_v.append(equity + t.pnl + sign * (exit_price - t.entry_price) * CONTRACT * p.remaining)
+        mark_v.append(equity + t.pnl + floating)
 
     def record(p: _Position) -> None:
         if day_of is None:
@@ -459,7 +499,7 @@ def run_backtest(
     if pos is not None:
         last = hi - 1
         price = market_exit(pos.trade.direction == "BUY", last)
-        close(pos, times[last], price, pos.remaining, "end")
+        close(pos, times[last], price, pos.remaining, "end", rolls[last])
         trades.append(pos.trade)
         equity += pos.trade.pnl
         curve_t.append(times[last])

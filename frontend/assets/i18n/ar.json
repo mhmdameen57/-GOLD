@@ -130,7 +130,8 @@
     "squeeze_breakout": "كسر انضغاط التذبذب",
     "ict_sweep_ifvg": "منطقة اهتمام + كنس + IFVG + CISD",
     "structure_bounce": "ارتداد من الدعم/المقاومة مع الهيكل",
-    "ai_scalper": "سكالبينغ بالذكاء الاصطناعي"
+    "ai_scalper": "سكالبينغ بالذكاء الاصطناعي",
+    "tsmom": "الزخم الزمني متعدد الآفاق (1/3/12 شهراً)"
   },
   "reason": {
     "manual": "صفقة من تحليل Claude",
@@ -151,6 +152,8 @@
     "rsi_divergence": "دايفرجنس RSI على {tf}",
     "rsi_pullback": "RSI عند {value} — تصحيح صحي",
     "channel_breakout": "إغلاق خارج قناة {days} يوماً ({side})",
+    "tsmom_signal": "درجة الزخم {score} على {days} يوماً",
+    "momentum_regime": "زخم {months} شهراً في الاتجاه نفسه",
     "liquidity_sweep": "كنس {side} النطاق الآسيوي ثم إغلاق داخله",
     "news_momentum": "زخم بعد صدور {event}",
     "m1_sweep": "كنس {side} سابق على M1 ثم رفضه",

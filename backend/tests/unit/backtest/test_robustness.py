@@ -161,6 +161,10 @@ def test_experiment_log_counts_trials_per_strategy(tmp_path) -> None:  # type: i
     assert log_experiment({**report, "strategy": "sr_bounce"}, "h", path) == 1
     lines = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
     assert [x["trial"] for x in lines] == [1, 2, 1] and lines[1]["hypothesis"] == "h2"
+    # A pre-registration row (written before any run) is not a trial.
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"kind": "preregistration", "strategy": report["strategy"]}) + "\n")
+    assert log_experiment(report, "h3", path) == 3
 
 
 def test_a_holdout_is_evaluated_only_once(tmp_path) -> None:  # type: ignore[no-untyped-def]

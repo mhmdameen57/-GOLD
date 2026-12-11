@@ -42,6 +42,10 @@ DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
     # PF 0.86, random direction p=0.92; uptrend buys no better than random uptrend buys:
     # docs/research/structure-bounce.md
     "structure_bounce": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # Time-series momentum, 3 pre-registered variants: none passes (swap eats the edge; even
+    # without swap the best, B, has 9/16 positive years, random p 0.04 > 0.017). Live tracking
+    # has no signal exit either. docs/reports/tsmom.md
+    "tsmom": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
     # Forward test on Demo (docs/research/ai-scalper.md); never trades without an AI provider.
     "ai_scalper": {"enabled": True},
 }

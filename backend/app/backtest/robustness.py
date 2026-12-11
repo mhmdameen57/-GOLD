@@ -212,6 +212,8 @@ def doubled(costs: CostModel) -> CostModel:
         spread_wide=costs.spread_wide * 2,
         commission_per_lot=costs.commission_per_lot * 2,
         max_slippage=costs.max_slippage * 2,
+        swap_long_pct=costs.swap_long_pct * 2,
+        swap_short_pct=costs.swap_short_pct * 2,
     )
 
 
@@ -326,6 +328,7 @@ def analyze(
         if holdout_months
         else None,
         "criteria": asdict(criteria),
+        "costs": costs.to_dict(),
         "summary": summary,
         "capital": capital_needs(base, config.risk_percent),
         "by_year": years,
@@ -345,12 +348,18 @@ def analyze(
 
 
 def log_experiment(report: dict[str, Any], hypothesis: str, path: Path = EXPERIMENT_LOG) -> int:
-    """Append the run to the experiment log; returns how many runs this strategy now has."""
+    """Append the run to the experiment log; returns how many runs this strategy now has.
+
+    Pre-registration rows ("kind": "preregistration": hypothesis, parameters and pass marks
+    written before any run) are not runs, so they do not count as trials."""
     path.parent.mkdir(parents=True, exist_ok=True)
     previous = 0
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip() and json.loads(line).get("strategy") == report["strategy"]:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("strategy") == report["strategy"] and row.get("kind") != "preregistration":
                 previous += 1
     entry = {
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -462,6 +471,12 @@ async def _main(argv: list[str]) -> int:
     parser.add_argument("--symbol", default="XAUUSD")
     parser.add_argument("--out", default=None)
     parser.add_argument("--no-log", action="store_true", help="do not record in experiments.jsonl")
+    parser.add_argument(
+        "--swap-long", type=float, default=CostModel.swap_long_pct, help="%% a year, + = cost"
+    )
+    parser.add_argument(
+        "--swap-short", type=float, default=CostModel.swap_short_pct, help="%% a year, + = cost"
+    )
     args = parser.parse_args(argv)
 
     start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
@@ -507,6 +522,7 @@ async def _main(argv: list[str]) -> int:
             initial_balance=args.balance, risk_percent=args.risk, exit_mode=args.exit_mode
         ),
         random_runs=args.random_runs,
+        costs=CostModel(swap_long_pct=args.swap_long, swap_short_pct=args.swap_short),
     )
     trial = 0 if args.no_log else log_experiment(report, args.hypothesis)
     print(format_report(report, trial))
