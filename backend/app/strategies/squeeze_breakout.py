@@ -51,15 +51,19 @@ class SqueezeBreakout(Strategy):
         f["bb_up"], f["bb_dn"] = mid + p.bb_std * sd, mid - p.bb_std * sd
         inside = (f["bb_up"] < mid + p.kc_atr * a) & (f["bb_dn"] > mid - p.kc_atr * a)
         # Length of the squeeze that ended on the previous bar (consecutive inside bars).
-        run = inside.groupby((~inside).cumsum()).cumsum()
+        squeeze_id = (~inside).cumsum()
+        run = inside.groupby(squeeze_id).cumsum()
         f["squeeze_len"] = run.shift(1).fillna(0)
+        breaks = (f["squeeze_len"] >= p.min_squeeze_bars) & (
+            (f["close"] > f["bb_up"]) | (f["close"] < f["bb_dn"])
+        )
+        # A close outside the bands can leave the bands still inside the channel, so the squeeze
+        # goes on and the next closes outside would fire again (B3: two thirds of the signals
+        # were such repeats). Only the squeeze's first break counts, at any hour.
+        first = breaks & (breaks.astype(int).groupby(squeeze_id.shift(1)).cumsum() == 1)
         hours = f.index.hour
         in_session = (hours >= p.session_start) & (hours < p.session_end)
-        f["fire"] = (
-            in_session
-            & (f["squeeze_len"] >= p.min_squeeze_bars)
-            & ((f["close"] > f["bb_up"]) | (f["close"] < f["bb_dn"]))
-        )
+        f["fire"] = in_session & first
         return f
 
     def candidates(self, features: pd.DataFrame) -> "np.ndarray[Any, np.dtype[np.bool_]]":

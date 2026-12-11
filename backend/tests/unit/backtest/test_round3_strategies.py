@@ -73,6 +73,25 @@ def test_squeeze_prefilter_and_causality() -> None:
     _check_causal_and_prefilter(SqueezeBreakout(), {"M15": m15}, 96 * 110, "M15")
 
 
+def test_squeeze_fires_once_per_squeeze() -> None:
+    """B3: closes outside the bands while the squeeze goes on are not new signals."""
+    m15 = random_walk(96 * 150, seed=13, freq="15min")
+    s = SqueezeBreakout()
+    f = s.prepare({"M15": m15})
+    hours = f.index.hour
+    every_break = (
+        (hours >= 7)
+        & (hours < 20)
+        & (f["squeeze_len"] >= 6)
+        & ((f["close"] > f["bb_up"]) | (f["close"] < f["bb_dn"]))
+    )
+    fires = np.flatnonzero(f["fire"].to_numpy(dtype=bool))
+    assert len(fires) > 5 and every_break.sum() > len(fires)  # the repeats were there
+    for i, j in zip(fires, fires[1:], strict=False):
+        # Between two signals the squeeze ended (a bar outside it), and a new one formed.
+        assert (f["squeeze_len"].iloc[i + 1 : j + 1] == 0).any()
+
+
 def test_capital_needs_from_the_median_stop() -> None:
     m5 = random_walk(288 * 60, seed=14, freq="5min")
     s = NYOpenBreakout({"max_range_atr": 5.0})
