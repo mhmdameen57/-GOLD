@@ -1,8 +1,8 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 
 from app import __version__
 from app.api.v1 import router as v1_router
@@ -24,6 +24,17 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     log.info("shutdown")
 
 
+async def no_store_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """API answers are live state (prices, broker status, signals): never cached. On the server
+    a caching proxy in front of the platform kept serving a 20-minute-old broker status, so the
+    settings page saw trading as not allowed after it was (2026-12-11)."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level, json=settings.app_env != "development")
@@ -39,6 +50,7 @@ def create_app() -> FastAPI:
     )
     app.middleware("http")(csrf_middleware)
     app.middleware("http")(request_id_middleware)
+    app.middleware("http")(no_store_middleware)
     register_error_handlers(app)
     app.include_router(v1_router)
     return app

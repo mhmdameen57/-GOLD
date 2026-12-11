@@ -23,6 +23,8 @@ async def test_all_up_returns_200(app, client):
     assert body["status"] == "ok"
     assert body["checks"]["database"]["status"] == "up"
     assert body["checks"]["redis"]["status"] == "up"
+    # Live state is never cached by a proxy in front of the platform.
+    assert res.headers["cache-control"] == "no-store"
     assert res.headers["cache-control"] == "no-store"
 
 
