@@ -29,7 +29,7 @@ from app.backtest.metrics import (
     compute_metrics,
     eligibility,
 )
-from app.backtest.runner import add_intrabar, execute, load_frames, lock_config
+from app.backtest.runner import add_intrabar, execute, load_frames, lock_config, warmup_margin
 from app.backtest.walk_forward import WalkForwardResult
 from app.risk.profit_lock import resolve
 from app.strategies import REGISTRY
@@ -100,6 +100,7 @@ async def _main(argv: list[str]) -> int:
             end,
             derive_from_m1=args.derive,
             events=cls.needs_events,
+            warmup=warmup_margin(cls),
         )
         if args.intrabar and "M1" not in frames:
             await add_intrabar(s, frames, args.symbol, start, end)

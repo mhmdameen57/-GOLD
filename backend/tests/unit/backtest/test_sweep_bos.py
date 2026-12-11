@@ -154,3 +154,22 @@ def test_daily_guards_block_new_entries() -> None:
     cfg = EngineConfig(daily_loss_limit_pct=0.9, risk_percent=0.5)
     res = run_backtest(_every(signals, stop=1.0), falling, FREE, cfg)  # type: ignore[arg-type]
     assert len(res.trades) == 2  # two ≈−0.49 % losses (lot rounding) reach −0.9 %
+
+
+def test_a_bar_confirming_both_sides_stays_ambiguous() -> None:
+    """B10: a BUY and two SELL sweeps all confirm on bar 3. The second SELL used to find the
+    bar reset to 0 by the first and turn it into a SELL."""
+    from app.strategies.sweep_bos import _confirm
+
+    nan = np.nan
+    sig_dir, sig_ext = _confirm(
+        buy_sweep=np.array([False, False, True, False]),
+        sell_sweep=np.array([True, True, False, False]),
+        h=np.array([110.0, 110.0, 110.0, 105.0]),
+        lo=np.array([90.0, 90.0, 90.0, 95.0]),
+        c=np.array([100.0, 105.0, 105.0, 100.0]),
+        struct_high=np.array([nan, nan, 99.0, nan]),
+        struct_low=np.array([101.0, 101.0, nan, nan]),
+        confirm_bars=3,
+    )
+    assert sig_dir.tolist() == [0, 0, 0, 0] and np.isnan(sig_ext[3])

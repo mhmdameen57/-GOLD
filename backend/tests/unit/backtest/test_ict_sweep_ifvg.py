@@ -28,8 +28,11 @@ def test_htf_fvg_is_usable_after_it_closes_and_dies_when_closed_through() -> Non
     m5.iloc[20, :] = [2003.0, 2003.2, 1999.0, 2000.0]  # closes below 2001: zone dies here
     m5.iloc[26, :] = [2003.0, 2003.2, 2002.0, 2002.5]  # would touch, but the zone is dead
     bull, bear = _poi_flags(m5, "M5", h1, "H1", min_atr=0.0, max_age=72, window=0)
-    assert list(np.flatnonzero(bull)) == [14, 20]
+    assert list(np.flatnonzero(bull)) == [14]  # bar 20 closes through it: dead, not a touch
     assert not bear.any()
+    # B7: "reached within `window` bars" stops at the bar that kills the zone.
+    bull, _ = _poi_flags(m5, "M5", h1, "H1", min_atr=0.0, max_age=72, window=12)
+    assert list(np.flatnonzero(bull)) == list(range(14, 20))
 
 
 def test_prefilter_and_causality() -> None:

@@ -72,20 +72,27 @@ def _poi_flags(
         end = min(n, start + life)
         if start >= end:
             continue
+        # The zone lives until the bar that closes through its far edge, that bar excluded: a
+        # touch before it no longer counts from that bar on (B7: it stayed "reached" for
+        # `window` bars after it was dead).
         if bullish:
             bot, top = hh[k - 2], ll[k]
-            dead = np.flatnonzero(c[start:end] < bot)  # closed through the far edge
-            stop = start + int(dead[0]) + 1 if len(dead) else end
-            bull[start:stop] |= lo[start:stop] <= top
+            dead = np.flatnonzero(c[start:end] < bot)
+            stop = start + int(dead[0]) if len(dead) else end
+            bull[start:stop] |= _reached(lo[start:stop] <= top, window)
         else:
             bot, top = hh[k], ll[k - 2]
             dead = np.flatnonzero(c[start:end] > top)
-            stop = start + int(dead[0]) + 1 if len(dead) else end
-            bear[start:stop] |= hi[start:stop] >= bot
-    if window > 0:  # "reached the POI" counts for `window` bars after the touch
-        bull = pd.Series(bull).rolling(window + 1, min_periods=1).max().to_numpy(dtype=bool)
-        bear = pd.Series(bear).rolling(window + 1, min_periods=1).max().to_numpy(dtype=bool)
+            stop = start + int(dead[0]) if len(dead) else end
+            bear[start:stop] |= _reached(hi[start:stop] >= bot, window)
     return bull, bear
+
+
+def _reached(touch: "np.ndarray[Any, Any]", window: int) -> "np.ndarray[Any, Any]":
+    """True from each touch through the next `window` bars ("reached the POI recently")."""
+    seen = np.concatenate([[0], np.cumsum(touch)])
+    t = np.arange(len(touch))
+    return np.asarray(seen[t + 1] - seen[np.maximum(t - window, 0)] > 0)
 
 
 @register
@@ -143,6 +150,7 @@ class ICTSweepIFVG(Strategy):
         sig_dir = np.zeros(n, dtype=np.int8)
         sig_ext = np.full(n, np.nan)
         sig_level = np.full(n, np.nan)
+        ambiguous = np.zeros(n, dtype=bool)
 
         def cisd(ext_bar: int, bearish_run: "np.ndarray[Any, Any]") -> float:
             b = ext_bar
@@ -184,10 +192,13 @@ class ICTSweepIFVG(Strategy):
                 level = cisd(ext_bar, up)
                 if not (np.isnan(ifvg) or np.isnan(level)) and c[j] < min(ifvg, level):
                     if sig_dir[j] == 1:  # both sides on one bar: ambiguous, skip
-                        sig_dir[j], sig_ext[j], sig_level[j] = 0, np.nan, np.nan
+                        ambiguous[j] = True
                     elif sig_dir[j] == 0:
                         sig_dir[j], sig_ext[j], sig_level[j] = -1, ext, min(ifvg, level)
                     break
+        # Cleared only now: a later sell sweep confirming on the same bar would otherwise have
+        # turned an ambiguous bar into a SELL.
+        sig_dir[ambiguous], sig_ext[ambiguous], sig_level[ambiguous] = 0, np.nan, np.nan
 
         f["sig_dir"], f["sweep_ext"], f["flip_level"] = sig_dir, sig_ext, sig_level
         hours = (

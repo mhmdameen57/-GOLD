@@ -240,6 +240,40 @@ def test_entries_until_lets_an_open_trade_run_to_its_exit() -> None:
     assert cut.trades[0].exit_reason == "end"  # what the old window edge did to it
 
 
+def test_tp2_mode_only_skips_an_entry_beyond_tp2() -> None:
+    """B9: opening past TP1 is fine when the whole position aims for TP2."""
+    rows = [FLAT, (101.6, 101.8, 101.5, 101.7), (101.7, 103.2, 101.6, 103.1)]
+    assert run(rows, {0: buy()}).skipped == {"gap_through_target": 1}  # partial: TP1 passed
+    [t] = run(rows, {0: buy()}, exit_mode="tp2").trades
+    assert t.entry_price == 101.6 and t.exit_reason == "tp2"
+
+
+def test_a_lot_too_small_to_split_goes_on_to_tp2_at_break_even() -> None:
+    """B9: 0.01 lot cannot be halved; like the live monitor it keeps the lot, stop to entry."""
+    to_be = [FLAT, (100, 101.6, 99.9, 101.4), (101.4, 101.5, 99.9, 100.1)]
+    [t] = run(to_be, {0: buy()}, risk_percent=0.01).trades
+    assert t.lots == 0.01 and t.exit_reason == "be" and t.pnl == pytest.approx(0)
+    to_tp2 = [FLAT, (100, 101.6, 99.9, 101.4), (101.4, 103.2, 101.2, 103.1)]
+    [t] = run(to_tp2, {0: buy()}, risk_percent=0.01).trades
+    assert t.exit_reason == "tp2" and t.r_multiple == pytest.approx(3)
+
+
+def test_market_exits_pay_slippage() -> None:
+    costs = CostModel(spread_normal=0, spread_wide=0, commission_per_lot=0, max_slippage=0.1)
+    [t] = run([FLAT, FLAT, FLAT, FLAT], {0: buy()}, costs=costs, max_hold_bars=2).trades
+    assert t.exit_reason == "time" and t.exits[0].price < 100  # below the bid close
+    [t] = run([FLAT, FLAT], {0: sell()}, costs=costs).trades
+    assert t.exit_reason == "end" and t.exits[0].price > 100
+
+
+def test_a_blown_account_stops_the_run() -> None:
+    """B9: equity at or below zero ends the run instead of raising a SizingError."""
+    rows = [FLAT, FLAT, (40, 40.2, 39.8, 40), FLAT, FLAT]
+    res = run(rows, {0: buy(), 3: buy(entry=40, sl=39, tps=(41.5, 43))}, risk_percent=2.0)
+    assert res.trades[0].pnl < -10_000 and res.equity.iloc[-1] < 0
+    assert len(res.trades) == 1 and res.skipped == {"account_blown": 1}
+
+
 def test_max_hold_time_exit() -> None:
     [t] = run([FLAT, FLAT, FLAT, FLAT], {0: buy()}, max_hold_bars=2).trades
     assert t.exit_reason == "time" and t.exit_time == bars([FLAT] * 4).index[2]

@@ -11,7 +11,9 @@ Bar-by-bar, with the *same* Strategy.evaluate() used live (FR-BT-07). Convention
   inside each bar instead, so the order of a bar's high and low is known (to the minute).
 - A stop that gaps is filled at the (worse) open. Targets fill exactly at the target.
 - exit_mode "partial": close `partial_fraction` at TP1, move the stop to break-even from the
-  next bar, and exit the rest at TP2. "tp1"/"tp2": whole position at that target.
+  next bar, and exit the rest at TP2 (a position too small to split keeps every lot, with the
+  same break-even stop, as the live monitor does). "tp1"/"tp2": whole position at that target.
+- Exits at market (time stop, end of data) pay the same adverse slippage as a stop.
 - Size = app.risk.sizing.position_size on current equity (compounding). Trades too small for
   the minimum lot are skipped and counted.
 - One position at a time. Anything still open at the end closes at the last close.
@@ -220,6 +222,11 @@ def run_backtest(
     def slip() -> float:
         return float(rng.uniform(0, costs.max_slippage)) if costs.max_slippage > 0 else 0.0
 
+    def market_exit(buy: bool, i: int) -> float:
+        """A market close at bar i's close: bid for a long, ask for a short, with the same adverse
+        slippage as a stop (B9: time and end exits had none)."""
+        return float(c[i] - slip() if buy else c[i] + spreads[i] + slip())
+
     def close(p: _Position, when: pd.Timestamp, price: float, lots: float, reason: str) -> None:
         t = p.trade
         sign = 1 if t.direction == "BUY" else -1
@@ -240,8 +247,11 @@ def run_backtest(
         if (buy and fill <= vote.stop_loss) or (not buy and fill >= vote.stop_loss):
             skipped["gap_through_stop"] += 1
             return None
-        tp1 = vote.take_profits[0]
-        if not trailing and ((buy and fill >= tp1) or (not buy and fill <= tp1)):
+        tps = vote.take_profits
+        # The target the whole position aims for in "tp2" mode is TP2 (B9); partial and tp1
+        # take something at TP1, which an entry beyond it has already passed.
+        first = tps[1] if config.exit_mode == "tp2" and len(tps) > 1 else tps[0]
+        if not trailing and ((buy and fill >= first) or (not buy and fill <= first)):
             skipped["gap_through_target"] += 1
             return None
         lots = position_size(
@@ -297,16 +307,12 @@ def run_backtest(
             return True
         tp, tp_reason = target(p)
         if (buy and bar_high >= tp) or (not buy and bar_low <= tp):
-            part = _round_lots(p.remaining * config.partial_fraction)
-            splittable = (
-                config.exit_mode == "partial"
-                and p.stage == 0
-                and len(p.trade.take_profits) > 1
-                and part >= LOT_STEP
-                and p.remaining - part >= LOT_STEP - 1e-9
-            )
-            if splittable:
-                close(p, when, tp, part, "tp1")
+            if config.exit_mode == "partial" and p.stage == 0 and len(p.trade.take_profits) > 1:
+                part = _round_lots(p.remaining * config.partial_fraction)
+                if part >= LOT_STEP and p.remaining - part >= LOT_STEP - 1e-9:
+                    close(p, when, tp, part, "tp1")
+                # Too small to split (0.01 lot): as the live monitor does, nothing closes, but
+                # TP1 counts as reached: break-even stop, the whole position on to TP2 (B9).
                 p.stage = 1
                 # Break-even from the next bar, unless a profit is already locked above it.
                 entry = p.trade.entry_price
@@ -346,7 +352,7 @@ def run_backtest(
                 close(p, times[i], fill, p.remaining, reason)
                 return True
             if config.max_hold_bars is not None and i - p.entry_index + 1 >= config.max_hold_bars:
-                close(p, times[i], c[i] if buy else c[i] + sp, p.remaining, "time")
+                close(p, times[i], market_exit(buy, i), p.remaining, "time")
                 return True
             # Known at this bar's close, so it applies from the next bar (no lookahead).
             level = trail_long[i] if buy else trail_short[i] + sp
@@ -363,7 +369,7 @@ def run_backtest(
         if (config.max_hold_bars is not None and held >= config.max_hold_bars) or (
             config.time_stop_bars is not None and p.stage == 0 and held >= config.time_stop_bars
         ):
-            close(p, times[i], c[i] if buy else c[i] + sp, p.remaining, "time")
+            close(p, times[i], market_exit(buy, i), p.remaining, "time")
             return True
         return False
 
@@ -418,6 +424,9 @@ def run_backtest(
     i = lo
     while i < hi:
         if pos is None:
+            if equity <= 0:  # the account is gone: the run ends here, not in a SizingError (B9)
+                skipped["account_blown"] += 1
+                break
             k = int(np.searchsorted(candidates, i))
             if k >= len(candidates):
                 break
@@ -449,7 +458,7 @@ def run_backtest(
 
     if pos is not None:
         last = hi - 1
-        price = c[last] if pos.trade.direction == "BUY" else c[last] + spreads[last]
+        price = market_exit(pos.trade.direction == "BUY", last)
         close(pos, times[last], price, pos.remaining, "end")
         trades.append(pos.trade)
         equity += pos.trade.pnl

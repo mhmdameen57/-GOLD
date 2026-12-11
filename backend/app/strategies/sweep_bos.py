@@ -56,6 +56,48 @@ def _trend(frame: pd.DataFrame, fast: int, slow: int, slope_bars: int) -> pd.Dat
     return f
 
 
+type Arr = np.ndarray[Any, Any]
+
+
+def _confirm(
+    buy_sweep: Arr,
+    sell_sweep: Arr,
+    h: Arr,
+    lo: Arr,
+    c: Arr,
+    struct_high: Arr,
+    struct_low: Arr,
+    confirm_bars: int,
+) -> tuple[Arr, Arr]:
+    """Per bar j: +1 / -1 when a sweep's break of structure is confirmed on it (with the sweep's
+    extreme for the stop), 0 otherwise — also when a BUY and a SELL both confirm on j."""
+    n = len(c)
+    sig_dir = np.zeros(n, dtype=np.int8)
+    sig_ext = np.full(n, np.nan)
+    ambiguous = np.zeros(n, dtype=bool)
+    for i in map(int, np.flatnonzero(buy_sweep)):
+        for j in range(i + 1, min(i + 1 + confirm_bars, n)):
+            if lo[j] < lo[i]:
+                break  # deeper low: the sweep failed
+            if c[j] > struct_high[i]:
+                sig_dir[j], sig_ext[j] = 1, lo[i]
+                break
+    for i in map(int, np.flatnonzero(sell_sweep)):
+        for j in range(i + 1, min(i + 1 + confirm_bars, n)):
+            if h[j] > h[i]:
+                break
+            if c[j] < struct_low[i]:
+                if sig_dir[j] == 1:  # both sides at once: ambiguous
+                    ambiguous[j] = True
+                else:
+                    sig_dir[j], sig_ext[j] = -1, h[i]
+                break
+    # Cleared only after both loops (B10): resetting the bar to 0 inside the loop let a later
+    # sell sweep confirmed on the same bar turn an ambiguous bar into a SELL.
+    sig_dir[ambiguous], sig_ext[ambiguous] = 0, np.nan
+    return sig_dir, sig_ext
+
+
 @register
 class SweepBOS(Strategy):
     name = "sweep_bos"
@@ -128,24 +170,9 @@ class SweepBOS(Strategy):
         buy_sweep = (lo < swing_low) & (c > swing_low) & ((c - lo) / rng >= p.close_pos_min)
         sell_sweep = (h > swing_high) & (c < swing_high) & ((h - c) / rng >= p.close_pos_min)
 
-        sig_dir = np.zeros(n, dtype=np.int8)
-        sig_ext = np.full(n, np.nan)
-        for i in map(int, np.flatnonzero(buy_sweep)):
-            for j in range(i + 1, min(i + 1 + p.confirm_bars, n)):
-                if lo[j] < lo[i]:
-                    break  # deeper low: the sweep failed
-                if c[j] > struct_high[i]:
-                    sig_dir[j], sig_ext[j] = 1, lo[i]
-                    break
-        for i in map(int, np.flatnonzero(sell_sweep)):
-            for j in range(i + 1, min(i + 1 + p.confirm_bars, n)):
-                if h[j] > h[i]:
-                    break
-                if c[j] < struct_low[i]:
-                    sig_dir[j] = 0 if sig_dir[j] == 1 else -1  # both sides at once: ambiguous
-                    sig_ext[j] = np.nan if sig_dir[j] == 0 else h[i]
-                    break
-        f["sig_dir"], f["sweep_ext"] = sig_dir, sig_ext
+        f["sig_dir"], f["sweep_ext"] = _confirm(
+            buy_sweep, sell_sweep, h, lo, c, struct_high, struct_low, p.confirm_bars
+        )
 
         # Session and news windows
         hours = f.index.hour

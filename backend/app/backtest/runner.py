@@ -18,21 +18,32 @@ from app.backtest.metrics import compute_metrics
 from app.backtest.walk_forward import WalkForwardResult, walk_forward
 from app.data.repository import load_candles
 from app.data.resample import candles_to_frame, resample
-from app.data.types import Timeframe, as_utc
+from app.data.types import TF_DELTA, Timeframe, as_utc
 from app.models.backtest import BacktestRun
 from app.models.market import CandleRow
 from app.risk.profit_lock import ProfitLock
 from app.strategies import REGISTRY
+from app.strategies.base import Strategy
 
 log = structlog.get_logger()
 
 # History loaded before `start` so indicators (EMA200 on H4 ≈ 34 days) are warmed up.
 WARMUP_MARGIN = timedelta(days=120)
+TRADING_WEEK = 5 / 7  # share of calendar time the market is open
 MAX_EQUITY_POINTS = 1000
 # Strategy rules a run may change or switch off to measure them: they come with the run's config
 # (the API and the CLI fill them via lock_config), not from engine_overrides.
 TUNABLE_OVERRIDES = ("lock_levels", "lock_unit", "lock_trail")
 INTRABAR_BATCH = 20_000  # M1 rows per read (add_intrabar)
+
+
+def warmup_margin(cls: type[Strategy]) -> timedelta:
+    """History to load before `start` for `cls`: at least WARMUP_MARGIN, and enough calendar time
+    for its `warmup` bars on its own timeframe (B11: 120 days hold only ~86 D1 bars, so a D1
+    strategy with a 120-bar warmup could not trade the first weeks of the period), with a quarter
+    on top for holidays and gaps."""
+    need = cls.warmup * TF_DELTA[cls.timeframe] / TRADING_WEEK * 1.25
+    return max(WARMUP_MARGIN, need)
 
 
 def lock_config(lock: ProfitLock | None) -> dict[str, Any]:
@@ -90,29 +101,31 @@ async def load_frames(
     *,
     derive_from_m1: bool = False,
     events: bool = False,
+    warmup: timedelta = WARMUP_MARGIN,
 ) -> dict[Timeframe, pd.DataFrame]:
-    """Candles per timeframe from the DB. With derive_from_m1, every timeframe is resampled
-    from stored M1 instead (e.g. while an import is still running and has not rebuilt them)."""
+    """Candles per timeframe from the DB, from `warmup` before `start`. With derive_from_m1,
+    every timeframe is resampled from stored M1 instead (e.g. while an import is still running
+    and has not rebuilt them)."""
     frames: dict[Timeframe, pd.DataFrame] = {}
     m1: pd.DataFrame | None = None
     for tf in timeframes:
         if derive_from_m1:
             if m1 is None:
                 m1 = candles_to_frame(
-                    await load_candles(session, symbol, "M1", start - WARMUP_MARGIN, end)
+                    await load_candles(session, symbol, "M1", start - warmup, end)
                 )
             if m1.empty:
                 raise ValueError(f"No M1 candles for {symbol} to derive {tf}")
             frames[tf] = resample(m1, tf)
             continue
-        candles = await load_candles(session, symbol, tf, start - WARMUP_MARGIN, end)
+        candles = await load_candles(session, symbol, tf, start - warmup, end)
         if not candles:
             raise ValueError(f"No {tf} candles for {symbol} in {start:%Y-%m-%d}…{end:%Y-%m-%d}")
         frames[tf] = candles_to_frame(candles)
     if events:
         from app.data.events import EVENTS_KEY, load_event_frame
 
-        frames[EVENTS_KEY] = await load_event_frame(session, start - WARMUP_MARGIN, end)
+        frames[EVENTS_KEY] = await load_event_frame(session, start - warmup, end)
     return frames
 
 
@@ -198,7 +211,15 @@ async def execute_run(sessions: async_sessionmaker[AsyncSession], run_id: uuid.U
         config = EngineConfig(**{k: v for k, v in config_d.items() if k in known})
         timeframes: tuple[Timeframe, ...] = (cls.timeframe, *cls.higher_timeframes)
         async with sessions() as s:
-            frames = await load_frames(s, symbol, timeframes, start, end, events=cls.needs_events)
+            frames = await load_frames(
+                s,
+                symbol,
+                timeframes,
+                start,
+                end,
+                events=cls.needs_events,
+                warmup=warmup_margin(cls),
+            )
             if config.intrabar and "M1" not in frames:
                 await add_intrabar(s, frames, symbol, start, end)
         costs = CostModel(

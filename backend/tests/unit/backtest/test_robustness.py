@@ -163,6 +163,44 @@ def test_experiment_log_counts_trials_per_strategy(tmp_path) -> None:  # type: i
     assert [x["trial"] for x in lines] == [1, 2, 1] and lines[1]["hypothesis"] == "h2"
 
 
+def test_a_holdout_is_evaluated_only_once(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """B12: --final on months already seen for the strategy is refused."""
+    from app.backtest.robustness import holdout_period, holdout_seen
+
+    path = tmp_path / "experiments.jsonl"
+    period = holdout_period(pd.Timestamp("2022-01-01"), pd.Timestamp("2026-09-19"), 6)
+    assert period == ("2026-03-19", "2026-09-19")
+    report = {
+        "strategy": "london_breakout",
+        "params": {},
+        "development_period": ["2022-01-01", "2026-03-19"],
+        "holdout_period": list(period),
+        "summary": {},
+        "checks": {},
+        "robust": False,
+    }
+    log_experiment(report, "development only", path)  # no holdout evaluated yet
+    assert holdout_seen("london_breakout", period, path) is None
+    log_experiment({**report, "holdout": {"trades": 9}}, "final", path)
+    assert holdout_seen("london_breakout", period, path)["trial"] == 2
+    assert holdout_seen("london_breakout", ("2026-06-01", "2026-12-01"), path)  # overlaps
+    assert holdout_seen("london_breakout", ("2026-09-19", "2027-03-19"), path) is None  # new
+    assert holdout_seen("sr_bounce", period, path) is None
+
+
+def test_warmup_covers_a_daily_strategys_bars() -> None:
+    """B11: 120 calendar days hold ~86 D1 bars; daily_trend needs 120 before it can trade."""
+    from datetime import timedelta
+
+    from app.backtest.runner import WARMUP_MARGIN, warmup_margin
+    from app.strategies import REGISTRY
+
+    daily = warmup_margin(REGISTRY["daily_trend"])
+    assert daily.days * 5 / 7 >= 120 and daily > WARMUP_MARGIN
+    assert warmup_margin(REGISTRY["london_breakout"]) == WARMUP_MARGIN
+    assert warmup_margin(REGISTRY["sweep_bos"]) == WARMUP_MARGIN > timedelta(days=1)
+
+
 @pytest.mark.parametrize("value", [0, 1])
 def test_criteria_are_frozen(value: int) -> None:
     with pytest.raises(AttributeError):

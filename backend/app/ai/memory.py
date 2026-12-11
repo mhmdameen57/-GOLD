@@ -423,7 +423,7 @@ def seed_rows(
 async def seed(strategy: str, start: datetime, end: datetime) -> dict[str, Any]:
     from app.backtest.costs import CostModel
     from app.backtest.engine import EngineConfig
-    from app.backtest.runner import execute, load_frames
+    from app.backtest.runner import execute, load_frames, warmup_margin
     from app.db import get_sessionmaker
     from app.signals.config import load_configs
 
@@ -432,7 +432,14 @@ async def seed(strategy: str, start: datetime, end: datetime) -> dict[str, Any]:
     async with sessions() as s:
         cfg = (await load_configs(s)).get(strategy)
         params = dict(cfg.params or {}) if cfg else {}
-        frames = await load_frames(s, "XAUUSD", (cls.timeframe, *cls.higher_timeframes), start, end)
+        frames = await load_frames(
+            s,
+            "XAUUSD",
+            (cls.timeframe, *cls.higher_timeframes),
+            start,
+            end,
+            warmup=warmup_margin(cls),
+        )
     config = EngineConfig(risk_percent=0.5, **cls.engine_overrides)
     result = await asyncio.to_thread(
         execute, strategy, params, frames, start, end, CostModel(), config

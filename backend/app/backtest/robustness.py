@@ -359,6 +359,7 @@ def log_experiment(report: dict[str, Any], hypothesis: str, path: Path = EXPERIM
         "params": report["params"],
         "development_period": report["development_period"],
         "holdout_used": "holdout" in report,
+        "holdout_period": report.get("holdout_period") if "holdout" in report else None,
         "summary": report["summary"],
         "checks": report["checks"],
         "robust": report["robust"],
@@ -367,6 +368,36 @@ def log_experiment(report: dict[str, Any], hypothesis: str, path: Path = EXPERIM
     with path.open("a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return previous + 1
+
+
+def holdout_period(start: datetime, end: datetime, holdout_months: int) -> tuple[str, str]:
+    """The held-out months at the end of [start, end], as ISO dates (as analyze reports them)."""
+    e_all = pd.Timestamp(end)
+    return (
+        e_all - pd.DateOffset(months=holdout_months)
+    ).date().isoformat(), e_all.date().isoformat()
+
+
+def holdout_seen(
+    strategy: str, period: tuple[str, str], path: Path = EXPERIMENT_LOG
+) -> dict[str, Any] | None:
+    """An earlier logged run that already evaluated (part of) this holdout for `strategy`.
+
+    The holdout is worth something only the first time it is looked at: once a result on it has
+    been seen, changing the strategy and looking again makes it development data (B12: --final
+    was not locked). An old entry that does not say which months it used counts as overlapping."""
+    if not path.exists():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        if entry.get("strategy") != strategy or not entry.get("holdout_used"):
+            continue
+        used = entry.get("holdout_period")
+        if used is None or (used[0] < period[1] and period[0] < used[1]):
+            return cast(dict[str, Any], entry)
+    return None
 
 
 def format_report(r: dict[str, Any], trial: int) -> str:
@@ -411,7 +442,7 @@ def format_report(r: dict[str, Any], trial: int) -> str:
 
 
 async def _main(argv: list[str]) -> int:
-    from app.backtest.runner import load_frames
+    from app.backtest.runner import load_frames, warmup_margin
     from app.db import dispose_engine, get_sessionmaker
 
     parser = argparse.ArgumentParser(prog="python -m app.backtest.robustness")
@@ -435,6 +466,22 @@ async def _main(argv: list[str]) -> int:
 
     start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
     end = datetime.fromisoformat(args.end).replace(tzinfo=UTC) if args.end else datetime.now(UTC)
+    if args.final:
+        if args.no_log:
+            parser.error("--final is always recorded in experiments.jsonl: drop --no-log")
+        if not args.holdout_months:
+            parser.error("--final needs a holdout (--holdout-months > 0)")
+        period = holdout_period(start, end, args.holdout_months)
+        if seen := holdout_seen(args.strategy, period):
+            print(
+                f"REFUSED: the holdout {period[0]} → {period[1]} overlaps months already "
+                f"evaluated for {args.strategy} on {seen.get('time')} (trial #{seen.get('trial')}, "
+                f"{seen.get('holdout_period') or 'months not recorded'}). A second look turns "
+                "it into development data: wait for new months after the last holdout and "
+                "evaluate those.",
+                file=sys.stderr,
+            )
+            return 2
     cls = REGISTRY[args.strategy]
     async with get_sessionmaker()() as session:
         frames = await load_frames(
@@ -444,6 +491,7 @@ async def _main(argv: list[str]) -> int:
             start,
             end,
             events=cls.needs_events,
+            warmup=warmup_margin(cls),
         )
     await dispose_engine()
     report = await asyncio.to_thread(
