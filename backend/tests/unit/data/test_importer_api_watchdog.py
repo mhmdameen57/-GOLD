@@ -81,18 +81,40 @@ async def test_import_then_resume_and_rebuild(sessions) -> None:  # type: ignore
     assert added == 60  # Friday 00:00–00:59 (Thursday isn't in the fixtures)
 
     counts = await rebuild_timeframes(sessions, "XAUUSD", utc(2024, 1, 3), utc(2024, 1, 4))
-    # The rebuild covers the whole trading week, so it also includes Friday 00:00–00:59 UTC,
-    # which belongs to the session opened Thursday 22:00 UTC (17:00 NY) → three D1 buckets.
-    assert counts["H1"] == 24 and counts["D1"] == 3 and counts["W1"] == 1
+    # Only complete buckets before `end` (E11): Wednesday's 23 hours, the D1 session that closed
+    # Wednesday 22:00 UTC (17:00 NY), no W1 (the week is still open), and none of Friday.
+    assert counts["H1"] == 23 and counts["D1"] == 1 and counts["W1"] == 0
     async with sessions() as s:
         assert await last_candle_time(s, "XAUUSD", "M1") == utc(2024, 1, 5, 0, 59)
         total = await s.scalar(
             select(func.count()).select_from(CandleRow).where(CandleRow.timeframe == "M5")
         )
-        assert total == 288  # (1380 + 60) minutes / 5
+        assert total == 276  # 1380 minutes / 5: Friday's minutes are after `end`
         # Rebuilding again overwrites rather than duplicates.
     again = await rebuild_timeframes(sessions, "XAUUSD", utc(2024, 1, 3), utc(2024, 1, 4))
     assert again == counts
+    # Through Friday 00:30: the D1 session that began Wednesday 22:00 is now complete, and
+    # Friday's 00:00 hour is still forming.
+    later = await rebuild_timeframes(sessions, "XAUUSD", utc(2024, 1, 3), utc(2024, 1, 5, 0, 30))
+    assert later["H1"] == 23 and later["D1"] == 2 and later["W1"] == 0
+
+
+async def test_rebuild_never_stores_the_forming_bucket(sessions) -> None:  # type: ignore[no-untyped-def]
+    """E11: the live feed's backfill rebuilds up to `now`; the hour in progress used to be
+    stored as a closed H1 with the minutes so far."""
+    t = utc(2024, 1, 3, 10)
+    minutes = [Candle(t + timedelta(minutes=i), 100, 101, 99, 100 + i / 100, 1) for i in range(95)]
+    async with sessions() as s:
+        await upsert_candles(s, "XAUUSD", "M1", minutes)
+        await s.commit()
+    now = t + timedelta(minutes=95, seconds=20)  # 11:35:20, the 11:35 minute forming
+    counts = await rebuild_timeframes(sessions, "XAUUSD", t, now, ("M15", "H1"))
+    async with sessions() as s:
+        h1 = await load_candles(s, "XAUUSD", "H1", t, now)
+        m15 = await load_candles(s, "XAUUSD", "M15", t, now)
+    assert [c.time for c in h1] == [t]  # 11:00 is not over
+    assert m15[-1].time == t + timedelta(hours=1, minutes=15)  # 11:30 is not over either
+    assert counts == {"M15": 6, "H1": 1}
 
 
 # --- API ---------------------------------------------------------------------------

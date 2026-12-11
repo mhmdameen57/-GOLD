@@ -62,7 +62,8 @@ async def test_upsert_rebuild_and_query_on_postgres() -> None:
         ) == len(day)
 
     counts = await rebuild_timeframes(sessions, SYMBOL, utc(2024, 1, 3), utc(2024, 1, 4))
-    assert counts["H1"] == 23 and counts["D1"] == 2
+    # The D1 session that opened Wednesday 22:00 UTC is still open at `end`: not stored (E11).
+    assert counts["H1"] == 23 and counts["D1"] == 1
     async with sessions() as s:
         last3 = await latest_candles(s, SYMBOL, "M1", limit=3)
         assert [c.time for c in last3] == [
@@ -71,7 +72,7 @@ async def test_upsert_rebuild_and_query_on_postgres() -> None:
             utc(2024, 1, 3, 23, 59),
         ]
         d1 = await latest_candles(s, SYMBOL, "D1")
-        assert [c.time for c in d1] == [utc(2024, 1, 2, 22), utc(2024, 1, 3, 22)]
+        assert [c.time for c in d1] == [utc(2024, 1, 2, 22)]
 
 
 async def test_ohlc_check_constraint_rejects_bad_bars() -> None:

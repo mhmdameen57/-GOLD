@@ -14,13 +14,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pandas as pd
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.data.http import FetchError
 from app.data.market_hours import week_start_utc
 from app.data.repository import last_candle_time, load_candles, upsert_candles
-from app.data.resample import candles_to_frame, frame_to_candles, resample
+from app.data.resample import bucket_starts, candles_to_frame, frame_to_candles, resample
 from app.data.sources.base import PriceSource
 from app.data.types import DERIVED_TIMEFRAMES, TIMEFRAMES, Candle, Timeframe
 
@@ -103,22 +104,34 @@ async def rebuild_timeframes(
     weeks_per_chunk: int = 4,
     base: Timeframe = "M1",
 ) -> dict[str, int]:
-    """Recompute `timeframes` from stored `base` candles for [start, end), overwriting buckets."""
+    """Recompute `timeframes` from stored `base` candles for [start, end), overwriting buckets.
+
+    Only complete buckets are written (E11): the one that contains `end` is still forming, and a
+    stored partial H1 or H4 would be read as closed by charts and backtests until the live
+    builder closes it, while that builder continues it from the stored M1 anyway (resume)."""
     counts: dict[str, int] = dict.fromkeys(timeframes, 0)
+    forming = {tf: complete_before(end, tf) for tf in timeframes}
     cursor = week_start_utc(start)
     while cursor < end:
         upper = week_start_utc(cursor + timedelta(weeks=weeks_per_chunk, days=1))
         async with sessions() as s:
-            m1 = await load_candles(s, symbol, base, cursor, upper)
+            m1 = await load_candles(s, symbol, base, cursor, min(upper, end))
             if m1:
                 frame = candles_to_frame(m1)
                 for tf in timeframes:
+                    done = resample(frame, tf)
+                    done = done[done.index < forming[tf]]
                     counts[tf] += await upsert_candles(
-                        s, symbol, tf, frame_to_candles(resample(frame, tf)), update=True
+                        s, symbol, tf, frame_to_candles(done), update=True
                     )
                 await s.commit()
         cursor = upper
     return counts
+
+
+def complete_before(end: datetime, tf: Timeframe) -> pd.Timestamp:
+    """Start of the `tf` bucket that contains `end`: every bucket before it is complete."""
+    return bucket_starts(pd.DatetimeIndex([pd.Timestamp(end)]), tf)[0]
 
 
 def _parse_date(value: str) -> datetime:
