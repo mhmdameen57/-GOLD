@@ -5,6 +5,8 @@
 On every M1 close: expire signals past validity, advance virtual outcomes (signals, and the rule
 proposals behind AI reviews), check strategy health.
 On every close (any timeframe): run strategies whose entry timeframe it is.
+At start: catch up on the candles that closed while it was down (catch_up), late ones never
+tradable.
 End-to-end latency (candle published → signal published) is logged for NFR-01 (< 5 s p95).
 """
 
@@ -12,7 +14,7 @@ import asyncio
 import json
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -21,12 +23,21 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.reviews import update_review_outcomes
 from app.core.events import candle_channel, heartbeat_forever
-from app.data.types import TF_DELTA, Timeframe
+from app.data.repository import load_candles
+from app.data.types import TF_DELTA, TIMEFRAMES, Timeframe
+from app.data.watchdog import STALE_AFTER
 from app.risk.kill_switch import get_state
 from app.signals.engine import SignalEngine
 from app.signals.tracking import expire_signals, update_outcomes
 
 log = structlog.get_logger()
+
+LAST_EVALUATED_KEY = "engine:last_evaluated:{tf}"
+CATCH_UP_WINDOW = timedelta(hours=24)  # older candles are history, not missed signals
+CATCH_UP_MAX = 300  # candles per timeframe at most (M1 strategies after a long stop)
+# A candle evaluated later than this after its close is never traded: the same limit at which
+# the price data counts as stale (app.data.watchdog).
+LATE_AFTER = STALE_AFTER
 
 
 class EngineWorker:
@@ -40,6 +51,7 @@ class EngineWorker:
         self.explain = True
         self.manage = True  # AI trade manager (app.ai.trade_manager), from settings in run()
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._handled: dict[Timeframe, datetime] = {}  # newest candle handled per timeframe
 
     def _done(self, task: "asyncio.Task[Any]") -> None:
         self._tasks.discard(task)
@@ -58,22 +70,32 @@ class EngineWorker:
             await session.rollback()
             log.exception("memory_sync_failed")
 
-    async def handle(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+    async def handle(self, payload: dict[str, Any], *, late: bool = False) -> dict[str, Any] | None:
+        """One closed candle. `late`: replayed by catch_up long after its close: analysed and
+        recorded, never tradable, and without the per-minute bookkeeping (the next live M1
+        close brings expiries and outcomes up to date)."""
         tf: Timeframe = payload["timeframe"]
         candle_time = datetime.fromisoformat(payload["time"])
+        last = self._handled.get(tf)
+        if last is not None and candle_time <= last:
+            # Already seen: catch_up and the live channel overlap at start, and a candle
+            # announced twice must not be evaluated (or explained, or managed) twice.
+            log.debug("candle_already_handled", timeframe=tf, time=payload["time"])
+            return None
+        self._handled[tf] = candle_time
         close = candle_time + TF_DELTA[tf]
-        if tf == "M1":
+        if tf == "M1" and not late:
             async with self.sessions() as s:
                 await expire_signals(s, self.redis, close)
                 await update_outcomes(s, self.redis, self.symbol, close)
                 await update_review_outcomes(s, self.symbol, close)
                 await self._learn(s, close)
-        result = await self.engine.on_candle_closed(tf, candle_time)
+        result = await self.engine.on_candle_closed(tf, candle_time, late=late)
         if result.evaluated:
             # Proof of life per timeframe for the admin page and diagnostics: which candle was
-            # evaluated last, by which strategies, and what came out.
+            # evaluated last, by which strategies, and what came out. Also catch_up's cursor.
             await self.redis.set(
-                f"engine:last_evaluated:{tf}",
+                LAST_EVALUATED_KEY.format(tf=tf),
                 json.dumps(
                     {
                         "candle": candle_time.isoformat(),
@@ -84,7 +106,7 @@ class EngineWorker:
                 ),
                 ex=86400 * 8,
             )
-        if self.manage and self.engine.ai is not None:
+        if self.manage and self.engine.ai is not None and not late:
             # In the background too: the next bar's signal never waits for the model.
             from app.ai.trade_manager import manage_open_trades
 
@@ -112,6 +134,32 @@ class EngineWorker:
             )
         return result.signal
 
+    async def catch_up(self, now: datetime | None = None) -> int:
+        """M1-T03: evaluate the candles that closed while the engine was not listening (stopped,
+        restarting, or Redis reconnecting: pub/sub keeps nothing). From each timeframe's last
+        evaluated candle, within CATCH_UP_WINDOW. A candle closed more than LATE_AFTER ago is
+        evaluated late: recorded, never traded. Returns the number of candles handled."""
+        now = now or datetime.now(UTC)
+        handled = 0
+        for tf in TIMEFRAMES:
+            raw = await self.redis.get(LAST_EVALUATED_KEY.format(tf=tf))
+            if not raw:
+                continue  # no strategy on this timeframe, or never evaluated: nothing to resume
+            last = datetime.fromisoformat(json.loads(raw)["candle"])
+            start = max(last + timedelta(seconds=1), now - CATCH_UP_WINDOW)
+            async with self.sessions() as s:
+                stored = await load_candles(s, self.symbol, tf, start, now)
+            missed = [c for c in stored if c.time + TF_DELTA[tf] <= now][-CATCH_UP_MAX:]
+            late = 0
+            for c in missed:
+                is_late = now - (c.time + TF_DELTA[tf]) > LATE_AFTER
+                late += is_late
+                await self.handle({"timeframe": tf, "time": c.time.isoformat()}, late=is_late)
+            if missed:
+                log.info("engine_catch_up", timeframe=tf, candles=len(missed), late=late)
+            handled += len(missed)
+        return handled
+
     async def run(self) -> None:
         async with self.sessions() as s:
             await get_state(self.redis, s)  # re-seed the kill switch into Redis from the DB
@@ -130,6 +178,12 @@ class EngineWorker:
             self.engine.ai = client  # AI-reviewed strategies (app.ai.trader)
         heartbeat = asyncio.create_task(heartbeat_forever(self.redis, "engine"))
         self._tasks.add(heartbeat)  # keep a reference so the task is not garbage-collected
+        # After subscribing: a candle closing meanwhile waits in the subscription, and the
+        # duplicate check in handle() drops the copy catch_up already evaluated.
+        try:
+            await self.catch_up()
+        except Exception:  # never in the way of the live candles
+            log.exception("engine_catch_up_failed")
         async for message in pubsub.listen():
             if message.get("type") != "pmessage":
                 continue

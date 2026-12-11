@@ -203,6 +203,78 @@ async def test_a_candle_is_never_closed_twice(sessions, redis) -> None:  # type:
     assert b.closed == closed
 
 
+# --- M1-T03: candles missed while the engine was down ------------------------------------------
+
+
+async def _london_breakout_ready(sessions) -> None:  # type: ignore[no-untyped-def]
+    frames = london_day()
+    async with sessions() as s:
+        for tf, df in frames.items():
+            await upsert_candles(s, "XAUUSD", tf, frame_to_candles(df))
+        await s.commit()
+    await configure(sessions, london_breakout=True, trend_pullback=False)
+    async with sessions() as s:
+        from app.models.signals import StrategyConfig
+
+        (await s.get(StrategyConfig, "london_breakout")).params = {}  # type: ignore[union-attr]
+        await s.commit()
+
+
+async def _signal_at(sessions, candle_time: datetime):  # type: ignore[no-untyped-def]
+    from sqlalchemy import select
+
+    from app.models.signals import Signal
+
+    async with sessions() as s:
+        return await s.scalar(select(Signal).where(Signal.candle_time == candle_time))
+
+
+BREAKOUT = datetime(2024, 1, 31, 7, 30, tzinfo=UTC)  # the M15 bar of london_day's signal
+
+
+async def test_catch_up_evaluates_the_candles_missed_and_marks_old_ones_late(
+    sessions, redis
+) -> None:  # type: ignore[no-untyped-def]
+    from app.signals.worker import LAST_EVALUATED_KEY
+
+    await _london_breakout_ready(sessions)
+    await redis.set(
+        LAST_EVALUATED_KEY.format(tf="M15"),
+        json.dumps({"candle": (BREAKOUT - timedelta(minutes=30)).isoformat()}),
+    )
+    worker = EngineWorker(sessions, redis)
+    now = BREAKOUT + timedelta(hours=1, minutes=30)  # down for an hour and a half
+    handled = await worker.catch_up(now)
+    assert handled == 7  # 07:15 … 08:45, each closed before `now`
+    signal = await _signal_at(sessions, BREAKOUT)
+    assert signal is not None  # analysed and on record…
+    assert signal.status == "rejected" and signal.reject_reason == "LATE_CANDLE"  # …never traded
+    # The same close then arriving on the live channel is not evaluated a second time.
+    assert await worker.handle({"timeframe": "M15", "time": BREAKOUT.isoformat()}) is None
+    cursor = json.loads(await redis.get(LAST_EVALUATED_KEY.format(tf="M15")))
+    assert cursor["candle"] == (now - timedelta(minutes=15)).isoformat()  # 08:45: caught up
+
+
+async def test_a_candle_missed_by_seconds_is_still_tradable(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    from app.signals.worker import LAST_EVALUATED_KEY
+
+    await _london_breakout_ready(sessions)
+    await redis.set(
+        LAST_EVALUATED_KEY.format(tf="M15"),
+        json.dumps({"candle": (BREAKOUT - timedelta(minutes=15)).isoformat()}),
+    )
+    now = BREAKOUT + timedelta(minutes=15, seconds=30)  # closed 30 s ago: a quick restart
+    assert await EngineWorker(sessions, redis).catch_up(now) == 1
+    signal = await _signal_at(sessions, BREAKOUT)
+    assert signal is not None and signal.reject_reason != "LATE_CANDLE"
+
+
+async def test_no_cursor_means_no_catch_up(sessions, redis) -> None:  # type: ignore[no-untyped-def]
+    await _london_breakout_ready(sessions)
+    assert await EngineWorker(sessions, redis).catch_up(BREAKOUT + timedelta(hours=2)) == 0
+    assert await _signal_at(sessions, BREAKOUT) is None  # history is not replayed as signals
+
+
 def _bar(t: datetime):  # type: ignore[no-untyped-def]
     from app.data.live import _Bar
 

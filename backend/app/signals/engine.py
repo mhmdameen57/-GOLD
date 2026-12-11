@@ -101,7 +101,12 @@ class SignalEngine:
         self.symbol = symbol
         self.ai: Any = None  # AIClient, set by the worker; reviews `needs_ai` strategies
 
-    async def on_candle_closed(self, timeframe: Timeframe, candle_time: datetime) -> EngineResult:
+    async def on_candle_closed(
+        self, timeframe: Timeframe, candle_time: datetime, *, late: bool = False
+    ) -> EngineResult:
+        """`late`: the candle closed long ago (the engine was down, M1-T03). It is analysed and
+        recorded like any other, but a signal from it is rejected (LATE_CANDLE): its entry,
+        validity and filters were meant for a market that has moved on."""
         t0 = time.perf_counter()
         candle_time = as_utc(candle_time)
         close_time = candle_time + TF_DELTA[timeframe]
@@ -135,15 +140,18 @@ class SignalEngine:
             votes = [
                 wv for wv in votes if not await self._held_back(session, wv.strategy, close_time)
             ]
-            votes = await self._ai_review(
-                session,
-                votes,
-                frames,
-                timeframe,
-                close_time,
-                {s.name: s for s, _ in strategies},
-                float(settings.min_risk_reward),
-            )
+            if late:  # never pay a model to review a setup that can no longer be traded
+                votes = [wv for wv in votes if not REGISTRY[wv.strategy].needs_ai]
+            else:
+                votes = await self._ai_review(
+                    session,
+                    votes,
+                    frames,
+                    timeframe,
+                    close_time,
+                    {s.name: s for s, _ in strategies},
+                    float(settings.min_risk_reward),
+                )
             # Always recorded on the signal; it moves confidence only when enabled (P6-T05).
             macro = await macro_score(session, close_time)
             applied = macro if get_settings().macro_filter_enabled else 0.0
@@ -159,7 +167,12 @@ class SignalEngine:
             )
             signal.macro_score = round(macro, 3)
 
-            reason, detail = await self._filters(session, settings, close_time)
+            reason: str | None
+            detail: dict[str, Any] | None
+            if late:
+                reason, detail = "LATE_CANDLE", {"close": close_time.isoformat()}
+            else:
+                reason, detail = await self._filters(session, settings, close_time)
             if reason is None:
                 risk = check_signal(
                     await paper_snapshot(session, settings, close_time),

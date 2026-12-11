@@ -161,6 +161,7 @@
     "FILTER_SPREAD": "Spread too wide",
     "KILL_SWITCH": "Kill switch is active",
     "DATA_STALE": "Price data is stale",
+    "LATE_CANDLE": "Missed candle evaluated after the engine restarted: on record only",
     "RISK_BELOW_MIN_LOT": "Account too small for the minimum lot",
     "RISK_NO_EQUITY": "No equity available",
     "FILTER_SESSION": "Outside the selected trading hours",
