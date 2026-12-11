@@ -24,6 +24,7 @@ import io
 import json
 import os
 import sys
+import threading
 from datetime import datetime, timezone
 
 import rpyc
@@ -92,6 +93,10 @@ class MT5Service(rpyc.Service):
     def __init__(self, mt5):
         super().__init__()
         self._mt5 = mt5
+        # One MetaTrader5 call at a time. The package is not thread-safe and every client (price
+        # feed, execution, healthcheck) has its own server thread: on the server, initialize()
+        # from three clients at once left the bridge answering nobody (2026-12-11).
+        self._lock = threading.Lock()
 
     def exposed_constants(self):
         """The package's constants (TIMEFRAME_M1, ORDER_TYPE_BUY...), as JSON."""
@@ -112,7 +117,8 @@ class MT5Service(rpyc.Service):
         args = list(payload.get("args", []))
         kwargs = {str(k): v for k, v in payload.get("kwargs", {}).items()}
         # shutdown is never remote: the session is shared by every client (price feed, orders)
-        return encode(getattr(self._mt5, name)(*args, **kwargs))
+        with self._lock:
+            return encode(getattr(self._mt5, name)(*args, **kwargs))
 
 
 def token_authenticator(token):
