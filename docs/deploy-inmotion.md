@@ -187,12 +187,41 @@ podman compose exec mt5 python3 /Metatrader/healthcheck.py; echo $?   # 0 = سل
 
 **التنفيذ على Demo (بقرار):** `MT5_TRADING_PASSWORD` = كلمة المرور الرئيسية، و`COMPOSE_PROFILES=mt5,execution` لتشغيل خدمة `execution` بالجسر نفسه. حينها احذف `MT5_PASSWORD` من `.env`، لأن الطرفية واحدة، وتسجيل الدخول بكلمة المستثمر من خدمة الأسعار يسحب صلاحية التداول من عامل التنفيذ. الخدمة ترفض الإقلاع بلا `SECRET_KEY` قوي.
 
-## 10. التحديث لاحقاً
+## 10. التحديث لاحقاً (بالسكربتات)
+
+ثلاثة سكربتات في `scripts/server/`:
+
+- **`check.sh` (قراءة فقط):** يعرض:
+  - إصدار الكود، وكم هو متأخر عن GitHub.
+  - الحاويات والصحة.
+  - الترحيل المطبّق مقابل آخر ترحيل في الكود.
+  - إعدادات `.env` بالأسماء فقط، دون القيم.
+  - المساحة، وأخطاء آخر ساعة، والنسخ الاحتياطية.
+- **`deploy.sh <الفرع>`:** خطوات النشر:
+  1. **الفحص قبل أي تغيير:** الكود نظيف، و`SECRET_KEY` قوي، و`MT5_BRIDGE_TOKEN` موجود مع حاوية mt5، والمساحة كافية.
+  2. **العرض والتأكيد:** يعرض ما سيتغير (الـ commits والترحيلات الجديدة) ويطلب التأكيد.
+  3. **النسخ الاحتياطي:** نسخة من قاعدة البيانات في `/root/gold-backups`، ويحتفظ بآخر 10.
+  4. **البناء:** يبني الصور والإصدار القديم ما زال يعمل.
+  5. **التبديل:** ينتقل إلى الإصدار الجديد.
+  6. **فحص الصحة:** حتى 3 دقائق. إذا فشل يعود تلقائياً إلى الكود السابق.
+- **`rollback.sh`:** العودة يدوياً إلى الكود الذي سبق آخر نشر.
+
+**أول مرة** (السكربتات غير موجودة بعد في الكود الحالي على السيرفر):
+```bash
+cd /opt/gold && git fetch origin
+mkdir -p /root/gold-scripts
+for f in check deploy rollback; do
+  git show origin/feat/agents-committee:scripts/server/$f.sh > /root/gold-scripts/$f.sh
+done
+bash /root/gold-scripts/check.sh                              # افحص أولاً وأرسل الناتج
+bash /root/gold-scripts/deploy.sh feat/agents-committee       # ثم انشر
+```
+
+**بعد ذلك** تكون السكربتات داخل الكود:
 ```bash
 cd /opt/gold
-podman compose exec db pg_dump -U gold gold | gzip > /root/gold-backup-$(date +%F).sql.gz
-git pull
-podman compose up -d --build
+bash scripts/server/check.sh
+bash scripts/server/deploy.sh main      # أو الفرع المطلوب
 ```
 
 ## فحص بعد كل نشر

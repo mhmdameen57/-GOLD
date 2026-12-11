@@ -30,3 +30,6 @@ backend/.data/
 
 # graphify knowledge graph (local, regenerated with /graphify)
 graphify-out/
+
+# Server deploy state (scripts/server/deploy.sh)
+.deploy/
