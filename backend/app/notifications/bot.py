@@ -10,13 +10,15 @@ Two concurrent loops:
   • dispatcher: forwards bus events — approved signals, outcomes, system alerts, execution
     results — to linked chats. In semi-auto mode a signal carries a signed "execute" button.
     Identical alerts are sent at most once per 10 minutes; loss-limit alerts once per trading day.
+  • outbox: every message is stored before it is sent (telegram_outbox); what could not be sent
+    is sent again at start and every minute, a signal no longer valid as "missed" (M1-T11).
 """
 
 import asyncio
 import json
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -27,8 +29,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.audit import audit
 from app.core.events import EVENT_PREFIX, heartbeat_forever
 from app.data.repository import dialect_insert
+from app.data.types import as_utc
 from app.execution.worker import COMMANDS_KEY
-from app.models.signals import Signal, TelegramLink
+from app.models.signals import Signal, TelegramLink, TelegramOutbox
 from app.models.user import User
 from app.notifications import actions
 from app.notifications import templates as tpl
@@ -56,6 +59,15 @@ EXECUTE_LABEL = "⚡ تنفيذ على الحساب التجريبي"
 NOT_ALLOWED = "غير مسموح"
 PRIVATE_ONLY = "الربط متاح في المحادثة الخاصة مع البوت فقط."
 LINK_REFUSED = "رمز الربط غير صالح أو منتهي. أنشئ رمزاً جديداً من الإعدادات."
+
+# The outbox (M1-T11): every message is stored, then sent; what was not sent is tried again.
+OUTBOX_INTERVAL = 60.0  # s between resend passes
+OUTBOX_RESEND_AFTER = timedelta(seconds=30)  # a message this young may still be being sent
+OUTBOX_MAX_AGE = timedelta(hours=24)  # older: dropped, no longer news
+OUTBOX_MAX_ATTEMPTS = 8
+MISSED_PREFIX = (
+    "⌛ <b>إشارة فاتت</b>: لم تصل في وقتها بسبب انقطاع، ولم تعد صالحة. للعلم فقط، لا للتنفيذ.\n\n"
+)
 
 
 def actor_of(user: User) -> str:
@@ -110,25 +122,124 @@ class BotService:
                 return None
             return user
 
-    async def send(self, chat_id: int, text: str, markup: dict[str, Any] | None = None) -> None:
+    async def send(
+        self,
+        chat_id: int,
+        text: str,
+        markup: dict[str, Any] | None = None,
+        *,
+        signal_id: str | None = None,
+    ) -> bool:
+        """Store the message in the outbox, then send it (M1-T11). Not sent now (Telegram or the
+        network down): it stays pending and resend_pending tries again. True: delivered."""
+        async with self.sessions() as s:
+            row = TelegramOutbox(
+                chat_id=chat_id,
+                text=text,
+                markup=markup,
+                signal_id=uuid.UUID(signal_id) if signal_id else None,
+            )
+            s.add(row)
+            await s.commit()
+            row_id = row.id
+        return await self._deliver(row_id, chat_id, text, markup)
+
+    async def _deliver(
+        self, row_id: int, chat_id: int, text: str, markup: dict[str, Any] | None
+    ) -> bool:
+        error: str | None = None
+        final = False  # will never succeed: do not try again
         try:
             await self.client.send_message(chat_id, text, markup)
         except TelegramError as exc:
             log.warning(
                 "telegram_send_failed", chat_id=chat_id, code=exc.code, error=exc.description
             )
+            error, final = f"{exc.code}: {exc.description}", exc.code in (400, 403)
             if exc.code == 403:  # the user blocked the bot: stop sending to that chat
                 async with self.sessions() as s:
                     link = await s.get(TelegramLink, chat_id)
                     if link:
                         link.active = False
                         await s.commit()
+        except Exception as exc:  # Telegram unreachable: the outbox sends it later
+            log.warning("telegram_send_deferred", chat_id=chat_id, error=repr(exc))
+            error = repr(exc)
+        async with self.sessions() as s:
+            row = await s.get(TelegramOutbox, row_id)
+            if row is not None:
+                row.attempts += 1
+                if error is None:
+                    row.status, row.sent_at = "sent", datetime.now(UTC)
+                else:
+                    row.last_error = error[:500]
+                    if final or row.attempts >= OUTBOX_MAX_ATTEMPTS:
+                        row.status = "dropped"
+                await s.commit()
+        return error is None
+
+    async def resend_pending(self, now: datetime | None = None) -> int:
+        """Send again what the outbox still holds: messages from when the bot, the network or
+        Telegram was down. A signal no longer active and valid goes out as missed, without its
+        execute button; a message older than OUTBOX_MAX_AGE, or for a chat no longer linked, is
+        dropped. Returns how many were delivered."""
+        now = now or datetime.now(UTC)
+        async with self.sessions() as s:
+            rows = (
+                await s.scalars(
+                    select(TelegramOutbox)
+                    .where(TelegramOutbox.status == "pending")
+                    .order_by(TelegramOutbox.id)
+                    .limit(200)
+                )
+            ).all()
+            allowed = set(await self.linked_chats()) | self.admin_chat_ids
+            due: list[tuple[int, int, str, dict[str, Any] | None]] = []
+            for row in rows:
+                age = now - as_utc(row.created_at)
+                if age < OUTBOX_RESEND_AFTER:
+                    continue  # its first send may still be under way
+                if age > OUTBOX_MAX_AGE or row.chat_id not in allowed:
+                    row.status, row.last_error = "dropped", "too old or chat no longer linked"
+                    continue
+                text, markup = row.text, row.markup
+                if row.signal_id is not None:
+                    signal = await s.get(Signal, row.signal_id)
+                    if (
+                        signal is None
+                        or signal.status != "active"
+                        or as_utc(signal.valid_until) <= now
+                    ):
+                        text, markup = MISSED_PREFIX + text, None
+                due.append((row.id, row.chat_id, text, markup))
+            await s.commit()
+        delivered = 0
+        for row_id, chat_id, text, markup in due:
+            delivered += await self._deliver(row_id, chat_id, text, markup)
+        if due:
+            log.info("telegram_outbox_resent", due=len(due), delivered=delivered)
+        return delivered
+
+    async def outbox_forever(self) -> None:
+        while True:  # right away at start: what was missed while the bot was down
+            try:
+                await self.resend_pending()
+            except Exception:
+                log.exception("telegram_outbox_failed")
+            await asyncio.sleep(OUTBOX_INTERVAL)
 
     async def broadcast(
-        self, text: str, *, admins_too: bool = False, markup: dict[str, Any] | None = None
+        self,
+        text: str,
+        *,
+        admins_too: bool = False,
+        markup: dict[str, Any] | None = None,
+        signal_id: str | None = None,
     ) -> None:
         targets = set(await self.linked_chats()) | (self.admin_chat_ids if admins_too else set())
-        await asyncio.gather(*(self.send(c, text, markup) for c in sorted(targets)))
+        await asyncio.gather(
+            *(self.send(c, text, markup, signal_id=signal_id) for c in sorted(targets))
+        )
 
     # --- commands -----------------------------------------------------------------------------
 
@@ -330,7 +441,7 @@ class BotService:
         if etype == "signal.created":
             if data.get("status") == "active":  # rejected signals are visible in the UI only
                 markup = await self._execute_markup(data)
-                await self.broadcast(tpl.signal_message(data), markup=markup)
+                await self.broadcast(tpl.signal_message(data), markup=markup, signal_id=data["id"])
                 return True
             return False
         if etype == "report.daily":
@@ -394,7 +505,10 @@ async def _main() -> int:
         secret=settings.secret_key,
     )
     await asyncio.gather(
-        bot.poll_forever(), bot.dispatch_forever(), heartbeat_forever(get_redis(), "telegram")
+        bot.poll_forever(),
+        bot.dispatch_forever(),
+        bot.outbox_forever(),
+        heartbeat_forever(get_redis(), "telegram"),
     )
     return 0
 

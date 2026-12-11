@@ -210,3 +210,33 @@ class TelegramLink(Base):
     linked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+OUTBOX_STATUSES = ("pending", "sent", "dropped")
+
+
+class TelegramOutbox(Base):
+    """Every Telegram message, written before it is sent (M1-T11): one that could not be sent
+    (bot down, network, Telegram refusing) is sent again when the bot is back, and a signal that
+    is no longer active by then goes out as missed, never as a recommendation."""
+
+    __tablename__ = "telegram_outbox"
+    __table_args__ = (
+        CheckConstraint(_in("status", OUTBOX_STATUSES), name="status"),
+        Index("ix_telegram_outbox_pending", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite"), primary_key=True, autoincrement=True
+    )
+    chat_id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer(), "sqlite"))
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    markup: Mapped[dict[str, Any] | None]
+    signal_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)  # judged again before a resend
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

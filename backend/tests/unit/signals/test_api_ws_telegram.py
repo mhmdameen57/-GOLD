@@ -556,7 +556,9 @@ async def test_semi_auto_signal_has_execute_button_that_queues(sessions, redis) 
     # an unlinked chat, a forged button, or someone else pressing it queues nothing
     good = execute["callback_data"]
     await bot.handle_update(button(7, good))
-    await bot.handle_update(button(42, good[:-1] + "0"))
+    # Always a different last character: "+ '0'" equalled the real button when its signature
+    # happened to end in 0, and the test then failed now and then.
+    await bot.handle_update(button(42, good[:-1] + ("1" if good.endswith("0") else "0")))
     await bot.handle_update(button(42, good, sender=43))
     assert await redis.llen(COMMANDS_KEY) == 0
 
@@ -582,3 +584,88 @@ async def test_execution_results_are_reported(telegram, sessions) -> None:  # ty
     assert "-47.70$" in fake.sent()[-1][1]
     assert await bot.dispatch({"type": "execution.orphan", "data": {"tickets": ["5"]}})
     assert "#5" in fake.sent()[-1][1]
+
+
+# --- M1-T11: the outbox --------------------------------------------------------------------------
+
+
+async def _outbox(sessions):  # type: ignore[no-untyped-def]
+    from app.models.signals import TelegramOutbox
+
+    async with sessions() as s:
+        return (await s.scalars(select(TelegramOutbox).order_by(TelegramOutbox.id))).all()
+
+
+async def test_a_message_telegram_did_not_take_is_sent_again(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
+    fake, bot = telegram
+    await add_links(sessions, 1)
+    fake.fail[1] = 502  # Telegram down for a moment
+    await bot.broadcast("تنبيه")
+    [row] = await _outbox(sessions)
+    assert row.status == "pending" and row.attempts == 1 and "502" in row.last_error
+
+    del fake.fail[1]
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    assert await bot.resend_pending(later) == 1
+    [row] = await _outbox(sessions)
+    assert row.status == "sent" and row.sent_at is not None and row.attempts == 2
+    assert fake.sent()[-1] == (1, "تنبيه")
+    assert await bot.resend_pending(later) == 0  # nothing left
+
+
+async def test_the_network_down_leaves_the_message_pending(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
+    fake, bot = telegram
+    await add_links(sessions, 1)
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route to host", request=request)
+
+    handler, fake.handler = fake.handler, unreachable  # type: ignore[method-assign]
+    bot.client = TelegramClient(
+        "123:ABC", httpx.AsyncClient(transport=httpx.MockTransport(unreachable))
+    )
+    await bot.broadcast("hi")  # no exception: the outbox keeps it
+    [row] = await _outbox(sessions)
+    assert row.status == "pending" and "ConnectError" in row.last_error
+    bot.client = TelegramClient(
+        "123:ABC", httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    assert await bot.resend_pending(datetime.now(UTC) + timedelta(minutes=1)) == 1
+
+
+async def test_a_signal_no_longer_valid_is_resent_as_missed_without_its_button(
+    telegram, sessions
+) -> None:  # type: ignore[no-untyped-def]
+    fake, bot = telegram
+    await add_links(sessions, 1)
+    sid = await add_signal(sessions)  # valid until T0 + 1 h, long past
+    fake.fail[1] = 502
+    await bot.broadcast("إشارة شراء", markup={"inline_keyboard": [[{"text": "x"}]]}, signal_id=sid)
+    del fake.fail[1]
+    assert await bot.resend_pending(datetime.now(UTC) + timedelta(minutes=1)) == 1
+    method, body = fake.calls[-1]
+    assert method == "sendMessage" and body["text"].startswith("⌛")
+    assert "إشارة شراء" in body["text"] and "reply_markup" not in body  # never executable
+
+
+async def test_a_still_valid_signal_is_resent_as_it_was(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
+    fake, bot = telegram
+    await add_links(sessions, 1)
+    sid = await add_signal(sessions, valid_until=datetime.now(UTC) + timedelta(hours=2))
+    fake.fail[1] = 502
+    await bot.broadcast("إشارة شراء", markup={"inline_keyboard": [[{"text": "x"}]]}, signal_id=sid)
+    del fake.fail[1]
+    await bot.resend_pending(datetime.now(UTC) + timedelta(minutes=1))
+    _, body = fake.calls[-1]
+    assert body["text"] == "إشارة شراء" and "reply_markup" in body
+
+
+async def test_old_or_refused_messages_are_dropped(telegram, sessions) -> None:  # type: ignore[no-untyped-def]
+    fake, bot = telegram
+    await add_links(sessions, 1, 5)
+    fake.fail[1], fake.fail[5] = 502, 403
+    await bot.broadcast("old news")
+    sent_before = len(fake.sent())
+    assert await bot.resend_pending(datetime.now(UTC) + timedelta(days=2)) == 0
+    assert {r.chat_id: r.status for r in await _outbox(sessions)} == {1: "dropped", 5: "dropped"}
+    assert len(fake.sent()) == sent_before  # nothing sent a day late
