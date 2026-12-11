@@ -269,6 +269,9 @@ def test_a_call_that_hangs_is_a_lost_bridge_and_the_next_one_reconnects(server) 
     assert time.monotonic() - started < 0.9  # the limit, not the terminal, decides
     assert mt5._conn is None  # never reused: a late reply could answer the next call
     module.hang = 0.0
+    # The bridge runs one MetaTrader5 call at a time (the package is not thread-safe): the next
+    # call starts once the slow one has returned on the server.
+    time.sleep(max(0.0, 1.1 - (time.monotonic() - started)))
     assert mt5.symbol_info_tick("XAUUSD").bid == 3525.78
 
 
