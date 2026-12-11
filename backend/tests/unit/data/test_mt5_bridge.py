@@ -1,23 +1,37 @@
-"""app.mt5_bridge against a real RPyC classic server serving a fake MetaTrader5 module: what
-crosses the wire is what crosses it in production (the mt5 container's mt5linux server)."""
+"""app.mt5_bridge against the real bridge server (mt5/bridge_server.py) serving a fake
+MetaTrader5 module: what crosses the wire is what crosses it in production."""
 
-import sys
+import importlib.util
 import threading
 import time
 import types
 from collections import namedtuple
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 from rpyc.core.netref import BaseNetref
-from rpyc.core.service import SlaveService
 from rpyc.utils.server import ThreadedServer
 
-from app.mt5_bridge import BridgeModule, BridgeUnavailableError, parse_address
+from app.mt5_bridge import BridgeModule, BridgeUnavailableError, open_bridge, parse_address
+
+TOKEN = "test-bridge-token-0123456789abcdef"
+_SERVER_FILE = Path(__file__).resolve().parents[4] / "mt5" / "bridge_server.py"
+
+
+def _bridge_server() -> Any:
+    spec = importlib.util.spec_from_file_location("bridge_server", _SERVER_FILE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bridge_server = _bridge_server()
 
 Tick = namedtuple("Tick", "time bid ask time_msc")
 Position = namedtuple("Position", "ticket symbol volume sl")
@@ -75,22 +89,17 @@ _clients: list[BridgeModule] = []
 @pytest.fixture
 def server() -> Iterator[tuple[ThreadedServer, types.ModuleType]]:
     module = fake_mt5()
-    saved = sys.modules.get("MetaTrader5")
-    sys.modules["MetaTrader5"] = module
-    srv = ThreadedServer(SlaveService, hostname="127.0.0.1", port=0)
+    srv = bridge_server.make_server(module, TOKEN, host="127.0.0.1", port=0)
     thread = threading.Thread(target=srv.start, daemon=True)
     thread.start()
     yield srv, module
     while _clients:  # clients first: a server closed under them leaves noisy threads
         _clients.pop().close()
     srv.close()
-    if saved is None:
-        sys.modules.pop("MetaTrader5", None)
-    else:
-        sys.modules["MetaTrader5"] = saved
 
 
 def bridge(srv: ThreadedServer, **kwargs: Any) -> BridgeModule:
+    kwargs.setdefault("token", TOKEN)
     client = BridgeModule(f"127.0.0.1:{srv.port}", **kwargs)
     _clients.append(client)
     return client
@@ -150,6 +159,66 @@ def test_unreachable_bridge_raises_a_connection_error() -> None:
     mt5 = BridgeModule("127.0.0.1:1", timeout=2)
     with pytest.raises(BridgeUnavailableError):
         mt5.symbol_info_tick("XAUUSD")
+
+
+# --- M1-T17: a limited server ------------------------------------------------------------------
+
+
+def test_a_wrong_or_missing_token_gets_nothing(server) -> None:  # type: ignore[no-untyped-def]
+    srv, _ = server
+    for token in ("wrong-token-0123456789abcdef", ""):
+        with pytest.raises(BridgeUnavailableError):
+            bridge(srv, token=token).symbol_info_tick("XAUUSD")
+
+
+def test_only_allowed_functions_and_nothing_else_of_python(server) -> None:  # type: ignore[no-untyped-def]
+    srv, module = server
+    module.dangerous = lambda: "ran"  # present in the module, absent from ALLOWED
+    with pytest.raises(ValueError, match="not allowed"):
+        bridge(srv).dangerous()
+    conn = open_bridge("127.0.0.1", srv.port, TOKEN)
+    try:
+        with pytest.raises(AttributeError):
+            conn.root._mt5  # noqa: B018 - the module object is not reachable
+        with pytest.raises(Exception):  # noqa: B017 - no classic access: modules, eval
+            conn.modules.os.system("echo pwned")
+    finally:
+        conn.close()
+    assert "shutdown" not in bridge_server.ALLOWED  # the session is shared
+
+
+def test_the_server_refuses_to_start_without_a_token(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.delenv("MT5_BRIDGE_TOKEN", raising=False)
+    assert bridge_server.main(["--port", "0"]) == 1
+    assert "MT5_BRIDGE_TOKEN" in capsys.readouterr().out
+
+
+def test_the_container_healthcheck_speaks_the_same_protocol(server, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    srv, module = server
+    spec = importlib.util.spec_from_file_location(
+        "healthcheck", _SERVER_FILE.parent / "healthcheck.py"
+    )
+    assert spec is not None and spec.loader is not None
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    monkeypatch.setattr(health, "PORT", srv.port)
+    monkeypatch.setenv("MT5_BRIDGE_TOKEN", TOKEN)
+    terminal = namedtuple("TerminalInfo", "connected trade_allowed")
+
+    module.terminal_info = lambda: terminal(True, True)
+    assert health.main() == 0
+    module.terminal_info = lambda: terminal(False, True)  # the broker is gone
+    assert health.main() == 1
+    monkeypatch.setenv("MT5_BRIDGE_TOKEN", "wrong-token-0123456789abcdef")
+    module.terminal_info = lambda: terminal(True, True)
+    assert health.main() == 1
+
+
+def test_the_server_file_stays_python_39() -> None:
+    """It runs in the Windows Python 3.9 under Wine."""
+    import ast
+
+    ast.parse(_SERVER_FILE.read_text(encoding="utf-8"), feature_version=(3, 9))
 
 
 def test_parse_address() -> None:

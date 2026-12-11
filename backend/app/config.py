@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     # Linux: the terminal runs under Wine in the `mt5` container and is reached over its RPyC
     # bridge (app.mt5_bridge), e.g. "mt5:8001". Empty = the MetaTrader5 package on Windows.
     mt5_bridge: str = ""
+    # The bridge's shared secret (M1-T17): the same value for the mt5 container and its clients.
+    mt5_bridge_token: str = ""
     # P5 execution: the MASTER password (orders); the investor password above is read-only.
     mt5_trading_password: str = ""
     execution_max_deviation_r: float = 0.3  # max entry drift, as a share of the stop distance

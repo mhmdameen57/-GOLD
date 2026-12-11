@@ -21,6 +21,11 @@ if [ -z "${PASSWORD:-}" ]; then
     log "MT5_WEB_PASSWORD is empty: set it in .env (the web UI would have no login). Not starting."
     exit 1
 fi
+# The bridge's shared secret (M1-T17): its clients (live, execution) send it before any call.
+if [ "${#MT5_BRIDGE_TOKEN}" -lt 24 ]; then
+    log "MT5_BRIDGE_TOKEN is missing or shorter than 24 characters: set it in .env. Not starting."
+    exit 1
+fi
 
 # 1. Prefix: Windows 11, and no crash debugger — MT5 takes a running debugger for an attack
 #    ("A debugger has been found running in your system") and refuses to start.
@@ -65,18 +70,19 @@ if ! $W python -c "import struct, sys; sys.exit(struct.calcsize('P') != 8)" >/de
     rm -f /tmp/python-amd64.exe
 fi
 
-# 4. Windows-side packages, the bridge pinned to the Linux side's versions.
-if ! $W python -c "import MetaTrader5, mt5linux, rpyc, sys; sys.exit(rpyc.__version__ != (5, 0, 1))" >/dev/null 2>&1; then
+# 4. Windows-side packages, the bridge pinned to the platform's rpyc (app.mt5_bridge).
+if ! $W python -c "import MetaTrader5, rpyc, sys; sys.exit(rpyc.__version__ != (5, 0, 1))" >/dev/null 2>&1; then
     log "installing the Windows-side packages"
-    $W python -m pip install -q --no-cache-dir "MetaTrader5>=5.0.45" python-dateutil "rpyc==5.0.1"
-    $W python -m pip install -q --no-cache-dir --no-deps "mt5linux==0.1.9"
+    $W python -m pip install -q --no-cache-dir "MetaTrader5>=5.0.45" "rpyc==5.0.1"
 fi
 
-# 5. The bridge (no password: the container's port is never published).
+# 5. The bridge (bridge_server.py, M1-T17): the token first, then only the MetaTrader5
+#    functions it allows. It replaced mt5linux's classic server, which ran any Python sent to it.
+#    Wine passes MT5_BRIDGE_TOKEN on to the Windows Python. The port is never published.
 bridge_listening() { ss -tln | grep -q ":$port\b"; }
 start_bridge() {
     log "starting the bridge on port $port"
-    python3 -m mt5linux --host 0.0.0.0 -p "$port" -w "$W" python.exe &
+    $W python 'Z:\Metatrader\bridge_server.py' --port "$port" >>/config/bridge.log 2>&1 &
 }
 bridge_listening || start_bridge
 

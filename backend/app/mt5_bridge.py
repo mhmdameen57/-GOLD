@@ -1,17 +1,20 @@
 """MetaTrader 5 on Linux: the MetaTrader5 package of a terminal running under Wine, over RPyC.
 
 The `mt5` container (mt5/) runs the terminal and the Windows MetaTrader5 package under Wine, and
-serves that Python over an RPyC "classic" bridge (mt5linux, port 8001, reachable only on the
-platform's container network). `BridgeModule` stands in for `import MetaTrader5`, so
+serves it with mt5/bridge_server.py (port 8001, reachable only on the platform's `mt5net`
+network). `BridgeModule` stands in for `import MetaTrader5`, so
 app.data.sources.mt5.MT5Source and app.execution.mt5.MT5Broker run unchanged:
 
-    MT5Source(config, mt5_module=BridgeModule("mt5:8001"))
+    MT5Source(config, mt5_module=BridgeModule("mt5:8001", token=...))
 
-What crosses the bridge, and how:
-  arguments  datetime → epoch seconds (the remote package rejects a proxied datetime); a dict
-             (order_send's request) is copied to the remote side, never proxied
-  results    numpy arrays and named tuples (ticks, rates, positions, deals, results) are copied
-             back as plain local values, so reading them costs no further round trips
+The server is limited (M1-T17): a client first sends MT5_BRIDGE_TOKEN, then may call only the
+package functions the server allows, by name. It used to be an RPyC "classic" server that ran
+any Python sent to it, with no password, next to a logged-in trading account.
+
+What crosses the bridge, and how (values only, never remote objects):
+  arguments  JSON; datetime → epoch seconds (what the package takes), order_send's dict as is
+  results    JSON (named tuples → namespaces, tuples stay tuples) or a numpy array (.npy bytes:
+             rates, ticks), so reading them costs no further round trips
   shutdown() closes this connection only: the bridge serves one MetaTrader5 session to every
              client (price feed and execution worker), and a remote shutdown would end theirs
 
@@ -24,19 +27,24 @@ A call that times out (each kind has its own limit) or loses the connection clos
 BridgeUnavailableError, a ConnectionError: the callers map it to MT5Error / BROKER_DISCONNECTED,
 and order_send's to UNKNOWN (the order may have reached the broker).
 
-Bridge versions must match the server (mt5/Containerfile): rpyc 5.0.1.
+Bridge versions must match the server (mt5/Dockerfile, start.sh): rpyc 5.0.1.
 """
 
+import io
+import json
+import socket
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import rpyc
-from rpyc.core.netref import BaseNetref
-from rpyc.utils.classic import deliver, obtain
+from rpyc.core.stream import SocketStream
+from rpyc.utils.factory import connect_stream
 
 DEFAULT_PORT = 8001
+CONNECT_TIMEOUT = 5.0
 
 # Seconds a call may take before the bridge counts as lost. initialize() can wait for the
 # terminal for a minute; an order must answer fast or be reconciled; a tick is polled every 0.2 s.
@@ -49,12 +57,7 @@ CALL_TIMEOUTS: dict[str, float] = {
 }
 BULK_TIMEOUT = 30.0  # copy_rates_*, copy_ticks_*, history_*: a backfill moves a lot of data
 DEFAULT_TIMEOUT = 10.0
-
-# The package's constants, read in one round trip when a connection opens.
-_CONSTANTS = (
-    "{k: v for k, v in vars(__import__('MetaTrader5')).items()"
-    " if k.isupper() and type(v) in (int, float, str)}"
-)
+PROTOCOL = {"allow_public_attrs": False, "allow_pickle": False}
 
 
 def call_timeout(name: str) -> float:
@@ -76,6 +79,35 @@ def parse_address(address: str) -> tuple[str, int]:
     return host, int(port)
 
 
+def open_bridge(host: str, port: int, token: str) -> Any:
+    """An RPyC connection to mt5/bridge_server.py: the token line first, then the protocol."""
+    sock = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT)
+    try:
+        sock.sendall(token.encode() + b"\n")
+        return connect_stream(SocketStream(sock), service=rpyc.VoidService, config=PROTOCOL)
+    except BaseException:
+        sock.close()
+        raise
+
+
+def _local(value: Any) -> Any:
+    """JSON from the server back to what the package returns: records → namespaces, lists →
+    tuples (positions_get and friends return tuples)."""
+    if isinstance(value, dict):
+        if "__record__" in value:
+            return SimpleNamespace(**{k: _local(v) for k, v in value["__record__"].items()})
+        return {k: _local(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return tuple(_local(v) for v in value)
+    return value
+
+
+def decode(kind: str, data: Any) -> Any:
+    if kind == "npy":
+        return np.load(io.BytesIO(bytes(data)), allow_pickle=False)
+    return _local(json.loads(str(data)))
+
+
 class BridgeModule:
     """Duck-typed stand-in for the MetaTrader5 module. Not thread-safe: the callers use one
     worker thread each (their ThreadPoolExecutor)."""
@@ -84,13 +116,15 @@ class BridgeModule:
         self,
         address: str,
         *,
+        token: str = "",
         timeout: float | None = None,
         connect: Callable[[str, int], Any] | None = None,
     ) -> None:
-        """`timeout`: one limit for every call instead of CALL_TIMEOUTS (tests)."""
+        """`token`: MT5_BRIDGE_TOKEN, as the server has it. `timeout`: one limit for every call
+        instead of CALL_TIMEOUTS (tests)."""
         self.host, self.port = parse_address(address)
         self.timeout = timeout
-        self._connect = connect or rpyc.classic.connect
+        self._connect = connect or (lambda host, port: open_bridge(host, port, token))
         self._conn: Any = None
         self._constants: dict[str, Any] = {}  # kept across reconnects: they never change
 
@@ -102,10 +136,11 @@ class BridgeModule:
                 conn = self._connect(self.host, self.port)
                 conn._config["sync_request_timeout"] = self.timeout or DEFAULT_TIMEOUT
                 if not self._constants:
-                    self._constants = dict(obtain(conn.eval(_CONSTANTS)))
-            except (EOFError, OSError) as exc:  # OSError: refused, reset and TimeoutError
+                    self._constants = json.loads(str(conn.root.constants()))
+            except (EOFError, OSError) as exc:  # refused, reset, a wrong token, TimeoutError
                 raise BridgeUnavailableError(
-                    f"MT5 bridge {self.host}:{self.port} unreachable: {exc!r}"
+                    f"MT5 bridge {self.host}:{self.port} unreachable (or the token is wrong): "
+                    f"{exc!r}"
                 ) from exc
             self._conn = conn
         return self._conn
@@ -135,14 +170,16 @@ class BridgeModule:
 
     def _invoke(self, name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         conn = self._connection()
+        payload = json.dumps(
+            {
+                "args": [self._argument(a) for a in args],
+                "kwargs": {k: self._argument(v) for k, v in kwargs.items()},
+            }
+        )
         try:
             conn._config["sync_request_timeout"] = self.timeout or call_timeout(name)
-            fn = getattr(conn.modules.MetaTrader5, name)
-            result = fn(
-                *(self._argument(conn, a) for a in args),
-                **{k: self._argument(conn, v) for k, v in kwargs.items()},
-            )
-            return self._local(result)
+            kind, data = conn.root.call(name, payload)
+            return decode(str(kind), data)
         except (EOFError, OSError) as exc:
             # TimeoutError (rpyc's sync_request_timeout) is an OSError, not a ConnectionError.
             # The connection may still carry the late reply: never reuse it.
@@ -150,26 +187,11 @@ class BridgeModule:
             raise BridgeUnavailableError(f"MT5 bridge lost during {name}: {exc!r}") from exc
 
     @staticmethod
-    def _argument(conn: Any, value: Any) -> Any:
+    def _argument(value: Any) -> Any:
         if isinstance(value, datetime):
             aware = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
             return int(aware.timestamp())
-        if isinstance(value, dict):
-            return deliver(conn, value)
         return value
 
-    def _local(self, value: Any) -> Any:
-        """A copy of a remote result made of local values (named tuples → namespaces)."""
-        if not isinstance(value, BaseNetref):
-            return value  # brined already: numbers, strings, None, tuples of those
-        if hasattr(value, "_asdict"):
-            fields = {str(k): self._local(v) for k, v in value._asdict().items()}
-            return SimpleNamespace(**fields)
-        if hasattr(value, "dtype"):  # numpy array (rates, ticks)
-            return obtain(value)
-        if type(value).__name__ in ("tuple", "list"):
-            return tuple(self._local(v) for v in value)
-        return obtain(value)
 
-
-__all__ = ["BridgeModule", "BridgeUnavailableError", "parse_address"]
+__all__ = ["BridgeModule", "BridgeUnavailableError", "open_bridge", "parse_address"]

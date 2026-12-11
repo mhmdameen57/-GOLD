@@ -6,12 +6,13 @@
 #   * Wine 11.10: 10.x and 11.0 make MT5 stop with "A debugger has been found running in your
 #     system"; 11.11 has no i386 packages for bookworm yet
 #   * DISABLE_IPV6: the server has no IPv6, and the web UI's nginx looped on [::]:3000
-#   * bridge pinned on both sides to mt5linux 0.1.9 + rpyc 5.0.1 (mt5linux 1.x is written for
-#     Python 3.12; 0.1.9's numpy pin has no wheel for 3.11, hence --no-deps)
+#   * the bridge is our bridge_server.py (M1-T17): a token, then only the MetaTrader5 functions
+#     it allows. It replaced mt5linux's classic RPyC server, which ran any Python sent to it.
+#     rpyc 5.0.1 on both sides, like app.mt5_bridge
 # The Windows side (64-bit Python, packages, registry) lives in the /config volume: start.sh.
 #
-# The bridge has no password. Never publish 8001 (or 3000): only the platform's network
-# reaches this container (docker-compose.yml, service mt5).
+# Never publish 8001 (or 3000): only the platform's `mt5net` network reaches this container
+# (docker-compose.yml, service mt5), and the bridge's clients need MT5_BRIDGE_TOKEN.
 FROM ghcr.io/linuxserver/baseimage-kasmvnc:debianbookworm
 
 ARG WINE_VERSION=11.10~bookworm-1
@@ -33,12 +34,11 @@ RUN apt-get update \
     && apt-get install -y --install-recommends \
         "winehq-devel=${WINE_VERSION}" "wine-devel=${WINE_VERSION}" \
         "wine-devel-amd64=${WINE_VERSION}" "wine-devel-i386:i386=${WINE_VERSION}" \
-    && pip3 install --break-system-packages --no-cache-dir "rpyc==5.0.1" plumbum numpy \
-    && pip3 install --break-system-packages --no-cache-dir --no-deps "mt5linux==0.1.9" \
+    && pip3 install --break-system-packages --no-cache-dir "rpyc==5.0.1" \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-COPY start.sh dismiss_dialogs.py healthcheck.py /Metatrader/
+COPY start.sh dismiss_dialogs.py healthcheck.py bridge_server.py /Metatrader/
 COPY autostart /defaults/autostart
 RUN chmod +x /Metatrader/start.sh
 

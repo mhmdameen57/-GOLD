@@ -28,3 +28,38 @@
 
 - قطع الشبكة فعلياً عن طرفية MT5 لمدة دقيقتين وإعادة تشغيل كل الخدمات أثناء صفقة Demo. المنطق نفسه مختبر أعلاه عبر `FakeBroker`، أما السلوك الحقيقي فيُتحقق منه في بداية مراقبة Demo (P5-T11).
 - أمر شراء وأمر بيع حقيقيان بـ 0.01 لوت على Demo (معيار P5-T02): يحتاج `MT5_TRADING_PASSWORD` وتفعيل Algo Trading في الطرفية.
+
+---
+
+## M1-T12: إعادة التشغيل بعد إصلاحات M1 (2026-12-11)
+
+### ما صار مختبراً آلياً
+
+| # | السيناريو | الاختبار | النتيجة المتوقعة |
+|---|---|---|---|
+| 17 | تنفيذان في اللحظة نفسها (الزر والآلي، أو عاملان) | `test_money_safety.py::test_two_executions_at_once…` | صفقة واحدة، والثانية `RISK_MAX_OPEN`. يفشل بلا القفل ✅ |
+| 18 | حساب netting | `test_a_netting_account_is_refused` | `ACCOUNT_NETTING` قبل أي أمر ✅ |
+| 19 | تبديل الحساب في الطرفية وصفقة مفتوحة على الأول | `test_the_monitor_leaves_another_accounts_trades_alone` | صفقة الحساب الأول تبقى `open` ✅ |
+| 20 | إيقاف الطوارئ يُفعَّل أثناء فحوص التنفيذ | `test_a_kill_switch_turned_on_during_the_checks…` | `failed` برمز `KILL_SWITCH`، ولا أمر ✅ |
+| 21 | الجسر يتعلق أثناء `order_send` | `test_mt5_bridge.py::test_an_order_that_times_out…` | `UNKNOWN` ثم مطابقة، لا سقوط للعامل ✅ |
+| 22 | خطأ غير متوقع في العامل (Redis/Postgres) | `test_worker_recovery.py` | إعادة اتصال وتنبيه `execution.worker_error` ✅ |
+| 23 | خدمة الأسعار وإعادة تشغيل Postgres | `test_the_price_feed_restarts…` | تعود، والتعبئة تسد الفجوة ✅ |
+| 24 | المحرك متوقف ساعة ونصف | `test_catch_up_evaluates_the_candles_missed…` | الشموع الفائتة تُقيَّم، والقديمة `LATE_CANDLE` ✅ |
+| 25 | إشارة `auto` نُشرت والعامل منقطع | `test_reconnecting_in_auto_mode_offers…` | تُعرض عند إعادة الاتصال ✅ |
+| 26 | تيليجرام أو الشبكة متوقفان | `test_api_ws_telegram.py` (outbox) | تُعاد الرسالة، والإشارة المنتهية تُرسل «فاتت» بلا زر ✅ |
+
+### على Demo (يدوي، لم يُنفَّذ بعد)
+
+يُنفَّذ بعد نشر هذا الفرع، وصفقة Demo مفتوحة بـ0.01 لوت. لكل خطوة تُسجَّل النتيجة هنا:
+
+| # | الخطوة | المتوقع | النتيجة |
+|---|---|---|---|
+| D1 | `podman compose restart mt5` | الطرفية والجسر يعودان خلال دقيقتين (`start.sh`)، و`live` و`execution` يعيدان الاتصال، والصفقة تبقى مُدارة | |
+| D2 | `podman compose stop redis` لدقيقتين ثم `start` | لا تسقط أي عملية. تنبيه `data.stale` إذا طال الانقطاع، والإشارات الفائتة تُستدرك | |
+| D3 | `podman compose restart execution` أثناء الصفقة | المطابقة أولاً ثم المتابعة: الهدف 1 والتعادل يعملان | |
+| D4 | `podman compose restart engine` قبل إغلاق H1 بدقيقة | الشمعة تُقيَّم بعد العودة (`engine_catch_up` في السجل) | |
+| D5 | `podman compose stop telegram` ثم إشارة ثم `start` | الرسالة تصل بعد العودة، أو «فاتت» إذا انتهت صلاحيتها | |
+| D6 | قطع شبكة الحاوية `mt5` عن الإنترنت دقيقتين | `healthcheck` يصبح unhealthy، و`BROKER_DISCONNECTED`، ثم العودة دون تدخل | |
+| D7 | زر الإيقاف مع «إغلاق الصفقات» | تُغلق الصفقة مرة واحدة | |
+
+**بوابة G1:** أسبوعان على Demo بعد هذه الخطوات، بلا أي `execution.orphan`، ولا `broker_refused` بقي بلا حل، ولا شمعة مكررة.

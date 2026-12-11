@@ -1,3 +1,4 @@
+import contextlib
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -429,7 +430,11 @@ async def test_watchdog_alert_reaches_telegram_through_the_bus(telegram, session
                 break
             await asyncio.sleep(0.02)
     finally:
+        # Awaited: cancelled mid-send it could leave the outbox write open on the test's
+        # database connection, and the next test then waited on it forever.
         task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     assert fake.sent() and fake.sent()[0][0] == 999 and "توقف تدفق الأسعار" in fake.sent()[0][1]
 
 

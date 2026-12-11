@@ -2,6 +2,7 @@
 ends the process with a position open and nothing managing it."""
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -153,6 +154,8 @@ async def test_a_bad_auto_event_does_not_stop_automatic_execution(sessions, redi
         if handled:
             break
         await asyncio.sleep(0.02)
+    assert not task.done()  # the bad events did not end it
     task.cancel()
-    assert not task.done() or task.cancelled()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
     assert handled == [{"op": "execute", "signal_id": "s1", "actor": "auto"}]

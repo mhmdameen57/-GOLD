@@ -168,7 +168,9 @@ MT5_LOGIN=<رقم حساب Demo>
 MT5_SERVER=MetaQuotes-Demo
 MT5_SYMBOL=XAUUSD
 MT5_WEB_PASSWORD=<من /root/mt5-webui.txt>
+MT5_BRIDGE_TOKEN=<python3 -c "import secrets; print(secrets.token_urlsafe(32))">
 ```
+`MT5_BRIDGE_TOKEN` إلزامي: سر الجسر بين الحاوية `mt5` وخدمتي `live` و`execution`. بدونه لا يبدأ الجسر، ولا تصل الأسعار.
 `MT5_PASSWORD` اختياري: بدونه تتصل خدمة الأسعار بالحساب المسجّل في الطرفية. معه (كلمة مرور المستثمر) تسجّل الدخول بنفسها بعد كل انقطاع.
 
 **التشغيل:** `podman compose up -d --build`. أول بناء لصورة `mt5` يأخذ نحو 10 دقائق. التحقق:

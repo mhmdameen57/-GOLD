@@ -294,7 +294,7 @@ async def _main() -> int:
     if s.mt5_bridge:  # Linux: the terminal under Wine in the `mt5` container
         from app.mt5_bridge import BridgeModule
 
-        bridge = BridgeModule(s.mt5_bridge)
+        bridge = BridgeModule(s.mt5_bridge, token=s.mt5_bridge_token)
     broker = MT5Broker(
         s.mt5_login,
         s.mt5_trading_password,

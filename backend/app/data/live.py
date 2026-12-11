@@ -417,7 +417,7 @@ async def run_mt5(symbol: str) -> None:
         if settings.mt5_bridge:
             from app.mt5_bridge import BridgeModule
 
-            bridge = BridgeModule(settings.mt5_bridge)
+            bridge = BridgeModule(settings.mt5_bridge, token=settings.mt5_bridge_token)
         source = MT5Source(config, mt5_module=bridge)
         builder = LiveCandleBuilder(sessions, redis, symbol)
         try:

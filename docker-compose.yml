@@ -91,9 +91,10 @@ services:
     command: ["python", "-m", "app.notifications.bot"]
 
   # MetaTrader 5 under Wine (mt5/): live prices, and demo execution later, on a Linux server with
-  # no Windows machine. Only with the `mt5` profile (COMPOSE_PROFILES=mt5 in .env). Its RPyC
-  # bridge (8001) runs any Python sent to it, with no password: never publish it, and keep the
-  # container off the default network. Only the services on `mt5net` (live, and execution when
+  # no Windows machine. Only with the `mt5` profile (COMPOSE_PROFILES=mt5 in .env). Its bridge
+  # (8001, mt5/bridge_server.py) takes MT5_BRIDGE_TOKEN and a short list of MetaTrader5
+  # functions, some of which trade: never publish it, and keep the container off the default
+  # network. Only the services on `mt5net` (live, and execution when
   # its profile is on) can reach it; the API, nginx and the rest cannot.
   mt5:
     profiles: ["mt5"]
@@ -103,6 +104,8 @@ services:
     environment:
       CUSTOM_USER: gold
       PASSWORD: ${MT5_WEB_PASSWORD:-}  # required: mt5/start.sh refuses to run without it
+      # The bridge's shared secret (M1-T17), also read from .env by live and execution.
+      MT5_BRIDGE_TOKEN: ${MT5_BRIDGE_TOKEN:-}  # required, >= 24 chars
     volumes:
       - mt5-config:/config
     networks:
