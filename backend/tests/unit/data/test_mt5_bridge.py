@@ -146,6 +146,23 @@ def test_order_request_is_sent_as_a_real_dict(server) -> None:  # type: ignore[n
     assert result.request.symbol == "XAUUSD" and not isinstance(result.request, BaseNetref)
 
 
+def test_keywords_are_passed_only_when_there_are_some() -> None:
+    seen: list[tuple[Any, ...]] = []
+    bridge_server.call_package(lambda *a, **k: seen.append((a, k)), [1, 2], {})
+    bridge_server.call_package(lambda *a, **k: seen.append((a, k)), [], {"symbol": "XAUUSD"})
+    assert seen == [((1, 2), {}), ((), {"symbol": "XAUUSD"})]
+
+
+def test_the_real_package_takes_an_order_request_from_the_server() -> None:
+    """order_send(request, **{}) is refused by the package itself, before any terminal is
+    reached: (-2, 'Unnamed arguments not allowed'). A Python fake cannot tell f(x) from
+    f(x, **{}), so this needs the real package (Windows, `uv sync --extra mt5`)."""
+    mt5 = pytest.importorskip("MetaTrader5")
+    for name in ("order_send", "order_check"):
+        bridge_server.call_package(getattr(mt5, name), [{"action": 1}], {})
+        assert mt5.last_error()[0] != -2, name  # no terminal here: an IPC error, not -2
+
+
 def test_shutdown_closes_this_client_only(server) -> None:  # type: ignore[no-untyped-def]
     srv, module = server
     mt5 = bridge(srv)

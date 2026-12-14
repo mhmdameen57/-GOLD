@@ -78,6 +78,14 @@ def _plain(value):
     return value
 
 
+def call_package(fn, args, kwargs):
+    """fn(*args), adding **kwargs only when there are some. The package's order_send and
+    order_check refuse an empty keyword dict next to their request: order_send(request, **{})
+    returns None with last_error (-2, 'Unnamed arguments not allowed') and sends nothing, so
+    every order over the bridge failed (2026-12-14)."""
+    return fn(*args, **kwargs) if kwargs else fn(*args)
+
+
 def encode(result):
     """("npy", bytes) for a numpy array (rates, ticks), else ("json", text)."""
     if hasattr(result, "dtype") and hasattr(result, "shape"):
@@ -118,7 +126,7 @@ class MT5Service(rpyc.Service):
         kwargs = {str(k): v for k, v in payload.get("kwargs", {}).items()}
         # shutdown is never remote: the session is shared by every client (price feed, orders)
         with self._lock:
-            return encode(getattr(self._mt5, name)(*args, **kwargs))
+            return encode(call_package(getattr(self._mt5, name), args, kwargs))
 
 
 def token_authenticator(token):
