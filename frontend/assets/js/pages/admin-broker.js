@@ -36,9 +36,14 @@ function row(key, value) {
   return h('div', {}, h('dt', {}, t(key)), h('dd', {}, value));
 }
 
+// A connection error is long English text from the terminal: plain text that wraps (a badge
+// never breaks its line and ran over the form beside it).
+const errorLine = (message) =>
+  h('span', { class: 'broker-error-text', dir: 'auto' }, t('broker.s_error', { error: message }));
+
 function feedRow(feed) {
   const acc = feed.account;
-  if (feed.error) return badge('danger', t('broker.s_error', { error: feed.error }));
+  if (feed.error) return errorLine(feed.error);
   if (!acc) return badge('neutral', t('broker.s_not_running'));
   const expected = acc.login === data.login && (!data.server || acc.server === data.server);
   return expected
@@ -48,7 +53,7 @@ function feedRow(feed) {
 
 function executionRow(ex) {
   if (ex.connected && ex.fresh) return ltr(String(ex.account ?? ''));
-  if (ex.error) return badge('danger', t('broker.s_error', { error: ex.error }));
+  if (ex.error) return errorLine(ex.error);
   return badge('neutral', t('broker.s_not_running'));
 }
 

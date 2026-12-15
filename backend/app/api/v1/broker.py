@@ -160,10 +160,9 @@ async def _view(session: Session, redis: RedisDep) -> dict[str, Any]:
         "updated_at": as_utc(row.updated_at).isoformat() if row and row.updated_at else None,
         "updated_by": row.updated_by if row else None,
         "allow_live": s.execution_allow_live,  # .env only
-        "terminal": {
-            "available": bool(s.mt5_web_password and s.mt5_bridge),
-            "path": TERMINAL_PATH,
-        },
+        # nginx serves the desktop; the API only needs its password (MT5_BRIDGE is set for the
+        # live and execution containers alone, so it cannot tell here whether mt5 runs).
+        "terminal": {"available": bool(s.mt5_web_password), "path": TERMINAL_PATH},
         "status": await _status(redis),
     }
 

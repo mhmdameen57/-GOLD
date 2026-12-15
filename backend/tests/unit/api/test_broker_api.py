@@ -182,8 +182,14 @@ async def test_terminal_auth_gives_nginx_the_desktop_login(api, owner, monkeypat
     r = await api.get("/api/v1/admin/terminal/auth")
     assert r.status_code == 404  # no MT5_WEB_PASSWORD: no desktop to open
 
-    configured = get_settings().model_copy(update={"mt5_web_password": "desk-pass"})
+    assert (await api.get(URL)).json()["terminal"]["available"] is False
+
+    # The API container has no MT5_BRIDGE (only live and execution do): the password is enough.
+    configured = get_settings().model_copy(
+        update={"mt5_web_password": "desk-pass", "mt5_bridge": ""}
+    )
     monkeypatch.setattr(broker_api, "get_settings", lambda: configured)
+    assert (await api.get(URL)).json()["terminal"]["available"] is True
     r = await api.get("/api/v1/admin/terminal/auth")
     assert r.status_code == 204
     assert r.headers["X-Terminal-Authorization"] == "Basic Z29sZDpkZXNrLXBhc3M="  # gold:desk-pass
