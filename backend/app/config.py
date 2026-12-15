@@ -111,12 +111,18 @@ class Settings(BaseSettings):
     # NY+7 convention (UTC+2 winter / UTC+3 summer). The feed refuses to start on a mismatch.
     mt5_server_utc_offset: float | None = None
     # Linux: the terminal runs under Wine in the `mt5` container and is reached over its RPyC
-    # bridge (app.mt5_bridge), e.g. "10.250.77.10:8001" (docker-compose.yml). Empty = the MetaTrader5 package on Windows.
+    # bridge (app.mt5_bridge), e.g. "10.250.77.10:8001" (docker-compose.yml). Empty = the
+    # MetaTrader5 package on Windows.
     mt5_bridge: str = ""
     # The bridge's shared secret (M1-T17): the same value for the mt5 container and its clients.
     mt5_bridge_token: str = ""
     # P5 execution: the MASTER password (orders); the investor password above is read-only.
     mt5_trading_password: str = ""
+    # The terminal's web desktop in the `mt5` container (KasmVNC), opened from the admin page at
+    # /mt5-terminal/ through nginx, which asks the API for the login (app.api.v1.broker). The
+    # same MT5_WEB_PASSWORD the container uses; the user name is the container's CUSTOM_USER.
+    mt5_web_user: str = "gold"
+    mt5_web_password: str = ""
     execution_max_deviation_r: float = 0.3  # max entry drift, as a share of the stop distance
     execution_allow_live: bool = False  # real-money accounts are refused until P7
     # Opt-ins for an account too small for the risk budget, both off by default: trade the

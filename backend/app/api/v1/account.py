@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AdminUser, RedisDep, Session, actor
 from app.api.v1.execution import broker_status, queue_command
+from app.broker_settings import load_profile
 from app.config import get_settings
 from app.core.audit import audit
 from app.core.errors import AppError
@@ -307,7 +308,7 @@ async def _broker_closed(
         if t["pnl"] is not None
     ]
     net = sum(t.pnl for t in trades)
-    initial = get_settings().prop_initial_balance
+    initial = float((await load_profile(session)).prop.initial_balance)
     if initial > 0:
         return trades, initial, round(float(broker["balance"]) - initial - net, 2), unknown
     return trades, float(broker["balance"]) - net, None, unknown

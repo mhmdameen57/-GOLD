@@ -7,6 +7,7 @@ from app.api.v1 import (
     agents,
     auth,
     backtests,
+    broker,
     execution,
     health,
     market,
@@ -30,5 +31,6 @@ router.include_router(execution.router, dependencies=protected)
 router.include_router(reports.router, dependencies=protected)
 router.include_router(settings.router, dependencies=protected)
 router.include_router(admin.router, dependencies=protected)
+router.include_router(broker.router, dependencies=protected)
 router.include_router(agents.router, dependencies=protected)
 router.include_router(ws.router)  # authenticates the socket with the same cookie (deps.ws_user)

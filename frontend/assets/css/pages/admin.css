@@ -390,6 +390,87 @@
   overflow-wrap: anywhere;
 }
 
+/* --- Broker account: status and steps beside the form -------------------------------------------- */
+
+.broker-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--space-6);
+}
+
+.broker-side {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.broker-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.broker-steps li::marker {
+  color: var(--color-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.broker-form {
+  display: grid;
+  gap: var(--space-5);
+  min-inline-size: 0;
+}
+
+.broker-form .settings-group {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.broker-form .settings-group:has(+ .settings-group) {
+  padding-block-end: var(--space-5);
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.broker-form .settings-group > legend {
+  margin-block-end: var(--space-2);
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.broker-form .settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4) var(--space-5);
+}
+
+.broker-form .field-hint {
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.broker-advanced summary {
+  margin-block-end: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.broker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
 .user-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -406,7 +487,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .integrations {
+  .integrations,
+  .broker-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -468,7 +550,8 @@
   }
 
   .health-grid,
-  .flag-list {
+  .flag-list,
+  .broker-form .settings-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

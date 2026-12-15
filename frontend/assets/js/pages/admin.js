@@ -903,6 +903,9 @@ document.addEventListener('languagechange', () => {
 skeletons();
 agentsSkeleton();
 loadAgents();
+const { initBroker, loadBroker } = await import('./admin-broker.js');
+initBroker({ toast, confirmDialog });
+loadBroker();
 await load();
 // The alerts bell links to #admin-learning: the card exists only now that the data is in.
 if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

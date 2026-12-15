@@ -123,6 +123,52 @@ async def test_the_price_feed_restarts_after_an_unexpected_error(monkeypatch) ->
         async def sleep(self, _: float) -> None:
             return None
 
+    import app.broker_settings as broker_settings
+
+    async def env_account(_session: Any) -> broker_settings.BrokerProfile:
+        return broker_settings.env_profile()  # no admin-page account: .env's
+
+    monkeypatch.setattr(MT5Source, "connect", connect)
+    monkeypatch.setattr(live, "asyncio", NoWait())
+    monkeypatch.setattr(broker_settings, "load_profile", env_account)
+    monkeypatch.setattr(get_settings(), "mt5_login", 1)
+    monkeypatch.setattr(get_settings(), "mt5_server", "Demo")
+    monkeypatch.setattr(get_settings(), "mt5_bridge", "")
+    with pytest.raises(asyncio.CancelledError):
+        await live.run_mt5("XAUUSD")
+    assert attempts == 3
+
+
+async def test_the_price_feed_waits_out_a_database_that_cannot_give_the_account(
+    monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    """The account is read from Postgres at every connection (app.broker_settings): Postgres
+    restarting must not end the price process either."""
+    import app.broker_settings as broker_settings
+    from app.config import get_settings
+    from app.data import live
+    from app.data.sources.mt5 import MT5Source
+
+    reads = 0
+
+    async def flaky(_session: Any) -> broker_settings.BrokerProfile:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            raise ConnectionRefusedError("postgres restarting")
+        return broker_settings.env_profile()
+
+    async def connect(self: MT5Source) -> dict[str, Any]:
+        raise asyncio.CancelledError  # reached: the loop survived the failed read
+
+    class NoWait:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(asyncio, name)
+
+        async def sleep(self, _: float) -> None:
+            return None
+
+    monkeypatch.setattr(broker_settings, "load_profile", flaky)
     monkeypatch.setattr(MT5Source, "connect", connect)
     monkeypatch.setattr(live, "asyncio", NoWait())
     monkeypatch.setattr(get_settings(), "mt5_login", 1)
@@ -130,7 +176,7 @@ async def test_the_price_feed_restarts_after_an_unexpected_error(monkeypatch) ->
     monkeypatch.setattr(get_settings(), "mt5_bridge", "")
     with pytest.raises(asyncio.CancelledError):
         await live.run_mt5("XAUUSD")
-    assert attempts == 3
+    assert reads == 2
 
 
 async def test_a_bad_auto_event_does_not_stop_automatic_execution(sessions, redis) -> None:  # type: ignore[no-untyped-def]

@@ -39,6 +39,304 @@
         </section>
 
         <div class="page-grid align-start admin-grid">
+          <section class="card span-12 broker-card" id="admin-broker" aria-labelledby="admin-broker-title">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="admin-broker-title" data-i18n="broker.title"></h2>
+                <p class="muted text-xs" data-broker-source></p>
+              </div>
+              <a
+                class="btn btn-secondary btn-sm"
+                href="/mt5-terminal/"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-terminal-open
+                hidden
+                ><span data-i18n="broker.open_terminal"></span
+              ></a>
+            </div>
+
+            <div class="broker-layout">
+              <div class="broker-side">
+                <div class="integration broker-status" data-broker-status aria-live="polite" aria-busy="true"></div>
+                <ol class="broker-steps">
+                  <li data-i18n="broker.step_terminal"></li>
+                  <li data-i18n="broker.step_form"></li>
+                  <li data-i18n="broker.step_check"></li>
+                </ol>
+              </div>
+
+              <form class="broker-form" data-broker-form novalidate>
+                <fieldset class="settings-group">
+                  <legend data-i18n="broker.account"></legend>
+                  <div class="settings-grid">
+                    <div class="field">
+                      <label for="b-login" data-i18n="broker.login"></label>
+                      <input
+                        id="b-login"
+                        class="input num"
+                        name="login"
+                        type="number"
+                        min="1"
+                        step="1"
+                        inputmode="numeric"
+                        dir="ltr"
+                        required
+                        aria-describedby="b-login-error"
+                      />
+                      <p class="field-error" id="b-login-error" hidden></p>
+                    </div>
+                    <div class="field">
+                      <label for="b-server" data-i18n="broker.server"></label>
+                      <input
+                        id="b-server"
+                        class="input"
+                        name="server"
+                        type="text"
+                        maxlength="128"
+                        autocomplete="off"
+                        spellcheck="false"
+                        dir="ltr"
+                        required
+                        aria-describedby="b-server-hint b-server-error"
+                      />
+                      <p class="field-hint" id="b-server-hint" data-i18n="broker.server_hint"></p>
+                      <p class="field-error" id="b-server-error" hidden></p>
+                    </div>
+                    <div class="field">
+                      <label for="b-symbol" data-i18n="broker.symbol"></label>
+                      <input
+                        id="b-symbol"
+                        class="input"
+                        name="symbol"
+                        type="text"
+                        maxlength="32"
+                        autocomplete="off"
+                        spellcheck="false"
+                        dir="ltr"
+                        required
+                        aria-describedby="b-symbol-hint b-symbol-error"
+                      />
+                      <p class="field-hint" id="b-symbol-hint" data-i18n="broker.symbol_hint"></p>
+                      <p class="field-error" id="b-symbol-error" hidden></p>
+                    </div>
+                    <div class="field">
+                      <label for="b-offset" data-i18n="broker.utc_offset"></label>
+                      <input
+                        id="b-offset"
+                        class="input num"
+                        name="server_utc_offset"
+                        type="number"
+                        min="-12"
+                        max="14"
+                        step="0.5"
+                        inputmode="decimal"
+                        dir="ltr"
+                        aria-describedby="b-offset-hint b-offset-error"
+                      />
+                      <p class="field-hint" id="b-offset-hint" data-i18n="broker.utc_offset_hint"></p>
+                      <p class="field-error" id="b-offset-error" hidden></p>
+                    </div>
+                  </div>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend data-i18n="broker.passwords"></legend>
+                  <p class="field-hint" data-i18n="broker.passwords_hint"></p>
+                  <div class="settings-grid">
+                    <div class="field">
+                      <label for="b-trading-password" data-i18n="broker.trading_password"></label>
+                      <input
+                        id="b-trading-password"
+                        class="input"
+                        name="trading_password"
+                        type="password"
+                        maxlength="256"
+                        autocomplete="new-password"
+                        dir="ltr"
+                        aria-describedby="b-trading-password-hint"
+                      />
+                      <p class="field-hint" id="b-trading-password-hint" data-password-state="trading_password"></p>
+                    </div>
+                  </div>
+                  <label class="checkbox"
+                    ><input type="checkbox" name="clear_passwords" /><span data-i18n="broker.clear_passwords"></span
+                  ></label>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend data-i18n="broker.prop"></legend>
+                  <p class="field-hint" data-i18n="broker.prop_hint"></p>
+                  <div class="settings-grid">
+                    <div class="field">
+                      <label for="b-initial" data-i18n="broker.initial_balance"></label>
+                      <input
+                        id="b-initial"
+                        class="input num"
+                        name="initial_balance"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputmode="decimal"
+                        dir="ltr"
+                      />
+                    </div>
+                    <div class="field">
+                      <label for="b-daily" data-i18n="broker.max_daily_loss"></label>
+                      <input
+                        id="b-daily"
+                        class="input num"
+                        name="max_daily_loss"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputmode="decimal"
+                        dir="ltr"
+                      />
+                    </div>
+                    <div class="field">
+                      <label for="b-total" data-i18n="broker.max_total_loss"></label>
+                      <input
+                        id="b-total"
+                        class="input num"
+                        name="max_total_loss"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputmode="decimal"
+                        dir="ltr"
+                      />
+                    </div>
+                    <div class="field">
+                      <label for="b-target" data-i18n="broker.profit_target"></label>
+                      <input
+                        id="b-target"
+                        class="input num"
+                        name="profit_target"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputmode="decimal"
+                        dir="ltr"
+                      />
+                    </div>
+                    <div class="field">
+                      <label for="b-days" data-i18n="broker.min_trading_days"></label>
+                      <input
+                        id="b-days"
+                        class="input num"
+                        name="min_trading_days"
+                        type="number"
+                        min="0"
+                        max="365"
+                        step="1"
+                        inputmode="numeric"
+                        dir="ltr"
+                      />
+                    </div>
+                    <div class="field">
+                      <label for="b-buffer" data-i18n="broker.buffer_percent"></label>
+                      <input
+                        id="b-buffer"
+                        class="input num"
+                        name="buffer_percent"
+                        type="number"
+                        min="0"
+                        max="90"
+                        step="1"
+                        inputmode="decimal"
+                        dir="ltr"
+                        aria-describedby="b-buffer-hint"
+                      />
+                      <p class="field-hint" id="b-buffer-hint" data-i18n="broker.buffer_hint"></p>
+                    </div>
+                  </div>
+                  <details class="broker-advanced">
+                    <summary data-i18n="broker.consistency"></summary>
+                    <div class="settings-grid">
+                      <div class="field">
+                        <label for="b-consistency" data-i18n="broker.consistency_percent"></label>
+                        <input
+                          id="b-consistency"
+                          class="input num"
+                          name="consistency_percent"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          inputmode="decimal"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div class="field">
+                        <label for="b-day-profit" data-i18n="broker.consistency_min_day_profit"></label>
+                        <input
+                          id="b-day-profit"
+                          class="input num"
+                          name="consistency_min_day_profit"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          inputmode="decimal"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+                  </details>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend data-i18n="broker.confirm"></legend>
+                  <p class="field-hint" data-i18n="broker.confirm_hint"></p>
+                  <div class="settings-grid">
+                    <div class="field">
+                      <label for="b-current" data-i18n="broker.current_password"></label>
+                      <input
+                        id="b-current"
+                        class="input"
+                        name="current_password"
+                        type="password"
+                        maxlength="256"
+                        autocomplete="current-password"
+                        dir="ltr"
+                        required
+                        aria-describedby="b-current-error"
+                      />
+                      <p class="field-error" id="b-current-error" hidden></p>
+                    </div>
+                    <div class="field" data-code-field hidden>
+                      <label for="b-code" data-i18n="broker.code"></label>
+                      <input
+                        id="b-code"
+                        class="input num"
+                        name="code"
+                        type="text"
+                        maxlength="32"
+                        autocomplete="one-time-code"
+                        inputmode="numeric"
+                        dir="ltr"
+                        aria-describedby="b-code-error"
+                      />
+                      <p class="field-error" id="b-code-error" hidden></p>
+                    </div>
+                  </div>
+                </fieldset>
+
+                <p class="form-error" role="alert" data-broker-error hidden></p>
+                <div class="broker-actions">
+                  <button type="submit" class="btn" data-broker-save data-i18n="broker.save"></button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-broker-reset
+                    data-i18n="broker.reset"
+                    hidden
+                  ></button>
+                </div>
+              </form>
+            </div>
+          </section>
+
           <section class="card span-7 health-card" aria-labelledby="admin-services">
             <div class="card-header">
               <h2 class="card-title" id="admin-services" data-i18n="admin.services"></h2>

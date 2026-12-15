@@ -104,14 +104,13 @@ fi
 # --- 5. switch over ----------------------------------------------------------------------------
 step "Switch over"
 # The MT5 network is external (docker-compose.yml): create it once, without DNS under podman.
-if [[ "$profiles" == *mt5* ]]; then
-  if podman --version >/dev/null 2>&1; then
-    podman network exists gold-platform_mt5net \
-      || podman network create --disable-dns --subnet 10.250.77.0/24 gold-platform_mt5net
-  else
-    docker network inspect gold-platform_mt5net >/dev/null 2>&1 \
-      || docker network create --subnet 10.250.77.0/24 gold-platform_mt5net
-  fi
+# Always, not only with the mt5 profile: nginx joins it (the terminal's web desktop for admins).
+if podman --version >/dev/null 2>&1; then
+  podman network exists gold-platform_mt5net \
+    || podman network create --disable-dns --subnet 10.250.77.0/24 gold-platform_mt5net
+else
+  docker network inspect gold-platform_mt5net >/dev/null 2>&1 \
+    || docker network create --subnet 10.250.77.0/24 gold-platform_mt5net
 fi
 rollback() {
   echo "!! $1 — returning to $(git log -1 --format='%h' "$PREV")" >&2

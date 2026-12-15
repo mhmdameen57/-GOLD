@@ -104,6 +104,9 @@ services:
     environment:
       CUSTOM_USER: gold
       PASSWORD: ${MT5_WEB_PASSWORD:-}  # required: mt5/start.sh refuses to run without it
+      # The web desktop is served under this path, as nginx proxies it for admins (the admin
+      # page's "open the terminal"); nginx adds the login above, the browser never sees it.
+      SUBFOLDER: /mt5-terminal/
       # The bridge's shared secret (M1-T17), also read from .env by live and execution.
       MT5_BRIDGE_TOKEN: ${MT5_BRIDGE_TOKEN:-}  # required, >= 24 chars
     volumes:
@@ -173,6 +176,9 @@ services:
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./frontend:/usr/share/nginx/html:ro
+    networks:
+      - default  # first: api and the rest are found by name through this network's DNS
+      - mt5net   # the terminal's web desktop at /mt5-terminal/ (admins only)
     depends_on:
       api:
         condition: service_healthy

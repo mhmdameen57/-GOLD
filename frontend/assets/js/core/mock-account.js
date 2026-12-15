@@ -811,6 +811,104 @@ export function adminRoutes() {
       },
     ],
     ['POST', /^\/admin\/learning-report$/, () => ok(learningSample(ago(0)))],
+    ...brokerRoutes(ago),
+  ];
+}
+
+// The broker account (app.api.v1.broker): .env until saved; the passwords are write-only.
+const brokerState = {
+  source: 'env',
+  login: 5012345,
+  server: 'Broker-Demo',
+  symbol: 'XAUUSD',
+  server_utc_offset: null,
+  password_set: false,
+  trading_password_set: true,
+  prop: {
+    initial_balance: 0,
+    max_daily_loss: 0,
+    max_total_loss: 0,
+    buffer_percent: 20,
+    profit_target: 0,
+    min_trading_days: 0,
+    consistency_percent: 0,
+    consistency_min_day_profit: 0,
+  },
+  updated_at: null,
+  updated_by: null,
+};
+
+function brokerRoutes(ago) {
+  const view = () => ({
+    ...brokerState,
+    allow_live: false,
+    terminal: { available: true, path: '/mt5-terminal/' },
+    status: {
+      feed: {
+        account: {
+          login: brokerState.login,
+          server: brokerState.server,
+          company: 'Demo Broker Ltd',
+          currency: 'USD',
+          balance: 10000,
+          equity: 10000,
+          leverage: 500,
+          demo: true,
+          trade_allowed: true,
+          at: ago(20),
+        },
+        error: null,
+      },
+      execution: {
+        connected: true,
+        fresh: true,
+        ready: true,
+        account: `${brokerState.login}@${brokerState.server}`,
+        currency: 'USD',
+        balance: 10000,
+        equity: 10000,
+        demo: true,
+        hedging: true,
+        trade_allowed: true,
+        error: null,
+        at: ago(2),
+      },
+    },
+  });
+  const confirmed = (body) => body?.current_password === DEMO.password;
+  return [
+    ['GET', /^\/admin\/broker$/, () => ok(view())],
+    [
+      'PUT',
+      /^\/admin\/broker$/,
+      ({ body }) => {
+        if (!confirmed(body)) return error(422, 'INVALID_PASSWORD', 'Wrong password');
+        const same = body.login === brokerState.login && body.server === brokerState.server;
+        const next = (value, set) => (value === null ? set && same : Boolean(value));
+        Object.assign(brokerState, {
+          source: 'database',
+          login: body.login,
+          server: body.server,
+          symbol: body.symbol,
+          server_utc_offset: body.server_utc_offset,
+          password_set: next(body.password, brokerState.password_set),
+          trading_password_set: next(body.trading_password, brokerState.trading_password_set),
+          prop: { ...brokerState.prop, ...body.prop },
+          updated_at: new Date().toISOString(),
+          updated_by: DEMO.email,
+        });
+        return ok(view());
+      },
+    ],
+    [
+      'POST',
+      /^\/admin\/broker\/reset$/,
+      ({ body }) => {
+        if (!confirmed(body)) return error(422, 'INVALID_PASSWORD', 'Wrong password');
+        Object.assign(brokerState, { source: 'env', updated_at: null, updated_by: null });
+        return ok(view());
+      },
+    ],
   ];
 }
 

@@ -140,16 +140,27 @@ class MT5Broker(BrokerExecution):
         if not self.auto_launch and not await self._call(terminal_running):
             # Never start a terminal the user closed: wait for it to be reopened.
             raise BrokerError("BROKER_DISCONNECTED", "MT5 terminal is closed")
-        kwargs: dict[str, Any] = {
-            "login": self.login,
-            "password": self.password,
-            "server": self.server,
-        }
+        # Without a password, attach to the account logged in in the terminal (its saved login,
+        # app.broker_settings) and check it is the one configured: never trade on another.
+        kwargs: dict[str, Any] = (
+            {"login": self.login, "password": self.password, "server": self.server}
+            if self.password
+            else {}
+        )
         if self.path:
             kwargs["path"] = self.path
         if not await self._call(self.mt5.initialize, **kwargs):
             raise await self._fail("BROKER_DISCONNECTED", "MT5 initialize failed")
-        return await self.account_info()
+        account = await self.account_info()
+        if not self.password and (
+            account.login != str(self.login) or (self.server and account.server != self.server)
+        ):
+            raise BrokerError(
+                "BROKER_DISCONNECTED",
+                f"terminal is logged in to {account.login}@{account.server}, expected "
+                f"{self.login}@{self.server}: log in to that account in the terminal",
+            )
+        return account
 
     async def account_info(self) -> BrokerAccount:
         mt5 = self.mt5

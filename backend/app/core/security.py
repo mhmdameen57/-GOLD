@@ -131,8 +131,10 @@ def tokens_match(a: str | None, b: str | None) -> bool:
 # --- TOTP -------------------------------------------------------------------------------------
 
 
-def _fernet() -> Fernet:
-    key = hashlib.sha256(f"totp:{get_settings().secret_key}".encode()).digest()
+def _fernet(purpose: str = "totp") -> Fernet:
+    """One key per purpose, all derived from SECRET_KEY: a value encrypted for one use cannot be
+    decrypted as another."""
+    key = hashlib.sha256(f"{purpose}:{get_settings().secret_key}".encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 
@@ -145,6 +147,18 @@ def decrypt_secret(blob: bytes) -> str:
         return _fernet().decrypt(blob).decode()
     except InvalidToken as exc:
         raise TokenError("cannot decrypt TOTP secret (SECRET_KEY changed?)") from exc
+
+
+def encrypt_text(value: str, purpose: str) -> bytes:
+    """A secret stored at rest for `purpose` (e.g. "broker": the trading account passwords)."""
+    return _fernet(purpose).encrypt(value.encode())
+
+
+def decrypt_text(blob: bytes, purpose: str) -> str:
+    try:
+        return _fernet(purpose).decrypt(blob).decode()
+    except InvalidToken as exc:
+        raise TokenError(f"cannot decrypt the {purpose} secret (SECRET_KEY changed?)") from exc
 
 
 def new_totp_secret() -> str:

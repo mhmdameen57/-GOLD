@@ -119,15 +119,17 @@ async def _integrations(
     session: Session, redis: RedisDep, redis_up: bool, now: datetime
 ) -> dict[str, Any]:
     """Which keys are set and which accounts are connected — read-only, never a secret value.
-    Keys and the broker account live in backend/.env on purpose: a stolen web session must not
-    be able to read or change them."""
+    Keys live in backend/.env on purpose. The broker account is .env's until one is saved on
+    this page (app.api.v1.broker: password re-entry, audited)."""
     from urllib.parse import urlparse
 
     from app.ai.client import HAIKU, SONNET, resolve_provider
+    from app.broker_settings import load_profile
     from app.data.sources.mt5 import ACCOUNT_KEY
     from app.models.ai import AiUsage
 
     s = get_settings()
+    profile = await load_profile(session)
     provider = resolve_provider(s)
     if provider == "anthropic":
         fast, smart = s.ai_model_fast or HAIKU, s.ai_model_smart or SONNET
@@ -160,15 +162,16 @@ async def _integrations(
             },
         },
         "mt5": {
-            "login": s.mt5_login,
-            "server": s.mt5_server or None,
-            "symbol": s.mt5_symbol,
+            "login": profile.login,
+            "server": profile.server or None,
+            "symbol": profile.symbol,
+            "source": profile.source,  # database (set on this page) | env
             # attach: joins the account open in the terminal; login: logs in with a password
-            "mode": "login" if s.mt5_password else "attach",
-            "trading_password_set": bool(s.mt5_trading_password),
+            "mode": "login" if profile.password else "attach",
+            "trading_password_set": bool(profile.trading_password),
             "allow_live": s.execution_allow_live,
             "account": account,  # None when the price feed is not running
-            "matches": account is not None and account.get("login") == s.mt5_login,
+            "matches": account is not None and account.get("login") == profile.login,
         },
         "keys": {"fred": bool(s.fred_api_key), "telegram": bool(s.telegram_bot_token)},
     }

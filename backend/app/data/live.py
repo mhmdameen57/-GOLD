@@ -389,29 +389,49 @@ async def publish_account(source: "MT5Source", redis: Redis, every: float = 60.0
         await asyncio.sleep(every)
 
 
+class AccountChangedError(Exception):
+    """The broker account was saved again from the admin page: reconnect with it."""
+
+
 async def run_mt5(symbol: str) -> None:
-    """Live MT5 feed with gap filling and automatic reconnection (5 s → 60 s backoff)."""
+    """Live MT5 feed with gap filling and automatic reconnection (5 s → 60 s backoff). The
+    account is read at every connection (app.broker_settings: the admin page's, else .env's),
+    and a save from the admin page reconnects at once with the new one."""
+    from app.broker_settings import load_profile, profile_version, set_feed_error, wait_for_change
     from app.config import get_settings
     from app.data.sources.mt5 import MT5Config, MT5Error, MT5Source
     from app.db import get_sessionmaker
     from app.redis_client import get_redis
 
     settings = get_settings()
-    if not settings.mt5_login or not settings.mt5_server:
-        # MT5_PASSWORD is optional: without it the feed attaches to the logged-in account.
-        raise SystemExit("Set MT5_LOGIN and MT5_SERVER in backend/.env")
-    config = MT5Config(
-        login=settings.mt5_login,
-        password=settings.mt5_password,
-        server=settings.mt5_server,
-        symbol=settings.mt5_symbol,
-        path=settings.mt5_path,
-        auto_launch=settings.mt5_auto_launch,
-        utc_offset=settings.mt5_server_utc_offset,
-    )
     sessions, redis = get_sessionmaker(), get_redis()
     delay = 5.0
     while True:
+        version = await profile_version(redis)
+        try:
+            async with sessions() as s:
+                profile = await load_profile(s)
+        except Exception:
+            # R6: Postgres restarting must not end the price process: try again.
+            log.exception("mt5_account_unreadable", retry_in=delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60.0)
+            continue
+        if not profile.configured:
+            log.warning("mt5_no_account", hint="set the broker account on the admin page")
+            await set_feed_error(redis, "no broker account configured")
+            await wait_for_change(redis, version)
+            continue
+        # Without a password the feed attaches to the account logged in in the terminal.
+        config = MT5Config(
+            login=int(profile.login or 0),
+            password=profile.password,
+            server=profile.server,
+            symbol=profile.symbol,
+            path=settings.mt5_path,
+            auto_launch=settings.mt5_auto_launch,
+            utc_offset=profile.utc_offset,
+        )
         # Linux: the terminal under Wine in the `mt5` container, over its bridge.
         bridge = None
         if settings.mt5_bridge:
@@ -420,20 +440,36 @@ async def run_mt5(symbol: str) -> None:
             bridge = BridgeModule(settings.mt5_bridge, token=settings.mt5_bridge_token)
         source = MT5Source(config, mt5_module=bridge)
         builder = LiveCandleBuilder(sessions, redis, symbol)
+
+        async def changed(v: str = version) -> None:
+            await wait_for_change(redis, v)
+            raise AccountChangedError
+
+        watching = asyncio.create_task(changed())
         try:
-            await source.connect()
+            # A save while connect() waits on the terminal (an unknown server can hold it for
+            # minutes) must not wait for it: race the two.
+            connecting = asyncio.create_task(source.connect())
+            await asyncio.wait({connecting, watching}, return_when=asyncio.FIRST_COMPLETED)
+            if not connecting.done():
+                connecting.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await connecting
+                watching.result()  # raises AccountChangedError
+            connecting.result()  # re-raise a failed connection
+            await set_feed_error(redis, None)
             now = datetime.now(UTC)
             await backfill(source, sessions, symbol, config.symbol, now)
             await builder.resume(now, await source.forming_m1(config.symbol))
             delay = 5.0
 
-            async def guard(src: MT5Source = source) -> None:
+            async def guard(src: MT5Source = source, feed_symbol: str = config.symbol) -> None:
                 # Holes can appear without any error (terminal offline, machine asleep):
                 # compare with the broker regularly and resync through a reconnect.
                 while True:
                     await asyncio.sleep(GAP_CHECK_INTERVAL)
                     holes = await missing_minutes(
-                        src, sessions, symbol, config.symbol, datetime.now(UTC)
+                        src, sessions, symbol, feed_symbol, datetime.now(UTC)
                     )
                     if holes:
                         raise MT5Error(f"{len(holes)} M1 bars missing since {holes[0]:%H:%M}")
@@ -442,7 +478,7 @@ async def run_mt5(symbol: str) -> None:
             watcher = asyncio.create_task(guard())
             account = asyncio.create_task(publish_account(source, redis))
             done, pending = await asyncio.wait(
-                {feed, watcher, account}, return_when=asyncio.FIRST_COMPLETED
+                {feed, watcher, account, watching}, return_when=asyncio.FIRST_COMPLETED
             )
             for task in pending:
                 task.cancel()
@@ -450,17 +486,24 @@ async def run_mt5(symbol: str) -> None:
                     await task
             for task in done:
                 task.result()  # re-raise MT5Error (or anything else) from the finished task
+        except AccountChangedError:
+            log.info("mt5_account_changed", previous=profile.label)
+            delay = 0.0  # reconnect at once with the new account
         except MT5Error as exc:
             log.error("mt5_feed_error", error=str(exc), retry_in=delay)
+            await set_feed_error(redis, str(exc))
         except Exception:
             # R6: a Postgres or Redis restart (or a bug) used to end the price process, and
             # nothing restarted it. Start over instead; the backfill closes any hole.
             log.exception("mt5_feed_crashed", retry_in=delay)
         finally:
+            watching.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await watching
             with contextlib.suppress(Exception):  # closing a lost bridge must not escape
                 await source.close()
         await asyncio.sleep(delay)
-        delay = min(delay * 2, 60.0)
+        delay = min(max(delay, 2.5) * 2, 60.0)
 
 
 async def _main(argv: list[str]) -> int:

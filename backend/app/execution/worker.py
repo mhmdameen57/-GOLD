@@ -15,6 +15,7 @@ Reconnects with backoff (5 s → 60 s); reconciliation runs first after every (r
 """
 
 import asyncio
+import contextlib
 import json
 import sys
 import uuid
@@ -26,13 +27,13 @@ import structlog
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.broker_settings import BrokerProfile, load_profile, profile_version, wait_for_change
 from app.core.audit import audit
 from app.core.events import EVENT_PREFIX, heartbeat_forever, publish
 from app.execution.base import BrokerError, BrokerExecution
 from app.execution.monitor import Monitor
 from app.execution.service import ExecutionConfig, ExecutionRefusedError, ExecutionService
 from app.models.execution import Execution
-from app.risk.prop import PropRules
 
 log = structlog.get_logger()
 
@@ -278,61 +279,95 @@ class ExecutionWorker:
             log.warning("execution_status_unwritable", error=repr(exc))
 
 
-async def _main() -> int:
+def build_worker(
+    sessions: async_sessionmaker[AsyncSession], redis: Redis, profile: BrokerProfile
+) -> ExecutionWorker:
+    """The worker for one broker account (app.broker_settings): the admin page's or .env's."""
     from app.config import get_settings
-    from app.db import get_sessionmaker
     from app.execution.mt5 import MT5Broker
-    from app.redis_client import get_redis
 
     s = get_settings()
-    if not s.mt5_login or not s.mt5_trading_password or not s.mt5_server:
-        raise SystemExit(
-            "Set MT5_LOGIN, MT5_SERVER and MT5_TRADING_PASSWORD (the MASTER password — the "
-            "investor password cannot trade) in backend/.env"
-        )
     bridge = None
     if s.mt5_bridge:  # Linux: the terminal under Wine in the `mt5` container
         from app.mt5_bridge import BridgeModule
 
         bridge = BridgeModule(s.mt5_bridge, token=s.mt5_bridge_token)
     broker = MT5Broker(
-        s.mt5_login,
-        s.mt5_trading_password,
-        s.mt5_server,
+        int(profile.login or 0),
+        profile.trading_password,  # empty: the login saved in the terminal (attach)
+        profile.server,
         path=s.mt5_path,
         auto_launch=s.mt5_auto_launch,
         mt5_module=bridge,
-        utc_offset=s.mt5_server_utc_offset,
+        utc_offset=profile.utc_offset,
     )
     config = ExecutionConfig(
-        symbol=s.mt5_symbol,
+        symbol=profile.symbol,
         max_deviation_r=s.execution_max_deviation_r,
-        allow_live=s.execution_allow_live,
+        allow_live=s.execution_allow_live,  # .env only, on purpose
         min_lot_max_risk_percent=s.execution_min_lot_max_risk_percent,
         live_unproven=tuple(s.execution_live_unproven),
-        prop=PropRules(
-            initial_balance=Decimal(str(s.prop_initial_balance)),
-            max_daily_loss=Decimal(str(s.prop_max_daily_loss)),
-            max_total_loss=Decimal(str(s.prop_max_total_loss)),
-            buffer_percent=Decimal(str(s.prop_buffer_percent)),
-            consistency_percent=Decimal(str(s.prop_consistency_percent)),
-            consistency_min_day_profit=Decimal(str(s.prop_consistency_min_day_profit)),
-            profit_target=Decimal(str(s.prop_profit_target)),
-            min_trading_days=s.prop_min_trading_days,
-        ),
+        prop=profile.prop,
     )
-    if config.prop and config.prop.enabled:
+    if profile.prop.enabled:
         log.info(
             "prop_rules",
-            initial_balance=s.prop_initial_balance,
-            daily_cap=float(config.prop.daily_cap),
-            total_cap=float(config.prop.total_cap),
-            consistency_percent=s.prop_consistency_percent,
-            min_day_profit=s.prop_consistency_min_day_profit,
-            profit_target=s.prop_profit_target,
-            min_trading_days=s.prop_min_trading_days,
+            initial_balance=float(profile.prop.initial_balance),
+            daily_cap=float(profile.prop.daily_cap),
+            total_cap=float(profile.prop.total_cap),
+            consistency_percent=float(profile.prop.consistency_percent),
+            min_day_profit=float(profile.prop.consistency_min_day_profit),
+            profit_target=float(profile.prop.profit_target),
+            min_trading_days=profile.prop.min_trading_days,
         )
-    await ExecutionWorker(get_sessionmaker(), get_redis(), broker, config).run()
+    return ExecutionWorker(sessions, redis, broker, config)
+
+
+async def run_accounts(sessions: async_sessionmaker[AsyncSession], redis: Redis) -> None:
+    """Trade on the configured broker account; when the admin page saves another one, finish
+    the order in progress, stop and start again on the new account (no container restart)."""
+    delay = 5.0
+    while True:
+        version = await profile_version(redis)
+        try:
+            async with sessions() as s:
+                profile = await load_profile(s)
+        except Exception:
+            # E10: Postgres restarting must not end the only process that manages positions.
+            log.exception("execution_account_unreadable", retry_in=delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60.0)
+            continue
+        delay = 5.0
+        if not profile.configured:
+            log.warning("execution_no_account", hint="set the broker account on the admin page")
+            await wait_for_change(redis, version)
+            continue
+        log.info("execution_account", account=profile.label, source=profile.source)
+        worker = build_worker(sessions, redis, profile)
+        trading = asyncio.create_task(worker.run())
+        changed = asyncio.create_task(wait_for_change(redis, version))
+        await asyncio.wait({trading, changed}, return_when=asyncio.FIRST_COMPLETED)
+        # The service's lock is held from the checks to the order: taking it means no order is
+        # half sent when the worker stops.
+        async with worker.service._lock:
+            for task in (trading, changed):
+                task.cancel()
+            await asyncio.gather(trading, changed, return_exceptions=True)
+        shutdown = getattr(worker.broker, "shutdown", None)  # MT5Broker: closes the terminal link
+        if shutdown is not None:
+            with contextlib.suppress(Exception):  # a lost bridge must not stop the switch
+                await shutdown()
+        if trading.done() and not trading.cancelled() and trading.exception() is not None:
+            raise trading.exception()  # type: ignore[misc]
+        log.info("execution_account_changed", previous=profile.label)
+
+
+async def _main() -> int:
+    from app.db import get_sessionmaker
+    from app.redis_client import get_redis
+
+    await run_accounts(get_sessionmaker(), get_redis())
     return 0
 
 
