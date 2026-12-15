@@ -103,7 +103,7 @@ ProxyPreserveHost On
 ProxyPass /.well-known/ !
 ProxyPass /ws ws://127.0.0.1:8080/ws
 ProxyPassReverse /ws ws://127.0.0.1:8080/ws
-ProxyPass / http://127.0.0.1:8080/
+ProxyPass / http://127.0.0.1:8080/ upgrade=websocket
 ProxyPassReverse / http://127.0.0.1:8080/
 RequestHeader set X-Forwarded-Proto "https"
 EOF
@@ -116,6 +116,49 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 EOF
 
 /usr/local/cpanel/scripts/rebuildhttpdconf && /usr/local/cpanel/scripts/restartsrv_httpd
+```
+
+**WebSocket خلف NGINX الخاص بـ cPanel:** يقف NGINX الخاص بـ cPanel على المنفذين 80 و443 أمام Apache، وApache يُسقط ترقية WebSocket. لذلك يمرّر NGINX هذين المسارين مباشرة إلى المنصة على `127.0.0.1:8080`:
+- `/ws`: البث الحي للمنصة.
+- `/mt5-terminal/`: سطح مكتب الطرفية الذي يفتحه المدير من لوحة الإدارة.
+
+بدون الثاني يظهر سطح المكتب بعلامة منع ولا يتصل. وخيار `upgrade=websocket` في Apache أعلاه احتياطي فقط.
+```bash
+d=/etc/nginx/conf.d/users/nowtzkara/gold.nowtzkara.com
+mkdir -p "$d"
+cat > "$d/gold-ws.conf" <<'EOF'
+# Gold platform: WebSocket straight to the platform (Apache behind this NGINX drops Upgrade).
+location = /ws {
+    proxy_pass http://127.0.0.1:8080/ws;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_read_timeout 3600s;
+    proxy_buffering off;
+}
+EOF
+cat > "$d/gold-terminal.conf" <<'EOF'
+# Gold platform: the MT5 terminal's web desktop (admins only, checked by the platform's nginx),
+# straight to the platform like /ws: Apache behind this NGINX drops the WebSocket Upgrade.
+location /mt5-terminal/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+EOF
+nginx -t && systemctl reload nginx
 ```
 **فحص كاش NGINX (مهم للأمان):** cPanel يضع NGINX بكاش أمام Apache. إذا خزّن ردود الـ API فقد يرى مستخدم بيانات غيره.
 ```bash
