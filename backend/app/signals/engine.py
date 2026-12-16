@@ -5,6 +5,8 @@
       → aggregate weighted votes (confidence threshold, macro score)
       → filters: stale data, trading hours, news window, spread
       → risk: kill switch, loss limits, open positions, min R:R, position size
+      → coordination: never against another open idea on the symbol, risk per side capped
+        (app.risk.exposure)
       → store (active | rejected + reason), audit, publish `signal.created`
 
 Idempotent per bar: the unique (symbol, timeframe, candle_time) key means re-processing a candle
@@ -36,12 +38,16 @@ from app.data.resample import candles_to_frame
 from app.data.types import TF_DELTA, Timeframe, as_utc
 from app.models.market import EconomicEvent
 from app.models.signals import Signal
+from app.risk.exposure import check as check_exposure
+from app.risk.exposure import describe as describe_conflict
+from app.risk.exposure import paper_book
 from app.risk.kill_switch import is_active as kill_switch_active
 from app.risk.limits import check_signal, trading_day_start
 from app.signals.account import PAPER_STATUSES, paper_snapshot
 from app.signals.aggregator import Decision, WeightedVote, aggregate
 from app.signals.config import load_configs, load_settings, risk_settings
 from app.signals.filters import NewsEvent, news_filter, session_filter, spread_filter
+from app.signals.lifecycle import check_transition
 from app.signals.serialize import signal_to_dict
 from app.strategies import REGISTRY
 from app.strategies.base import BarContext, FeatureView, Strategy
@@ -49,6 +55,7 @@ from app.strategies.base import BarContext, FeatureView, Strategy
 log = structlog.get_logger()
 
 LIVE_LOOKBACK = 1500  # candles per timeframe: covers EMA200 on H4, ATR on D1, a day of M15
+CANCEL_WAIT = 5.0  # s the engine waits for the execution lease before keeping the other signal
 SPREAD_KEY = "market:spread:{symbol}"
 _COSTS = CostModel()
 
@@ -156,7 +163,6 @@ class SignalEngine:
                     timeframe,
                     close_time,
                     {s.name: s for s, _ in strategies},
-                    float(settings.min_risk_reward),
                 )
             # Always recorded on the signal; it moves confidence only when enabled (P6-T05).
             macro = await macro_score(session, close_time)
@@ -180,9 +186,10 @@ class SignalEngine:
             else:
                 reason, detail = await self._filters(session, settings, close_time)
             if reason is None:
+                paper = await paper_snapshot(session, settings, close_time)
                 risk = check_signal(
-                    await paper_snapshot(session, settings, close_time),
-                    risk_settings(settings),
+                    paper,
+                    risk_settings(settings, signal.strategy),
                     entry=signal.entry,
                     stop=signal.stop_loss,
                     risk_reward=signal.risk_reward,
@@ -191,6 +198,12 @@ class SignalEngine:
                 if risk.approved:
                     signal.lots, signal.risk_amount = risk.lots, risk.risk_amount
                 reason = risk.reason
+                if reason is None:  # C3: never against another open idea, risk per side capped
+                    reason, detail = await self._coordinate(
+                        session, signal, close_time, risk.risk_amount, paper.balance
+                    )
+                    if reason is not None:
+                        signal.lots = signal.risk_amount = None
             if reason is None and self.committee is not None and self.committee.mode == "gate":
                 signal.id = signal.id or uuid.uuid4()  # the verdict refers to it
                 verdict = await self.committee.review(session, signal, settings)
@@ -284,7 +297,13 @@ class SignalEngine:
         """Why the strategy may not add a signal now (its live guards), or None."""
         cls = REGISTRY[name]
         per_day = cls.engine_overrides.get("max_trades_per_day")
-        if cls.max_open_signals is None and not cls.loss_cooldown_bars and per_day is None:
+        streak = cls.engine_overrides.get("max_consecutive_losses")
+        if (
+            cls.max_open_signals is None
+            and not cls.loss_cooldown_bars
+            and per_day is None
+            and not streak
+        ):
             return None
         mine = (
             Signal.symbol == self.symbol,
@@ -311,9 +330,102 @@ class SignalEngine:
             )
             if (today or 0) >= per_day:
                 reason = "STRATEGY_DAILY_CAP"
+        if reason is None and streak:
+            # As the backtest's daily guard: after `streak` losing trades in a row in this
+            # trading day (17:00 New York), no new entry until the next one.
+            last = (
+                await session.scalars(
+                    select(Signal.result_r)
+                    .where(
+                        *mine,
+                        Signal.candle_time >= trading_day_start(at),
+                        Signal.outcome.not_in(("pending", "none")),
+                        Signal.result_r.is_not(None),
+                    )
+                    .order_by(Signal.outcome_at.desc())
+                    .limit(int(streak))
+                )
+            ).all()
+            if len(last) >= int(streak) and all(r is not None and r < 0 for r in last):
+                reason = "STRATEGY_LOSS_STREAK"
         if reason:
             log.info("strategy_held_back", strategy=name, reason=reason)
         return reason
+
+    async def _coordinate(
+        self,
+        session: AsyncSession,
+        signal: Signal,
+        close_time: datetime,
+        risk_amount: Decimal,
+        balance: Decimal,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """C3 (app.risk.exposure): the paper book of everything open on the symbol decides.
+        Against signals of a bar closing at this same instant that no order was sent for yet,
+        the two disagree: both are dropped (CONFLICT_SIMULTANEOUS)."""
+        settings = await load_settings(session)
+        book = await paper_book(
+            session, self.redis, self.symbol, paper=settings.execution_mode == "signals_only"
+        )
+        conflict = check_exposure(
+            book,
+            signal.direction,
+            risk_amount,
+            balance=balance,
+            max_direction_percent=get_settings().max_direction_risk_percent,
+            close_time=close_time,
+        )
+        if conflict is None:
+            return None, None
+        detail = {**conflict.detail, "message": describe_conflict(conflict)}
+        if conflict.simultaneous and await self._cancel_simultaneous(
+            [x.ref for x in conflict.against]
+        ):
+            return "CONFLICT_SIMULTANEOUS", detail
+        return conflict.code, detail
+
+    async def _cancel_simultaneous(self, signal_ids: list[str]) -> bool:
+        """Cancel the opposite signals, all or none, under the execution lease so no order for
+        them is half sent; False when one was sent meanwhile or the lease stayed busy."""
+        from app.execution.service import ExecutionRefusedError, execution_lease
+        from app.models.execution import Execution
+
+        cancelled: list[Signal] = []
+        try:
+            async with execution_lease(self.redis, wait=CANCEL_WAIT), self.sessions() as own:
+                rows = [await own.get(Signal, uuid.UUID(i)) for i in signal_ids]
+                sent = await own.scalar(
+                    select(func.count()).where(
+                        Execution.signal_id.in_([uuid.UUID(i) for i in signal_ids])
+                    )
+                )
+                if sent or any(r is None or r.status != "active" for r in rows):
+                    return False
+                for r in rows:
+                    assert r is not None  # noqa: S101
+                    check_transition(r.status, "cancelled")
+                    r.status, r.reject_reason, r.outcome = (
+                        "cancelled",
+                        "CONFLICT_SIMULTANEOUS",
+                        "none",
+                    )
+                    await audit(
+                        own,
+                        actor="system:signal_engine",
+                        action="signal.cancelled",
+                        entity="signal",
+                        entity_id=str(r.id),
+                        reason="CONFLICT_SIMULTANEOUS",
+                    )
+                    cancelled.append(r)
+                await own.commit()
+                for r in cancelled:
+                    await own.refresh(r)
+                    await publish(self.redis, "signals", "signal.updated", signal_to_dict(r))
+        except ExecutionRefusedError:  # an order is being sent right now: it may be one of them
+            return False
+        log.info("signals_cancelled", reason="CONFLICT_SIMULTANEOUS", ids=signal_ids)
+        return True
 
     async def _ai_review(
         self,
@@ -323,7 +435,6 @@ class SignalEngine:
         timeframe: Timeframe,
         at: datetime,
         instances: dict[str, Strategy],
-        min_rr: float = 0.0,
     ) -> list[WeightedVote]:
         """Proposals from `needs_ai` strategies become votes only when the model approves."""
         out: list[WeightedVote] = []
@@ -347,9 +458,6 @@ class SignalEngine:
                 max_cost_r=getattr(p, "max_cost_r", 0.15),
                 assumed_spread=getattr(p, "assumed_spread", 0.35),
                 strategy=wv.strategy,
-                # Partial exits are judged on the blend of both targets (signal_risk_reward).
-                min_rr=min_rr if cls.engine_overrides.get("exit_mode") == "partial" else 0.0,
-                partial_fraction=float(cls.engine_overrides.get("partial_fraction", 0.5)),
             )
             if reviewed is not None:
                 out.append(WeightedVote(wv.strategy, wv.weight, reviewed))

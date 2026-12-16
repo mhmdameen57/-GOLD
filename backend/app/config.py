@@ -132,6 +132,10 @@ class Settings(BaseSettings):
     # E9: capped. It was open-ended, so a typo (50 for 0.5) let one trade risk half the account.
     execution_min_lot_max_risk_percent: float = Field(default=0.0, ge=0.0, le=MIN_LOT_RISK_CAP)
     execution_live_unproven: list[str] = []
+    # Coordination between strategies (app.risk.exposure): a trade never opens against another
+    # open position on the symbol (ours or by hand), and the money at risk on one side stays
+    # within this % of the balance (0 = no cap; positions at break-even or better count 0).
+    max_direction_risk_percent: float = Field(default=1.0, ge=0.0, le=5.0)
     # Funded (prop-firm) account: the firm's loss limits in account currency, 0 = off. Judged on
     # the broker's numbers, every position on the account included, stopping `prop_buffer_percent`
     # short of each limit (app.risk.prop). The total loss is measured from PROP_INITIAL_BALANCE.

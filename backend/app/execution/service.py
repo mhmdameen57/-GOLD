@@ -7,7 +7,9 @@ Checks, in this order — the first failure refuses the order and is audited wit
   PRICE_MOVED (entry drifted > max_deviation_r × stop distance) →
   every risk limit again on the LIVE account (daily/weekly loss, open trades, size; R:R of
   the plan, at the signal's entry) →
-  the funded-account limits on the worst case, when configured (PROP_*, app.risk.prop)
+  the funded-account limits on the worst case, when configured (PROP_*, app.risk.prop) →
+  coordination on the broker's positions, ours and by hand (CONFLICT_OPPOSITE,
+  EXPOSURE_DIRECTION_CAP, app.risk.exposure)
 Then one executions row is inserted — its UNIQUE signal_id makes a second request return the
 first execution instead of a second order — and the order is sent with its stop loss.
 
@@ -35,6 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.config import get_settings
 from app.core.audit import audit
 from app.core.events import publish
 from app.data.market_hours import server_date
@@ -45,6 +48,9 @@ from app.execution.mt5 import reference_of
 from app.execution.pending import is_resting, resting_risk, trigger_of
 from app.models.execution import Execution
 from app.models.signals import Signal
+from app.risk.exposure import check as check_exposure
+from app.risk.exposure import describe as describe_conflict
+from app.risk.exposure import live_book
 from app.risk.kill_switch import get_state
 from app.risk.limits import (
     AccountSnapshot,
@@ -198,6 +204,27 @@ async def prop_state(broker: BrokerExecution, now: datetime) -> PropState:
     )
 
 
+@asynccontextmanager
+async def execution_lease(redis: Redis, wait: float = LOCK_WAIT) -> AsyncIterator[None]:
+    """The Redis lease held from an execution's checks to its order (E8). The signal engine
+    takes it too before it cancels a signal (CONFLICT_SIMULTANEOUS), so a cancel never lands
+    between the execution's checks and its order."""
+    token = uuid.uuid4().hex
+    deadline = time.monotonic() + wait
+    while not await redis.set(LOCK_KEY, token, nx=True, ex=LOCK_TTL):
+        if time.monotonic() > deadline:
+            raise ExecutionRefusedError(
+                "EXECUTION_BUSY", "another execution is still in progress; try again"
+            )
+        await asyncio.sleep(0.1)
+    try:
+        yield
+    finally:
+        held = await redis.get(LOCK_KEY)
+        if (held.decode() if isinstance(held, bytes) else held) == token:
+            await redis.delete(LOCK_KEY)
+
+
 class ExecutionService:
     def __init__(
         self,
@@ -239,22 +266,8 @@ class ExecutionService:
         async with self._lock, self._lease():
             return await self._execute(signal_id, actor)
 
-    @asynccontextmanager
-    async def _lease(self) -> AsyncIterator[None]:
-        token = uuid.uuid4().hex
-        deadline = time.monotonic() + LOCK_WAIT
-        while not await self.redis.set(LOCK_KEY, token, nx=True, ex=LOCK_TTL):
-            if time.monotonic() > deadline:
-                raise ExecutionRefusedError(
-                    "EXECUTION_BUSY", "another execution is still in progress; try again"
-                )
-            await asyncio.sleep(0.1)
-        try:
-            yield
-        finally:
-            held = await self.redis.get(LOCK_KEY)
-            if (held.decode() if isinstance(held, bytes) else held) == token:
-                await self.redis.delete(LOCK_KEY)
+    def _lease(self) -> Any:
+        return execution_lease(self.redis)
 
     async def _execute(self, signal_id: str, actor: str) -> Execution:
         now = datetime.now(UTC)
@@ -380,7 +393,7 @@ class ExecutionService:
                 if signal.risk_reward is not None
                 else abs((tps[0] if tps else entry) - entry) / stop_distance
             )
-            limits = risk_settings(settings)
+            limits = risk_settings(settings, signal.strategy)
             decision = check_signal(
                 snapshot,
                 limits,
@@ -437,6 +450,29 @@ class ExecutionService:
                         f"this trade {decision.risk_amount}, today's profit cap "
                         f"{day_profit_cap(prop, state)}",
                     )
+
+            # C4: never against another position on the symbol, ours or opened by hand, and the
+            # risk on one side capped — judged on the broker's own positions, under the lease.
+            try:
+                ours = await self.broker.positions(self.config.symbol)
+                external = await self.broker.external_positions()
+            except BrokerError as exc:
+                raise await self._refuse(s, signal_id, actor, exc.code, exc.message) from exc
+            pending = (
+                await s.scalars(select(Execution).where(Execution.status == "pending"))
+            ).all()
+            book = live_book(ours, external, pending, self.config.symbol, spec.contract_size)
+            conflict = check_exposure(
+                book,
+                signal.direction,
+                decision.risk_amount,
+                balance=min(snapshot.balance, snapshot.balance + snapshot.floating),
+                max_direction_percent=get_settings().max_direction_risk_percent,
+            )
+            if conflict is not None:
+                raise await self._refuse(
+                    s, signal_id, actor, conflict.code, describe_conflict(conflict)
+                )
 
             strategy_cls = REGISTRY.get(signal.strategy)
             trails = bool(strategy_cls and strategy_cls.trail_after_tp1)

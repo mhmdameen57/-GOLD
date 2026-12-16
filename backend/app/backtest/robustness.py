@@ -163,6 +163,8 @@ class RandomDirection:
     def __init__(self, strategy: Strategy, seed: int) -> None:
         self.strategy = strategy
         self.rng = np.random.default_rng(seed)
+        # the same exits as the real run
+        self.trail_after_tp1 = bool(getattr(strategy, "trail_after_tp1", False))
 
     def candidates(self, features: pd.DataFrame) -> Any:
         return self.strategy.candidates(features)

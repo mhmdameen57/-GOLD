@@ -52,6 +52,18 @@ async def expire_signals(session: AsyncSession, redis: Redis, now: datetime) -> 
     return len(rows)
 
 
+def fix_exit_rules(state: OutcomeState, strategy: str) -> None:
+    """The strategy's exits, fixed when the paper trade opens, as a live trade's are (S0-1):
+    its time stop before TP1 and whether the rest trails after TP1 (app.signals.outcomes)."""
+    cls = REGISTRY.get(strategy)
+    if cls is None:
+        return
+    bars = cls.engine_overrides.get("time_stop_bars")
+    if bars:
+        state.time_stop_minutes = TF_DELTA[cls.timeframe].total_seconds() / 60 * int(bars)
+    state.trail = bool(cls.trail_after_tp1) and cls.engine_overrides.get("exit_mode") == "partial"
+
+
 async def advance(
     session: AsyncSession,
     symbol: str,
@@ -104,9 +116,10 @@ async def update_outcomes(
     settings = await load_settings(session)
     for s in pending:
         state = OutcomeState.from_dict(s.outcome_state)
-        if state.entry is None:  # the rule is fixed when the trade opens, like a live one
+        if state.entry is None:  # the rules are fixed when the trade opens, like a live one
             lock = settings_lock(settings, REGISTRY.get(s.strategy))
             state.lock = lock.to_dict() if lock else None
+            fix_exit_rules(state, s.strategy)
         fed, resolution = await advance(
             session,
             symbol,

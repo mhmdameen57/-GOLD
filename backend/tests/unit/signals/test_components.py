@@ -367,6 +367,85 @@ def test_outcome_timeout() -> None:
     assert OutcomeState.from_dict(state.to_dict()) == state
 
 
+def run_rules(bars, *, time_stop=None, trail=False, **kw):  # type: ignore[no-untyped-def]
+    """`run` with the strategy's exit rules fixed in the state, as tracking does at entry."""
+    state = OutcomeState(time_stop_minutes=time_stop, trail=trail)
+    for i, (o, h, lo, c) in enumerate(bars):
+        res = step(
+            state,
+            direction=kw.get("direction", "BUY"),
+            stop_loss=kw.get("stop", 99.0),
+            take_profits=list(kw.get("tps", (101.5, 103))),
+            signal_close=SIG_CLOSE,
+            candle_time=SIG_CLOSE + timedelta(minutes=i),
+            o=o,
+            h=h,
+            lo=lo,
+            c=c,
+            spread=kw.get("spread", 0.0),
+        )
+        if res:
+            return res, state
+    return None, state
+
+
+FLAT_M1 = (100, 100.3, 99.8, 100.1)
+
+
+def test_outcome_time_stop_closes_before_tp1_at_the_candle_close() -> None:
+    """S0-1: 3 minutes allowed → closed at the close of the 3rd candle, as the backtest does."""
+    res, state = run_rules([FLAT_M1, FLAT_M1, (100.1, 100.4, 99.9, 100.4), FLAT_M1], time_stop=3)
+    assert res and res.outcome == "timeout" and res.result_r == pytest.approx(0.4)
+    assert (
+        len(state.exits) == 1
+        and state.exits[0]["time"] == (SIG_CLOSE + timedelta(minutes=2)).isoformat()
+    )
+
+
+def test_outcome_time_stop_ignored_after_tp1() -> None:
+    bars = [(100, 101.6, 99.9, 101.4)] + [(101.4, 101.5, 101.0, 101.2)] * 5
+    res, _ = run_rules(bars, time_stop=2)
+    assert res is None  # TP1 reached: the time stop no longer applies
+
+
+def test_outcome_trail_after_tp1_like_the_live_monitor() -> None:
+    """S0-1: half at TP1, then the stop 1 R under the best bid; TP2 (103) is not a target."""
+    bars = [
+        (100, 101.6, 99.9, 101.5),  # TP1: stop to max(BE, 101.6 - 1) = 100.6
+        (101.5, 104.0, 101.4, 103.9),  # past TP2: still open, stop to 103.0
+        (103.9, 104.2, 102.8, 103.0),  # 103.0 hit
+    ]
+    res, state = run_rules(bars, trail=True)
+    assert res and res.outcome == "tp1"
+    assert [e["reason"] for e in state.exits] == ["tp1", "trail"]
+    assert res.result_r == pytest.approx(0.5 * 1.5 + 0.5 * 3.0)
+    # without the rule the same candles take TP2
+    res, _ = run_rules(bars)
+    assert res and res.outcome == "tp2"
+
+
+def test_outcome_trail_above_break_even_or_at_it() -> None:
+    bars = [(100, 101.5, 99.9, 101.4), (101.4, 101.45, 99.8, 99.9)]  # trailed stop 100.5 hit
+    res, state = run_rules(bars, trail=True)
+    assert res and res.outcome == "tp1" and state.exits[-1]["price"] == 100.5
+    # TP1 at 0.8 R: the best bid minus 1 R is under the entry, so the stop stays at break-even
+    near = [(100, 100.9, 99.9, 100.85), (100.85, 100.9, 99.5, 99.6)]
+    res, state = run_rules(near, trail=True, tps=(100.8, 103))
+    assert res and res.outcome == "be" and state.exits[-1]["reason"] == "be"
+    assert res.result_r == pytest.approx(0.5 * 0.8)
+
+
+def test_exit_rules_fixed_from_the_strategy() -> None:
+    from app.signals.tracking import fix_exit_rules
+
+    state = OutcomeState()
+    fix_exit_rules(state, "ai_scalper")
+    assert state.time_stop_minutes == 36 * 5 and state.trail is True
+    other = OutcomeState()
+    fix_exit_rules(other, "london_breakout")
+    assert other.trail is False
+
+
 def test_rolling_health() -> None:
     assert rolling_health([1, -1], 40, 1.0).healthy  # window not full
     bad = [-1.0] * 25 + [0.75] * 15

@@ -20,6 +20,9 @@ from app.risk.profit_lock import ProfitLock
 
 Direction = Literal["BUY", "SELL"]
 EntryType = Literal["MARKET", "LIMIT", "STOP"]
+# A strategy whose rest trails after TP1 must put TP1 at least this far, in R (the reviewer's
+# lower bound, app.ai.trader.TP1_R): Strategy.min_risk_reward.
+TRAIL_MIN_TP1_R = 0.8
 
 
 @dataclass(frozen=True)
@@ -140,11 +143,23 @@ class Strategy(ABC):
         1.75 R. Judging it on TP1 only rejected every small-TP1 scalp. Other strategies keep
         TP1."""
         o = cls.engine_overrides
-        if o.get("exit_mode") != "partial" or len(vote.take_profits) < 2:
+        if o.get("exit_mode") != "partial" or len(vote.take_profits) < 2 or cls.trail_after_tp1:
+            # A trailing rest has no target: TP1 is the only reward known at entry (S4-2).
             return vote.risk_reward
         f = float(o.get("partial_fraction", 0.5))
         r1, r2 = (abs(t - vote.entry) / vote.risk for t in vote.take_profits[:2])
         return f * r1 + (1 - f) * r2
+
+    @classmethod
+    def min_risk_reward(cls, configured: float) -> float:
+        """The minimum reward/risk this strategy's signals must show (the risk check).
+
+        The settings' minimum, except for a strategy whose rest trails after TP1: its only known
+        target is TP1, so it must be at least TRAIL_MIN_TP1_R (the reviewer's lower bound), and
+        its edge is judged by the backtest of those very exits, not by a nominal TP2. Before
+        2026-12-16 the reviewer pushed TP2 out until the blend passed, which made the check
+        unable to refuse anything (S4-2, docs/plan-ai-scalper-and-coordination.md)."""
+        return TRAIL_MIN_TP1_R if cls.trail_after_tp1 else configured
 
     def __init__(self, params: "Strategy.Params | dict[str, Any] | None" = None) -> None:
         if isinstance(params, BaseModel):

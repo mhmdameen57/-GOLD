@@ -6,7 +6,9 @@ New York kill zones):
         ATR) and closes back above it, or sweeps the lowest low of the last swing_lookback bars
         and closes back above it — while neither the H1 nor the H4 structure is a downtrend
   SELL  the mirror at resistance / above the last swing high, while neither H1 nor H4 is up
-Stop: the touched edge (or sweep low) - sl_buffer_atr x ATR. Targets 1 R and 2.5 R.
+Stop: the touched edge (or sweep low) - sl_buffer_atr x ATR, then widened to at least
+min_stop_atr and at most max_stop_atr x ATR (1 and 3: the reviewer's own bounds). Targets 1 R
+and 2.5 R (the rest trails after target 1, so target 2 is nominal).
 
 The vote's confidence is 0.5 — below the engine's 0.6 threshold — and its reasons include
 `ai_pending`: it is only a proposal. The engine passes it to app.ai.trader.review_vote, which
@@ -15,13 +17,14 @@ an AI provider the strategy therefore never trades. A backtest of this strategy 
 setups *without* the AI decision (the baseline the model has to beat; see
 docs/research/ai-scalper.md).
 
-Exits (engine_overrides): half at target 1 and stop to break-even; live, the rest has no
-fixed target at the broker and the stop trails 1 R behind price (trail_after_tp1), while the
-backtest takes it at target 2. A trade that has not reached target 1 within time_stop_bars is
-closed (backtest and live). No daily cap and no pause after a stop (removed 2026-10-07, user
-request). Live, the engine keeps one ai_scalper signal open at a time, and the model
-re-checks the open trade on every bar before target 1 and may close it (ai_manage,
-app.ai.trade_manager).
+Exits (engine_overrides): half at target 1 and stop to break-even; the rest has no fixed
+target and the stop trails 1 R behind price (trail_after_tp1), live and in the backtest
+(since 2026-12-16; before, the backtest took the rest at target 2). A trade that has not
+reached target 1 within time_stop_bars is closed (backtest and live). No daily cap and no
+pause after a stop (removed 2026-10-07, user request); since 2026-12-16 no new entry after 2
+losses in a row in a trading day (backtest and live). Live, the engine keeps one ai_scalper
+signal open at a time, and the model re-checks the open trade on every bar before target 1
+and may close it (ai_manage, app.ai.trade_manager).
 """
 
 from collections.abc import Callable
@@ -60,6 +63,9 @@ class AIScalper(Strategy):
         # 3 h without target 1 → closed (backtest and live). 2021-10 → 2026-10 study: 1 h cost
         # 38 R, 2 h was neutral, 3 h slightly better than none; most trades end within 25 min.
         "time_stop_bars": 36,
+        # No new entry after 2 losing trades in a row in a trading day (backtest and live,
+        # app.signals.engine._held_back): the owner's decision 2026-12-16 (S4-3).
+        "max_consecutive_losses": 2,
     }
 
     class Params(Strategy.Params):
@@ -80,6 +86,12 @@ class AIScalper(Strategy):
         max_cost_r: float = 0.15
         rr1: float = 1.0
         rr2: float = 2.5
+        # The stop distance the reviewer enforces live (app.ai.trader.STOP_ATR: 1-3 ATR), applied
+        # after the cost check on the rule's own stop, as live: the proposal (and the ai_reviews
+        # counterfactual that follows it) is then the level that trades without the model.
+        # 0 = the rule's stop as it is (the setups as first studied, PF 0.737).
+        min_stop_atr: float = 1.0
+        max_stop_atr: float = 3.0
 
     params: "AIScalper.Params"
 
@@ -106,9 +118,11 @@ class AIScalper(Strategy):
         buy_sweep = (lo < swing_low) & (c > swing_low)
         sell_touch = (h >= res_bot) & (h <= res_top + p.pierce_atr * a) & (c < res_bot)
         sell_sweep = (h > swing_high) & (c < swing_high)
-        # Never against the H1 or H4 structure (the reviewer rejected those anyway).
-        buy = (buy_touch | buy_sweep) & (f["h1_trend"] != DOWN) & (f["h4_trend"] != DOWN)
-        sell = (sell_touch | sell_sweep) & (f["h1_trend"] != UP) & (f["h4_trend"] != UP)
+        # Never against the H1 or H4 structure (the reviewer rejected those anyway), and never
+        # while either is still unknown (NaN != DOWN is true: it let both sides through).
+        known = f["h1_trend"].notna() & f["h4_trend"].notna()
+        buy = (buy_touch | buy_sweep) & known & (f["h1_trend"] != DOWN) & (f["h4_trend"] != DOWN)
+        sell = (sell_touch | sell_sweep) & known & (f["h1_trend"] != UP) & (f["h4_trend"] != UP)
         f["sig_dir"] = np.where(buy & ~sell, 1, np.where(sell & ~buy, -1, 0)).astype(np.int8)
         # Named after the side that fired: a bar can touch support and sweep a high at once, and
         # when the trend filter drops the buy, the sell is a sweep, not a "support touch".
@@ -149,8 +163,16 @@ class AIScalper(Strategy):
         sign = 1 if direction == "BUY" else -1
         stop = round(float(edge) - sign * p.sl_buffer_atr * a, 3)
         risk = sign * (close - stop)
-        if risk <= 0 or risk < p.assumed_spread / p.max_cost_r:
+        min_risk = p.assumed_spread / p.max_cost_r
+        if risk <= 0 or risk < min_risk:
             return None
+        if p.min_stop_atr > 0 or p.max_stop_atr > 0:
+            dist = max(risk, p.min_stop_atr * a)
+            if p.max_stop_atr > 0:
+                dist = min(dist, p.max_stop_atr * a)
+            if dist < min_risk:
+                return None
+            stop = round(close - sign * dist, 3)
         setup = str(ctx.get("setup"))
         trend = int(ctx.get("h1_trend")) if not np.isnan(ctx.get("h1_trend")) else 0
         first = (

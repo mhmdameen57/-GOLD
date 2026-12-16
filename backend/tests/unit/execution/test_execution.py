@@ -172,21 +172,25 @@ async def test_target_at_the_minimum_rr_executes_despite_the_spread(  # type: ig
     assert (await service.execute(sid, "user:test")).status == "open"
 
 
-async def test_partial_exit_strategy_is_judged_on_the_blended_rr(service, sessions) -> None:  # type: ignore[no-untyped-def]
-    # Live 2026-10-06 22:19: an approved ai_scalper BUY (TP1 0.8 R, TP2 2.24 R → 1.52 R blended,
-    # passed by the engine) was refused RISK_MIN_RR five times by a TP1-only recomputation.
-    async with sessions() as s:
-        min_rr = (await load_settings(s)).min_risk_reward
-    tp1, tp2 = 2000.3 + 0.8 * 5.3, 2000.3 + 2.24 * 5.3
+async def test_a_trailing_strategy_is_judged_on_tp1_at_its_own_minimum(service, sessions) -> None:  # type: ignore[no-untyped-def]
+    """S4-2: ai_scalper's rest trails with no target, so its plan is TP1's R against 0.8 R
+    (Strategy.min_risk_reward), never a blend with a nominal TP2."""
+    tp1 = 2000.3 + 0.8 * 5.3
     sid = await add_signal(
         sessions,
         strategy="ai_scalper",
         timeframe="M5",
-        take_profits={"values": [tp1, tp2]},
-        risk_reward=min_rr + Decimal("0.02"),
+        take_profits={"values": [tp1, tp1 + 10]},
+        risk_reward=Decimal("0.80"),
     )
     assert (await service.execute(sid, "user:test")).status == "open"
-    # A plan the engine judged below the minimum is still refused here.
+    short = await add_signal(
+        sessions, strategy="ai_scalper", timeframe="M5", risk_reward=Decimal("0.70")
+    )
+    assert await refused(service, short) == "RISK_MIN_RR"
+    # Any other strategy still meets the account's minimum.
+    async with sessions() as s:
+        min_rr = (await load_settings(s)).min_risk_reward
     low = await add_signal(sessions, risk_reward=min_rr - Decimal("0.1"))
     assert await refused(service, low) == "RISK_MIN_RR"
 
@@ -553,9 +557,27 @@ async def _enable_auto(sessions, name: str) -> None:  # type: ignore[no-untyped-
     async with sessions() as s:
         await ensure_defaults(s)
         cfg = await s.get(StrategyConfig, name)
-        cfg.enabled, cfg.execution_enabled = True, True
+        # As the owner's switch does (api/v1/signals.py): turning it on clears the reason.
+        cfg.enabled, cfg.execution_enabled, cfg.disabled_reason = True, True, None
         await s.commit()
     await set_mode(sessions, "auto")
+
+
+async def test_ai_scalper_failed_its_gate_and_is_off_by_default(service, sessions) -> None:  # type: ignore[no-untyped-def]
+    """M0-D4 (docs/reports/ai-scalper-s1-2026-12-16.md): disabled with FAILED_ROBUSTNESS, so
+    even with auto execution switched on it sends nothing until the owner turns it on."""
+    from app.models.signals import StrategyConfig
+    from app.signals.config import ensure_defaults
+
+    async with sessions() as s:
+        await ensure_defaults(s)
+        cfg = await s.get(StrategyConfig, "ai_scalper")
+        assert (cfg.enabled, cfg.disabled_reason) == (False, "FAILED_ROBUSTNESS")
+        cfg.execution_enabled = True
+        await s.commit()
+    await set_mode(sessions, "auto")
+    sid = await add_signal(sessions, strategy="ai_scalper")
+    assert await refused(service, sid, "auto") == "NOT_ELIGIBLE"
 
 
 async def test_ai_scalper_auto_executes_on_demo_without_track_record(

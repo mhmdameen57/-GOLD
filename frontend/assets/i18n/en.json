@@ -188,7 +188,10 @@
     "PROP_NO_STOP": "Funded account: an open position has no stop loss",
     "PROP_CONSISTENCY": "Funded account: today's profit cap reached (consistency score)",
     "PROP_TARGET_REACHED": "Funded account: this phase's profit target reached",
-    "AGENT_VETO": "Vetoed by the agents committee"
+    "AGENT_VETO": "Vetoed by the agents committee",
+    "CONFLICT_OPPOSITE": "Against an open trade or signal on the other side",
+    "CONFLICT_SIMULTANEOUS": "Two opposite signals at the same moment: both dropped",
+    "EXPOSURE_DIRECTION_CAP": "Over the risk cap allowed on this side"
   },
   "table": {
     "sort_by": "Sort by {column}",
@@ -488,6 +491,8 @@
     "KILL_SWITCH": "Kill switch is on",
     "ACCOUNT_NETTING": "Netting account: the platform manages each trade as its own position and needs a hedging account",
     "EXECUTION_BUSY": "Another execution is being sent; try again in a moment",
+    "CONFLICT_OPPOSITE": "Against an open trade or signal on the other side",
+    "EXPOSURE_DIRECTION_CAP": "Over the risk cap allowed on this side",
     "INVALID_PASSWORD": "Wrong password"
   },
   "auth": {

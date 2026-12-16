@@ -46,8 +46,11 @@ DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
     # without swap the best, B, has 9/16 positive years, random p 0.04 > 0.017). Live tracking
     # has no signal exit either. docs/reports/tsmom.md
     "tsmom": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
-    # Forward test on Demo (docs/research/ai-scalper.md); never trades without an AI provider.
-    "ai_scalper": {"enabled": True},
+    # S1 (2026-12-16): the levels that trade live, without the model, PF 0.767 / 0.716 in the
+    # two pre-registered variants, 0/22 neighbours profitable, random direction p 0.1 / 1.0.
+    # Below the 0.9 written in advance (decision M0-D4): disabled.
+    # docs/reports/ai-scalper-s1-2026-12-16.md
+    "ai_scalper": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
 }
 
 
@@ -103,11 +106,16 @@ def settings_lock(s: EngineSettings, strategy: type[Strategy] | None) -> ProfitL
     return resolve(s.profit_lock_mode, lock_levels(s), s.profit_lock_trail, strategy)
 
 
-def risk_settings(s: EngineSettings) -> RiskSettings:
+def risk_settings(s: EngineSettings, strategy: str | None = None) -> RiskSettings:
+    """The account's limits; with `strategy`, its own minimum reward/risk applies
+    (Strategy.min_risk_reward: a trailing strategy is judged on TP1)."""
+    min_rr = float(s.min_risk_reward)
+    if strategy is not None and (cls := REGISTRY.get(strategy)) is not None:
+        min_rr = cls.min_risk_reward(min_rr)
     return RiskSettings(
         risk_percent=Decimal(str(s.risk_percent)),
         daily_loss_limit_percent=Decimal(str(s.daily_loss_limit_percent)),
         weekly_loss_limit_percent=Decimal(str(s.weekly_loss_limit_percent)),
         max_open_trades=s.max_open_trades,
-        min_risk_reward=Decimal(str(s.min_risk_reward)),
+        min_risk_reward=Decimal(str(min_rr)),
     )

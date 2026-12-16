@@ -350,3 +350,63 @@ def test_no_lookahead_with_a_real_strategy() -> None:
         return [t.to_dict() for t in res.trades if t.exit_time < cut]
 
     assert before(base) == before(other)
+
+
+class Trailing(Scripted):
+    trail_after_tp1 = True
+
+
+def run_trailing(rows, votes, costs=FREE, **cfg):  # type: ignore[no-untyped-def]
+    config = EngineConfig(initial_balance=10_000, risk_percent=1.0, **cfg)
+    return run_backtest(Trailing(votes), bars(rows), costs, config)
+
+
+def test_trail_after_tp1_has_no_tp2_and_follows_the_high() -> None:
+    """As live (app.execution.monitor._trail): half at TP1, then the stop 1 R (the initial risk)
+    under the best bid since, from the next bar; TP2 (103) is never taken."""
+    rows = [
+        FLAT,
+        (100, 101.6, 99.9, 101.5),  # TP1 at 101.5: half out, stop to max(BE, 101.6 - 1) = 100.6
+        (101.5, 104.0, 101.4, 103.9),  # beyond TP2, nothing closes; stop to 103.0
+        (103.9, 104.2, 102.8, 103.0),  # trailed stop 103.0 hit
+    ]
+    [t] = run_trailing(rows, {0: buy()}).trades
+    assert t.exit_reason == "tp1+trail"
+    assert [e.price for e in t.exits] == [101.5, 103.0]
+    assert t.pnl == pytest.approx(0.5 * 1.5 * 100 + 0.5 * 3.0 * 100)
+
+
+def test_trail_never_loosens_and_starts_at_break_even() -> None:
+    rows = [
+        FLAT,
+        (100, 101.5, 99.9, 101.4),  # TP1 exactly: stop to max(100, 101.5 - 1) = 100.5
+        (101.4, 101.45, 100.6, 100.7),  # lower high: the stop stays at 100.5
+        (100.7, 100.8, 100.4, 100.5),  # 100.5 hit
+    ]
+    [t] = run_trailing(rows, {0: buy()}).trades
+    assert t.exit_reason == "tp1+trail" and t.exits[-1].price == 100.5
+
+
+def test_trail_for_a_sell_uses_the_ask() -> None:
+    costs = CostModel(spread_normal=0.1, spread_wide=0.1, commission_per_lot=0, max_slippage=0)
+    rows = [
+        FLAT,
+        (100, 100.1, 98.3, 98.4),  # ask low 98.4 <= TP1 98.5; stop to 98.4 + 1 = 99.4 (ask)
+        (98.4, 99.35, 98.2, 99.2),  # ask high 99.45 >= 99.4: trailed out
+    ]
+    [t] = run_trailing(rows, {0: sell()}, costs=costs).trades
+    assert t.exit_reason == "tp1+trail"
+    assert t.exits[-1].price == pytest.approx(99.4)  # the ask low of the TP1 bar + 1 R
+
+
+def test_without_the_flag_the_rest_still_goes_to_tp2() -> None:
+    rows = [FLAT, (100, 101.6, 99.9, 101.5), (101.5, 103.2, 101.4, 103.1)]
+    [t] = run(rows, {0: buy()}).trades
+    assert t.exit_reason == "tp1+tp2"
+
+
+def test_a_fill_that_rounds_onto_the_stop_is_skipped_not_sized() -> None:
+    """S1 run 2026-12-16: a fill 0.0004 above a BUY's stop rounds onto it (SizingError)."""
+    rows = [FLAT, (100.0004, 100.2, 99.8, 100)]
+    res = run(rows, {0: buy(entry=100.2, sl=100.0, tps=(100.5, 101))})
+    assert res.trades == [] and res.skipped == {"gap_through_stop": 1}

@@ -13,6 +13,11 @@ Bar-by-bar, with the *same* Strategy.evaluate() used live (FR-BT-07). Convention
 - exit_mode "partial": close `partial_fraction` at TP1, move the stop to break-even from the
   next bar, and exit the rest at TP2 (a position too small to split keeps every lot, with the
   same break-even stop, as the live monitor does). "tp1"/"tp2": whole position at that target.
+  A strategy with `trail_after_tp1` trades the rest as it does live (app.execution.monitor
+  _trail): no TP2; at each bar's close the stop moves to the best price since TP1 (bid high for
+  a long, ask low for a short) minus the initial risk, from the next bar, only ever tightening
+  and never below break-even. The live monitor moves it in steps of at least 10 % of the risk,
+  so live it trails slightly looser than here.
 - Exits at market (time stop, end of data) pay the same adverse slippage as a stop.
 - Size = app.risk.sizing.position_size on current equity (compounding). Trades too small for
   the minimum lot are skipped and counted.
@@ -195,6 +200,10 @@ def run_backtest(
     o, h, lo_, c = (features[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
     spreads = costs.spreads(pd.DatetimeIndex(times))
     trailing = config.exit_mode == "trail"
+    # After TP1 the rest trails at the initial risk, as live (no fixed TP2).
+    trail_after = config.exit_mode == "partial" and bool(
+        getattr(strategy, "trail_after_tp1", False)
+    )
     if trailing and not {"trail_long", "trail_short"} <= set(features.columns):
         raise ValueError("exit_mode='trail' needs trail_long/trail_short feature columns")
     trail_long = features["trail_long"].to_numpy(dtype=float) if trailing else None
@@ -266,7 +275,10 @@ def run_backtest(
             return None
         buy = vote.direction == "BUY"
         fill = o[j] + spreads[j] + slip() if buy else o[j] - slip()
-        if (buy and fill <= vote.stop_loss) or (not buy and fill >= vote.stop_loss):
+        # Judged at the size's precision: a fill within 0.0005 of the stop rounds onto it, and
+        # a zero stop distance cannot be sized (SizingError).
+        at = round(fill, 3)
+        if (buy and at <= vote.stop_loss) or (not buy and at >= vote.stop_loss):
             skipped["gap_through_stop"] += 1
             return None
         tps = vote.take_profits
@@ -300,13 +312,24 @@ def run_backtest(
         )
         return _Position(trade, lots_f, vote.stop_loss, 0, j, float(rolls[j]))
 
-    def target(p: _Position) -> tuple[float, str]:
+    def target(p: _Position) -> tuple[float, str] | None:
+        """The next target, or None once the rest trails after TP1."""
         tps = p.trade.take_profits
+        if trail_after and p.stage == 1:
+            return None
         if config.exit_mode == "tp2" and len(tps) > 1:
             return tps[1], "tp2"
         if config.exit_mode == "partial" and p.stage == 1 and len(tps) > 1:
             return tps[1], "tp2"
         return tps[0], "tp1"
+
+    def trail(p: _Position, best: float) -> None:
+        """After TP1: the stop to `best` (bid high / ask low of the bar) minus the initial risk,
+        known at the bar's close and so applied from the next bar; only ever tightening."""
+        entry, buy = p.trade.entry_price, p.trade.direction == "BUY"
+        risk = abs(entry - p.trade.stop_loss)
+        level = best - risk if buy else best + risk
+        p.stop = max(p.stop, level) if buy else min(p.stop, level)
 
     def on_bar(
         p: _Position,
@@ -324,11 +347,17 @@ def run_backtest(
             (bid_open, bid_high, bid_low) if buy else (bid_open + sp, bid_high + sp, bid_low + sp)
         )
         stop_reason = "be" if p.stage == 1 or p.stop != p.trade.stop_loss else "sl"
+        if trail_after and p.stage == 1 and p.stop != p.trade.entry_price:
+            stop_reason = "trail"
         if (buy and bar_low <= p.stop) or (not buy and bar_high >= p.stop):
             fill = (min(p.stop, bar_open) - slip()) if buy else (max(p.stop, bar_open) + slip())
             close(p, when, fill, p.remaining, stop_reason, roll)
             return True
-        tp, tp_reason = target(p)
+        nxt = target(p)
+        if nxt is None:  # trailing after TP1
+            trail(p, bar_high if buy else bar_low)
+            return False
+        tp, tp_reason = nxt
         if (buy and bar_high >= tp) or (not buy and bar_low <= tp):
             if config.exit_mode == "partial" and p.stage == 0 and len(p.trade.take_profits) > 1:
                 part = _round_lots(p.remaining * config.partial_fraction)
@@ -340,7 +369,11 @@ def run_backtest(
                 # Break-even from the next bar, unless a profit is already locked above it.
                 entry = p.trade.entry_price
                 p.stop = max(p.stop, entry) if buy else min(p.stop, entry)
-                tp2, _ = target(p)
+                after = target(p)
+                if after is None:  # the rest trails from this bar's extreme
+                    trail(p, bar_high if buy else bar_low)
+                    return False
+                tp2 = after[0]
                 if (buy and bar_high >= tp2) or (not buy and bar_low <= tp2):
                     close(p, when, tp2, p.remaining, "tp2", roll)
                     return True
