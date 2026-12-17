@@ -1,6 +1,6 @@
 # مقترح استراتيجية آمنة بالذكاء الاصطناعي — ديسمبر 2026
 
-**التاريخ:** 2026-12-16 · **الحالة:** مقترح (الخطوة 1). لم يُكتب كود ولم تُشغَّل أي بيانات بعد.
+**التاريخ:** 2026-12-16 · **الحالة:** `asia_drift` اختُبرت وفشلت (PF 0.859 / 0.875 على 2008–2026، معطّلة بالسبب `FAILED_ROBUSTNESS`): [asia-drift-2026-12-16.md](../reports/asia-drift-2026-12-16.md). `late_momentum` لم تُختبر بعد.
 **المراجع:** [top-10-strategies-2026-12.md](top-10-strategies-2026-12.md) · [ai-scalper.md](ai-scalper.md) · [m2-regate.md](../reports/m2-regate.md) · [round3-m5-m15.md](round3-m5-m15.md) · [tsmom.md](../reports/tsmom.md) · [agents-committee.md](agents-committee.md)
 
 ## 0. الخلاصة

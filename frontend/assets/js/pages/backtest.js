@@ -4,7 +4,7 @@
 // returns — with polling while queued/running, history to reopen or reuse runs, and comparison.
 import { api } from '../core/api.js';
 import { boot } from '../core/boot.js';
-import { h } from '../core/dom.js';
+import { h, icon } from '../core/dom.js';
 import {
   formatDateTime,
   formatMoney,
@@ -79,6 +79,103 @@ function lockOf(run) {
   return describeLock({ levels: c.lock_levels, unit: c.lock_unit, trail: c.lock_trail });
 }
 
+// --- Rules a strategy fixes (engine_overrides): the form cannot change them ----------------
+
+const TF_MINUTES = { M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4: 240, D1: 1440 };
+const strategyOf = (name) => strategies.find((s) => s.name === name);
+const exitName = (v) => (hasKey(`backtest.exit_${v}`) ? t(`backtest.exit_${v}`) : String(v));
+const paramLabel = (key) => (hasKey(`param.${key}`) ? t(`param.${key}`) : key);
+const listText = (items) =>
+  new Intl.ListFormat(document.documentElement.lang || 'ar').format(items);
+
+function duration(minutes) {
+  if (minutes < 60) return t('backtest.minutes', { n: formatNumber(minutes, { digits: 0 }) });
+  if (minutes < 2 * 1440)
+    return t('backtest.hours', { n: formatNumber(minutes / 60, { digits: 1 }) });
+  return t('backtest.days', { n: formatNumber(minutes / 1440, { digits: 1 }) });
+}
+
+/** One rule in words; null for a rule that is off. */
+function ruleText(key, value, timeframe) {
+  switch (key) {
+    case 'exit_mode':
+      return t('backtest.rule_exit', { value: exitName(value) });
+    case 'partial_fraction':
+      return t('backtest.rule_partial', { pct: formatPercent(value, { digits: 0 }) });
+    case 'time_stop_bars':
+    case 'max_hold_bars': {
+      const tf = TF_MINUTES[timeframe];
+      return t('backtest.rule_time_stop', { bars: value, time: tf ? duration(value * tf) : '—' });
+    }
+    case 'max_trades_per_day':
+      return t('backtest.rule_max_trades', { n: value });
+    case 'max_consecutive_losses':
+      return t('backtest.rule_max_losses', { n: value });
+    case 'signal_exit':
+      return value ? t('backtest.rule_signal_exit') : null;
+    case 'trail_after_tp1':
+      return value ? t('backtest.rule_trail') : null;
+    default:
+      return `${key}: ${[].concat(value).join(', ')}`; // a rule newer than this page
+  }
+}
+
+function rulesList(rules, timeframe) {
+  const items = Object.entries(rules ?? {})
+    .map(([k, v]) => ruleText(k, v, timeframe))
+    .filter(Boolean);
+  return items.length
+    ? h(
+        'ul',
+        { class: 'bt-rules-list', role: 'list' },
+        items.map((x) => h('li', {}, x)),
+      )
+    : null;
+}
+
+/** The rules a run ran under; runs saved before they were stored fall back to today's. */
+function rulesOf(run) {
+  const c = run.config ?? {};
+  if (c.fixed_by_strategy) return { rules: c.fixed_by_strategy, legacy: false };
+  return { rules: strategyOf(run.strategy)?.fixed_rules ?? {}, legacy: true };
+}
+
+/** The exit the run used (for an old run of a strategy that fixes it, the strategy's). */
+function exitOf(run) {
+  const { rules } = rulesOf(run);
+  return rules.exit_mode ?? run.config?.exit_mode;
+}
+
+/** The exit the person asked for, applied or not. */
+function askedExit(run) {
+  const c = run.config ?? {};
+  return c.ignored_by_strategy?.exit_mode ?? c.exit_mode;
+}
+
+function valueText(v) {
+  if (typeof v === 'boolean') return t(v ? 'common.yes' : 'common.no');
+  if (Array.isArray(v)) return v.map(valueText).join(' | ');
+  if (typeof v === 'string' && hasKey(`param_opt.${v}`)) return t(`param_opt.${v}`);
+  return String(v);
+}
+
+/** Parameters as "label value" pairs, translated, numbers kept left-to-right. */
+function paramsList(entries) {
+  if (!entries.length) return h('span', {}, '—');
+  return h(
+    'ul',
+    { class: 'bt-param-list', role: 'list' },
+    entries.map(([k, v]) =>
+      h(
+        'li',
+        {},
+        h('span', { class: 'muted' }, paramLabel(k)),
+        h('span', { class: 'num', dir: 'ltr' }, valueText(v)),
+      ),
+    ),
+  );
+}
+
 // --- Form ------------------------------------------------------------------------------
 
 /** The pip levels typed in the form. */
@@ -106,17 +203,42 @@ function updateLock() {
         : '';
 }
 
+const exitSelect = form.elements.exit_mode;
+let freeExit = exitSelect.value; // the person's own choice, kept while a strategy fixes the exit
+
+/** Shows the strategy's fixed rules and locks the exit field when the strategy sets it. */
+function updateRules(s) {
+  const rules = s?.fixed_rules ?? {};
+  const list = rulesList(rules, s?.timeframe);
+  const box = $('[data-rules]');
+  box.hidden = !list;
+  $('[data-rules-list]').replaceChildren(...(list ? list.children : []));
+  if (list) strategySelect.setAttribute('aria-describedby', 'bt-rules');
+  else strategySelect.removeAttribute('aria-describedby');
+
+  const forced = rules.exit_mode;
+  exitSelect.querySelector('[data-forced]')?.remove();
+  if (forced && ![...exitSelect.options].some((o) => o.value === forced)) {
+    exitSelect.append(h('option', { value: forced, dataset: { forced: '' } }, exitName(forced)));
+  }
+  exitSelect.value = forced ?? freeExit;
+  exitSelect.disabled = Boolean(forced);
+  $('[data-exit-hint]').hidden = !forced;
+}
+
 function renderParams() {
   const s = strategies.find((x) => x.name === strategySelect.value);
   if (!s) return;
   updateLock();
+  updateRules(s);
   const props = s.params_schema.properties ?? {};
   paramsBox.replaceChildren(
     ...Object.entries(s.defaults).map(([key, value]) => {
       const id = `bt-param-${key}`;
       const type = props[key]?.type ?? 'number';
-      // Yes/no parameters get a select, text ones a plain input; only numbers accept a
-      // comma-separated list (the walk-forward grid).
+      const choices = props[key]?.enum;
+      // Yes/no and fixed-choice parameters get a select, text ones a plain input; only numbers
+      // accept a comma-separated list (the walk-forward grid).
       const control =
         type === 'boolean'
           ? h(
@@ -125,17 +247,23 @@ function renderParams() {
               h('option', { value: 'true', selected: value === true }, t('common.yes')),
               h('option', { value: 'false', selected: value === false }, t('common.no')),
             )
-          : h('input', {
-              id,
-              class: type === 'string' ? 'input' : 'input num',
-              name: key,
-              dir: 'ltr',
-              inputmode: type === 'string' ? 'text' : 'decimal',
-              autocomplete: 'off',
-              value: String(value),
-              dataset: { type },
-              onInput: updateCombos,
-            });
+          : choices
+            ? h(
+                'select',
+                { id, class: 'select', name: key, dataset: { type: 'string' } },
+                choices.map((c) => h('option', { value: c, selected: c === value }, valueText(c))),
+              )
+            : h('input', {
+                id,
+                class: type === 'string' ? 'input' : 'input num',
+                name: key,
+                dir: 'ltr',
+                inputmode: type === 'string' ? 'text' : 'decimal',
+                autocomplete: 'off',
+                value: String(value),
+                dataset: { type },
+                onInput: updateCombos,
+              });
       return h(
         'div',
         { class: 'field' },
@@ -263,7 +391,8 @@ async function submit(event) {
     config: {
       initial_balance: balance,
       risk_percent: risk,
-      exit_mode: data.get('exit_mode'),
+      // A strategy that fixes its exit gets none: the run then records nothing as ignored.
+      ...(exitSelect.disabled ? {} : { exit_mode: exitSelect.value }),
       profit_lock: lockMode,
       ...(lockMode === 'pips' ? { lock_levels: lock.levels, lock_trail: lock.trail } : {}),
     },
@@ -327,26 +456,153 @@ function gateView(run) {
   );
 }
 
-function metricTiles(m) {
-  const tile = (key, value, tone) => {
-    const el = document.createElement('stat-tile');
-    el.setAttribute('label-key', `backtest.${key}`);
-    el.setAttribute('value', value);
-    if (tone) el.setAttribute('tone', tone);
-    return el;
-  };
-  const toneOf = (v) => (v > 0 ? 'positive' : v < 0 ? 'negative' : 'neutral');
+/** The latest earlier finished run of the same strategy and mode, from the history list. */
+function previousRun(run) {
+  return historyRows.find(
+    (r) =>
+      r.id !== run.id &&
+      r.status === 'done' &&
+      r.metrics &&
+      r.strategy === run.strategy &&
+      r.mode === run.mode &&
+      r.created_at < run.created_at,
+  );
+}
+
+// Each KPI: how to show it, how to show a change, and whether higher is better (null: neither).
+const METRICS = [
+  ['m_trades', 'trades', (v) => formatNumber(v, { digits: 0 }), null],
+  [
+    'm_win_rate',
+    'win_rate',
+    (v) => formatPercent(v),
+    true,
+    (d) => formatPercent(d, { sign: true }),
+  ],
+  ['m_profit_factor', 'profit_factor', (v) => formatNumber(v), true],
+  ['m_avg_r', 'avg_r', formatR, true, formatR],
+  ['m_net_profit', 'net_profit', (v) => formatMoney(v, { sign: true }), true],
+  ['m_max_dd', 'max_drawdown_pct', (v) => `${formatNumber(v, { digits: 1 })}%`, false],
+  ['m_sharpe', 'sharpe', (v) => formatNumber(v), true],
+  ['m_streak', 'longest_losing_streak', (v) => formatNumber(v, { digits: 0 }), false],
+];
+
+function metricTiles(m, prev) {
   return h(
     'div',
     { class: 'stat-strip bt-metrics' },
-    tile('m_trades', formatNumber(m.trades, { digits: 0 })),
-    tile('m_win_rate', formatPercent(m.win_rate)),
-    tile('m_profit_factor', isNil(m.profit_factor) ? '—' : formatNumber(m.profit_factor)),
-    tile('m_avg_r', formatR(m.avg_r)),
-    tile('m_net_profit', formatMoney(m.net_profit, { sign: true }), toneOf(m.net_profit)),
-    tile('m_max_dd', `${formatNumber(m.max_drawdown_pct, { digits: 1 })}%`),
-    tile('m_sharpe', isNil(m.sharpe) ? '—' : formatNumber(m.sharpe)),
-    tile('m_streak', formatNumber(m.longest_losing_streak, { digits: 0 })),
+    METRICS.map(([label, key, show, higherBetter, showDelta]) => {
+      const el = document.createElement('stat-tile');
+      el.setAttribute('label-key', `backtest.${label}`);
+      el.setAttribute('value', isNil(m[key]) ? '—' : show(m[key]));
+      const before = prev?.[key];
+      if (!isNil(before) && !isNil(m[key])) {
+        const d = m[key] - before;
+        const zero = Math.abs(d) < 1e-9;
+        const signedDelta =
+          showDelta ??
+          ((x) =>
+            key === 'net_profit'
+              ? formatMoney(x, { sign: true })
+              : formatNumber(x, { sign: true }));
+        el.setAttribute('delta', zero ? t('backtest.no_change') : signedDelta(d));
+        el.setAttribute(
+          'tone',
+          zero || higherBetter === null
+            ? 'neutral'
+            : d > 0 === higherBetter
+              ? 'positive'
+              : 'negative',
+        );
+      }
+      return el;
+    }),
+  );
+}
+
+function sameMetrics(a, b) {
+  return METRICS.every(([, key]) => (a[key] ?? null) === (b[key] ?? null));
+}
+
+/** What differed between two runs' settings, split into what the strategy overrode and the rest. */
+function settingsDiff(run, prev) {
+  const changed = [];
+  const forced = [];
+  const add = (label, isForced = false) => (isForced ? forced : changed).push(label);
+  const fixed = { ...rulesOf(prev).rules, ...rulesOf(run).rules };
+  const differs = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+  const c = run.config ?? {};
+  const p = prev.config ?? {};
+  if (run.start !== prev.start || run.end !== prev.end) add(t('backtest.h_period'));
+  if (differs(c.risk_percent, p.risk_percent)) add(t('backtest.risk'));
+  if (differs(c.initial_balance, p.initial_balance)) add(t('backtest.initial_balance'));
+  if (differs(askedExit(run), askedExit(prev))) add(t('backtest.exit_mode'), 'exit_mode' in fixed);
+  if (lockOf(run) !== lockOf(prev)) add(t('backtest.lock'));
+  const keys = new Set([...Object.keys(run.params ?? {}), ...Object.keys(prev.params ?? {})]);
+  for (const k of keys) if (differs(run.params?.[k], prev.params?.[k])) add(paramLabel(k));
+  if (differs(run.grid, prev.grid)) add(t('backtest.grid'));
+  for (const k of COSTS) {
+    if (differs(run.costs?.[k], prev.costs?.[k])) add(t(`backtest.cost_${k}`));
+  }
+  return { changed, forced };
+}
+
+/** Same numbers as the previous run: say why, so it doesn't look like the page ignored the form. */
+async function sameResultBanner(run, prev, host) {
+  let detail;
+  try {
+    detail = await api.get(`/backtests/${prev.id}`);
+  } catch {
+    return; // the deltas already show "no change"
+  }
+  if (current?.id !== run.id || !host.isConnected) return;
+  const { changed, forced } = settingsDiff(run, detail);
+  const lines = [];
+  if (forced.length) lines.push(t('backtest.same_result_forced', { list: listText(forced) }));
+  if (changed.length) {
+    const key = forced.length ? 'backtest.same_result_diff' : 'backtest.same_result_only_diff';
+    lines.push(t(key, { list: listText(changed) }));
+  }
+  if (!lines.length) lines.push(t('backtest.same_result_same'));
+  host.replaceChildren(
+    h(
+      'div',
+      {
+        class: `banner ${forced.length ? 'banner-warning' : 'banner-info'} bt-note`,
+        role: 'status',
+        dataset: { sameResult: forced.length ? 'forced' : 'same' },
+      },
+      h(
+        'div',
+        { class: 'bt-note-body' },
+        h('strong', {}, t('backtest.same_result_title', { date: formatDateTime(prev.created_at) })),
+        lines.map((line) => h('p', {}, line)),
+      ),
+    ),
+  );
+  host.hidden = false;
+}
+
+/** The line above the KPIs naming the run the changes are measured against. */
+function prevLine(prev) {
+  return h(
+    'p',
+    { class: 'muted text-xs bt-prev' },
+    t('backtest.vs_prev'),
+    ' ',
+    h(
+      'a',
+      {
+        href: `?run=${encodeURIComponent(prev.id)}`,
+        title: t('backtest.open_prev'),
+        onClick: (e) => {
+          e.preventDefault();
+          activeTab = 'summary';
+          showRun(prev.id);
+        },
+      },
+      formatDateTime(prev.created_at),
+    ),
   );
 }
 
@@ -375,14 +631,7 @@ function windowsTable(windows) {
     {
       key: 'params',
       labelKey: 'backtest.w_params',
-      render: (w) =>
-        h(
-          'span',
-          { class: 'num text-xs' },
-          Object.entries(w.params)
-            .map(([k, v]) => `${k}=${v}`)
-            .join(', ') || '—',
-        ),
+      render: (w) => paramsList(Object.entries(w.params)),
     },
     {
       key: 'trades',
@@ -619,16 +868,31 @@ function lockData(run) {
   };
 }
 
+/** "Fixed" next to a value the strategy set, so it doesn't read as the person's choice. */
+function fixedMark() {
+  return h('span', { class: 'bt-fixed' }, icon('shield'), t('backtest.fixed_mark'));
+}
+
 function settingsView(run) {
   const c = run.config ?? {};
   const costs = run.costs ?? {};
   const params = Object.entries(run.params ?? {});
   const grid = Object.entries(run.grid?.values ?? {});
+  const { rules } = rulesOf(run);
+  const tf = strategyOf(run.strategy)?.timeframe;
+  const otherRules = rulesList(
+    Object.fromEntries(Object.entries(rules).filter(([k]) => k !== 'exit_mode')),
+    tf,
+  );
   return figures([
     ['backtest.h_period', h('span', { class: 'num bt-nowrap' }, period(run))],
     opt('backtest.initial_balance', c.initial_balance, moneyText),
     opt('backtest.risk', c.risk_percent, plain),
-    opt('backtest.exit_mode', c.exit_mode, (v) => t(`backtest.exit_${v}`)),
+    opt('backtest.exit_mode', exitOf(run), (v) =>
+      h('span', { class: 'bt-value-row' }, exitName(v), rules.exit_mode ? fixedMark() : null),
+    ),
+    // The exit is on its own row above (marked fixed); the list holds the other rules.
+    otherRules ? ['backtest.fixed_rules', otherRules] : null,
     ['backtest.lock', h('span', { dataset: lockData(run) }, lockOf(run))],
     [
       'backtest.g_costs',
@@ -648,21 +912,54 @@ function settingsView(run) {
     run.grid
       ? ['backtest.wf_months', plain(`${run.grid.train_months} / ${run.grid.test_months}`)]
       : null,
-    [
-      'backtest.params',
-      h('span', { class: 'num text-xs' }, params.map(([k, v]) => `${k}=${v}`).join(', ') || '—'),
-    ],
-    grid.length
-      ? [
-          'backtest.grid',
-          h(
-            'span',
-            { class: 'num text-xs' },
-            grid.map(([k, v]) => `${k}=${[].concat(v).join('|')}`).join(', '),
-          ),
-        ]
-      : null,
+    ['backtest.params', paramsList(params)],
+    grid.length ? ['backtest.grid', paramsList(grid)] : null,
   ]);
+}
+
+/** Choices of the person that the strategy overrode (stored with each run since it records them). */
+function ignoredBanner(run) {
+  const c = run.config ?? {};
+  const ignored = Object.entries(c.ignored_by_strategy ?? {});
+  if (!ignored.length) return null;
+  const show = (k, v) =>
+    k === 'exit_mode'
+      ? exitName(v)
+      : k === 'partial_fraction'
+        ? formatPercent(v, { digits: 0 })
+        : String(v);
+  const name = (k) => (hasKey(`backtest.${k}`) ? t(`backtest.${k}`) : k);
+  return h(
+    'div',
+    { class: 'banner banner-warning bt-note', dataset: { ignored: '' } },
+    h(
+      'div',
+      { class: 'bt-note-body' },
+      h('strong', {}, t('backtest.ignored_title')),
+      h(
+        'ul',
+        { role: 'list' },
+        ignored.map(([k, v]) =>
+          h(
+            'li',
+            {},
+            t('backtest.ignored_item', {
+              name: name(k),
+              chosen: show(k, v),
+              applied: show(k, c[k]),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+function legacyNote(run) {
+  const { rules, legacy } = rulesOf(run);
+  return legacy && Object.keys(rules).length
+    ? h('p', { class: 'muted text-xs' }, t('backtest.legacy_rules'))
+    : null;
 }
 
 function statsView(run) {
@@ -750,13 +1047,24 @@ async function renderResult(run) {
     `${t('backtest.trades')} (${run.trade_count})`;
   tabList.hidden = false;
 
+  const prev = previousRun(run);
+  const same = Boolean(prev && sameMetrics(run.metrics, prev.metrics));
+  const sameBox = h('div', { dataset: { sameBox: '' }, hidden: true });
   const summary = panel(
     'summary',
     run.mode === 'walk_forward'
       ? h('p', { class: 'banner banner-info' }, t('backtest.oos_note'))
       : null,
+    ignoredBanner(run),
+    sameBox,
     gateView(run),
-    metricTiles(run.metrics),
+    h(
+      'div',
+      { class: 'bt-kpis' },
+      // Identical numbers: the banner says so once instead of eight "no change" deltas.
+      prev && !same ? prevLine(prev) : null,
+      metricTiles(run.metrics, same ? null : prev?.metrics),
+    ),
     h(
       'div',
       { class: 'bt-columns' },
@@ -770,10 +1078,12 @@ async function renderResult(run) {
         'section',
         { class: 'bt-sub' },
         h('h3', { class: 'bt-section-title' }, t('backtest.run_settings')),
+        legacyNote(run),
         settingsView(run),
       ),
     ),
   );
+  if (same) sameResultBanner(run, prev, sameBox);
 
   const equity = panel(
     'equity',
@@ -883,12 +1193,16 @@ function applyRun(run) {
   const el = form.elements;
   const c = run.config ?? {};
   if (strategies.some((s) => s.name === run.strategy)) strategySelect.value = run.strategy;
+  // The exit the person picked comes back; one the strategy fixed was never theirs.
+  const asked = askedExit(run);
+  if ([...exitSelect.options].some((o) => o.value === asked && !('forced' in o.dataset))) {
+    freeExit = asked;
+  }
   renderParams();
   setMode(run.mode === 'walk_forward' ? 'walk_forward' : 'single');
   el.start.value = run.start.slice(0, 10);
   el.end.value = run.end.slice(0, 10);
   if (!isNil(c.risk_percent)) el.risk.value = String(c.risk_percent);
-  if (c.exit_mode) el.exit_mode.value = c.exit_mode;
   if (!isNil(c.initial_balance)) el.initial_balance.value = String(c.initial_balance);
   for (const name of COSTS) if (!isNil(run.costs?.[name])) el[name].value = String(run.costs[name]);
   // The stored lock is resolved: pip levels, the strategy's own R levels, or none.
@@ -988,23 +1302,33 @@ function renderHistory() {
       key: 'created_at',
       labelKey: 'backtest.h_date',
       sortable: true,
-      render: (r) => formatDateTime(r.created_at),
+      // "5 minutes ago" finds the latest runs at a glance; the full date is in the tooltip.
+      render: (r) => timeAgo(r.created_at),
     },
     {
       key: 'strategy',
       labelKey: 'backtest.strategy',
       sortable: true,
-      render: (r) => strategyName(r.strategy),
-    },
-    {
-      key: 'mode',
-      labelKey: 'backtest.mode',
-      render: (r) => t(r.mode === 'walk_forward' ? 'backtest.mode_wf' : 'backtest.mode_single'),
+      // The mode rides under the name: one column fewer keeps the table inside the card.
+      render: (r) =>
+        h(
+          'span',
+          { class: 'bt-cell-stack' },
+          h('span', {}, strategyName(r.strategy)),
+          h('span', { class: 'muted text-xs' }, modeName(r)),
+        ),
     },
     {
       key: 'period',
       labelKey: 'backtest.h_period',
-      render: (r) => h('span', { class: 'num' }, period(r)),
+      // Start over end: the widest column would otherwise push the figures out of the card.
+      render: (r) =>
+        h(
+          'span',
+          { class: 'bt-cell-stack num' },
+          h('span', {}, r.start.slice(0, 10)),
+          h('span', { class: 'muted' }, `→ ${r.end.slice(0, 10)}`),
+        ),
     },
     {
       key: 'trades',
@@ -1049,6 +1373,7 @@ async function compare() {
 
   const rows = [
     ['backtest.h_period', (r) => period(r)],
+    ['backtest.exit_mode', (r) => exitName(exitOf(r))],
     ['backtest.lock', lockOf],
     ['backtest.m_trades', (r) => formatNumber(r.metrics.trades, { digits: 0 })],
     ['backtest.m_win_rate', (r) => formatPercent(r.metrics.win_rate)],
@@ -1142,6 +1467,9 @@ async function init() {
   renderParams();
 
   strategySelect.addEventListener('change', renderParams);
+  exitSelect.addEventListener('change', () => {
+    if (!exitSelect.disabled) freeExit = exitSelect.value;
+  });
   document.querySelector('[data-mode]').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-value]');
     if (b) setMode(b.dataset.value);
@@ -1160,6 +1488,7 @@ async function init() {
       opt.textContent = `${strategyName(opt.value)} (${strategies.find((s) => s.name === opt.value)?.timeframe})`;
     updateCombos();
     updateLock();
+    updateRules(strategyOf(strategySelect.value));
     updateCostsSummary();
     setConfigOpen(toggle.getAttribute('aria-expanded') === 'true');
     renderHistory();

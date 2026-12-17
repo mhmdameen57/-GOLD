@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.backtest.costs import CostModel
 from app.backtest.engine import EngineConfig
 from app.backtest.metrics import eligibility
-from app.backtest.runner import lock_config
+from app.backtest.runner import fixed_rules, lock_config
 from app.backtest.walk_forward import MAX_GRID, expand_grid
 from app.config import get_settings
 from app.core.errors import AppError
@@ -71,6 +71,9 @@ class StrategyInfo(BaseModel):
     defaults: dict[str, Any]
     # The strategy's own profit lock in R (ProfitLock.to_dict), or None when it has none.
     profit_lock: dict[str, Any] | None
+    # Engine settings the strategy fixes (exit mode, time stop, daily guards…): a run's own
+    # value for them is ignored, so the backtest page locks those fields.
+    fixed_rules: dict[str, Any]
 
 
 def _own_lock(cls: type[Strategy]) -> dict[str, Any] | None:
@@ -88,6 +91,7 @@ async def list_strategies() -> list[StrategyInfo]:
             params_schema=cls.Params.model_json_schema(),
             defaults=cls.Params().model_dump(),
             profit_lock=_own_lock(cls),
+            fixed_rules=fixed_rules(cls),
         )
         for name, cls in sorted(REGISTRY.items())
     ]
@@ -218,11 +222,27 @@ async def create_backtest(
 ) -> dict[str, Any]:
     costs = {**CostModel().to_dict(), **body.costs.model_dump()}
     c = body.config
-    lock = resolve(c.profit_lock, c.lock_levels, c.lock_trail, REGISTRY[body.strategy])
-    config = {
+    cls = REGISTRY[body.strategy]
+    lock = resolve(c.profit_lock, c.lock_levels, c.lock_trail, cls)
+    requested = {
         **EngineConfig().to_dict(),
         **c.model_dump(exclude={"profit_lock", "lock_levels", "lock_trail"}),
         **lock_config(lock),
+    }
+    # The run stores what it executes: the strategy's own rules win over the request (the runner
+    # applies them too). What was asked and not applied is kept, so the page can say so.
+    rules = fixed_rules(cls)
+    engine_rules = {k: v for k, v in rules.items() if k in requested}
+    config = {
+        **requested,
+        **engine_rules,
+        "fixed_by_strategy": rules,
+        # Only values the request set itself (not defaults it never chose).
+        "ignored_by_strategy": {
+            k: requested[k]
+            for k, v in engine_rules.items()
+            if k in c.model_fields_set and requested[k] != v
+        },
     }
     run = BacktestRun(
         strategy=body.strategy,

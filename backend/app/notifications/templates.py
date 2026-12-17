@@ -23,6 +23,7 @@ STRATEGY = {
     "sr_bounce": "ارتداد الدعم/المقاومة",
     "rsi_divergence": "دايفرجنس RSI",
     "tsmom": "الزخم الزمني متعدد الآفاق (1/3/12 شهراً)",
+    "asia_drift": "انجراف جلسة آسيا (شراء حتى افتتاح لندن)",
 }
 REASON = {
     "manual": "صفقة من تحليل Claude",
@@ -39,6 +40,8 @@ REASON = {
     "channel_breakout": "إغلاق خارج قناة {days} يوماً ({side})",
     "tsmom_signal": "درجة الزخم {score} على {days} يوماً",
     "momentum_regime": "زخم {months} شهراً في الاتجاه نفسه",
+    "asia_drift": "شراء لجلسة آسيا وإغلاق عند افتتاح لندن",
+    "long_trend": "إغلاق اليوم السابق فوق متوسط {days} يوماً",
     "liquidity_sweep": "كنس {side} النطاق الآسيوي ثم إغلاق داخله",
     "news_momentum": "زخم بعد صدور {event}",
     "m1_sweep": "كنس {side} سابق على M1 ثم رفضه",

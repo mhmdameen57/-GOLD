@@ -51,6 +51,10 @@ DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
     # Below the 0.9 written in advance (decision M0-D4): disabled.
     # docs/reports/ai-scalper-s1-2026-12-16.md
     "ai_scalper": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
+    # Asian-hours drift, 2 pre-registered variants on 2008-2026: PF 0.859 / 0.875, 5/18 and
+    # 8/19 years positive, 0 profitable neighbours. Buying beats a coin (p 0.0): the drift is there,
+    # but smaller than the cost of a trade. docs/reports/asia-drift-2026-12-16.md
+    "asia_drift": {"enabled": False, "disabled_reason": "FAILED_ROBUSTNESS"},
 }
 
 

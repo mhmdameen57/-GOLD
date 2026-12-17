@@ -73,7 +73,8 @@
       ],
       "unit": "R",
       "trail": true
-    }
+    },
+    "fixed_rules": {}
   },
   {
     "name": "trend_pullback",
@@ -142,6 +143,120 @@
       "min_sl_atr": 0.5,
       "max_sl_atr": 3.0
     },
-    "profit_lock": null
+    "profit_lock": null,
+    "fixed_rules": {}
+  },
+  {
+    "name": "ai_scalper",
+    "timeframe": "M5",
+    "higher_timeframes": ["H1", "H4"],
+    "params_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "rr1": {
+          "default": 1.0,
+          "title": "Rr1",
+          "type": "number"
+        },
+        "rr2": {
+          "default": 2.5,
+          "title": "Rr2",
+          "type": "number"
+        },
+        "swing_atr": {
+          "default": 1.5,
+          "title": "Swing Atr",
+          "type": "number"
+        },
+        "zone_atr": {
+          "default": 0.3,
+          "title": "Zone Atr",
+          "type": "number"
+        },
+        "min_touches": {
+          "default": 2,
+          "title": "Min Touches",
+          "type": "integer"
+        },
+        "pierce_atr": {
+          "default": 0.3,
+          "title": "Pierce Atr",
+          "type": "number"
+        },
+        "swing_lookback": {
+          "default": 12,
+          "title": "Swing Lookback",
+          "type": "integer"
+        },
+        "sl_buffer_atr": {
+          "default": 0.15,
+          "title": "Sl Buffer Atr",
+          "type": "number"
+        },
+        "killzones": {
+          "default": true,
+          "title": "Killzones",
+          "type": "boolean"
+        },
+        "session_hours": {
+          "default": "7,8,9,12,13,14,15",
+          "title": "Session Hours",
+          "type": "string"
+        },
+        "session_clock": {
+          "default": "new_york",
+          "enum": ["new_york", "utc"],
+          "title": "Session Clock",
+          "type": "string"
+        },
+        "assumed_spread": {
+          "default": 0.35,
+          "title": "Assumed Spread",
+          "type": "number"
+        },
+        "max_cost_r": {
+          "default": 0.15,
+          "title": "Max Cost R",
+          "type": "number"
+        },
+        "min_stop_atr": {
+          "default": 1.0,
+          "title": "Min Stop Atr",
+          "type": "number"
+        },
+        "max_stop_atr": {
+          "default": 3.0,
+          "title": "Max Stop Atr",
+          "type": "number"
+        }
+      },
+      "title": "Params",
+      "type": "object"
+    },
+    "defaults": {
+      "rr1": 1.0,
+      "rr2": 2.5,
+      "swing_atr": 1.5,
+      "zone_atr": 0.3,
+      "min_touches": 2,
+      "pierce_atr": 0.3,
+      "swing_lookback": 12,
+      "sl_buffer_atr": 0.15,
+      "killzones": true,
+      "session_hours": "7,8,9,12,13,14,15",
+      "session_clock": "new_york",
+      "assumed_spread": 0.35,
+      "max_cost_r": 0.15,
+      "min_stop_atr": 1.0,
+      "max_stop_atr": 3.0
+    },
+    "profit_lock": null,
+    "fixed_rules": {
+      "exit_mode": "partial",
+      "partial_fraction": 0.5,
+      "time_stop_bars": 36,
+      "max_consecutive_losses": 2,
+      "trail_after_tp1": true
+    }
   }
 ]

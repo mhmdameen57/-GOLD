@@ -519,6 +519,7 @@ const DISABLED = {
   trend_pullback: 'NO_EDGE_P2',
   sr_bounce: 'NO_EDGE_P3',
   rsi_divergence: 'NO_EDGE_P3',
+  ai_scalper: 'FAILED_ROBUSTNESS',
 };
 
 export async function currentSettings(fixture) {

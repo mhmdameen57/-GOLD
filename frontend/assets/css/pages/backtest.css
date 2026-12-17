@@ -117,6 +117,109 @@
   font-size: var(--fs-xs);
 }
 
+/* Rules the strategy fixes: read before the fields they override. */
+.bt-rules {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-inline-start: 3px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.bt-rules-title,
+.bt-fixed-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bt-rules-title {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.bt-rules-title .icon,
+.bt-fixed-hint .icon,
+.bt-fixed .icon {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--color-primary);
+}
+
+.bt-rules-list {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-4);
+  font-size: var(--fs-sm);
+  list-style: disc;
+}
+
+.bt-fixed-hint {
+  margin-block-start: calc(var(--space-2) * -1);
+  color: var(--color-text-muted);
+}
+
+.bt-form select:disabled {
+  cursor: not-allowed;
+}
+
+/* "Fixed" beside a value the strategy set. */
+.bt-value-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bt-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+/* Parameters as label/value pairs instead of raw "key=value". */
+.bt-param-list {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+}
+
+.bt-param-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.bt-kv .bt-rules-list {
+  padding-inline-start: var(--space-4);
+  font-size: var(--fs-xs);
+}
+
+/* A list value (rules, parameters) takes the full width under its label, not a squeezed column. */
+.bt-kv > dt:has(+ dd > ul) {
+  grid-column: 1 / -1;
+  padding-block-end: var(--space-1);
+  border-block-end: 0;
+}
+
+.bt-kv > dd:has(> ul) {
+  grid-column: 1 / -1;
+  padding-block-start: 0;
+  padding-inline-start: 0;
+  font-weight: var(--fw-regular);
+  text-align: start;
+}
+
 /* The run button stays in reach while the panel scrolls. */
 .bt-submit-bar {
   position: sticky;
@@ -157,6 +260,46 @@
   --cols: 4;
   --cols-md: 2;
   --cols-sm: 2;
+}
+
+.bt-kpis {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.bt-prev a {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Multi-line banners: the status dot stays beside the first line. */
+.bt-note {
+  align-items: flex-start;
+  margin-block-end: 0;
+  padding-block: var(--space-3);
+}
+
+.bt-note::before {
+  margin-block-start: 0.45em;
+}
+
+.bt-note-body,
+.bt-note-body ul {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.bt-note-body p,
+.bt-note-body li {
+  font-weight: var(--fw-regular);
+}
+
+.bt-cell-stack {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 8em;
+  white-space: normal;
 }
 
 .bt-gate {

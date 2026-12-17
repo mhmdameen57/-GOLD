@@ -1,4 +1,5 @@
 from app.strategies.ai_scalper import AIScalper
+from app.strategies.asia_drift import AsiaDrift
 from app.strategies.base import REGISTRY, Strategy, get_strategy
 from app.strategies.daily_trend import DailyTrend
 from app.strategies.ict_sweep_ifvg import ICTSweepIFVG
@@ -18,6 +19,7 @@ __all__ = [
     "REGISTRY",
     "TSMOM",
     "AIScalper",
+    "AsiaDrift",
     "DailyTrend",
     "ICTSweepIFVG",
     "LondonBreakout",

@@ -8,7 +8,7 @@ async function open(page) {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(PAGE);
-  await expect(page.locator('#bt-strategy option')).toHaveCount(2);
+  await expect(page.locator('#bt-strategy option')).toHaveCount(3);
   return errors;
 }
 
@@ -35,6 +35,56 @@ test('form is generated from the strategy schema', async ({ page }) => {
   await expect(page.locator('#bt-param-window_start')).toHaveValue('7');
   await expect(page.locator('#bt-param-rsi_low')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a strategy that fixes its exit: rules shown, exit locked, run settings say so', async ({
+  page,
+}) => {
+  const errors = await open(page);
+  const rules = page.locator('[data-rules]');
+  await expect(rules).toBeHidden(); // london_breakout fixes nothing
+  await expect(page.locator('#bt-exit')).toBeEnabled();
+  await page.locator('#bt-exit').selectOption('tp2');
+
+  await page.locator('#bt-strategy').selectOption('ai_scalper');
+  await expect(rules).toBeVisible();
+  await expect(rules.locator('li')).toHaveCount(5);
+  await expect(rules).toContainText('36 شمعة');
+  await expect(page.locator('#bt-exit')).toBeDisabled();
+  await expect(page.locator('#bt-exit')).toHaveValue('partial');
+  await expect(page.locator('[data-exit-hint]')).toBeVisible();
+  await expect(page.locator('#bt-param-session_clock')).toHaveValue('new_york'); // a choice list
+
+  await runOnce(page);
+  const settings = page.locator('[data-panel="summary"] .bt-kv').last();
+  await expect(settings.locator('.bt-fixed')).toHaveText('ثابت');
+  await expect(settings).toContainText('الهدف 1 (R)'); // translated parameter names
+  await expect(page.locator('[data-ignored]')).toHaveCount(0); // nothing asked, nothing ignored
+
+  // The same settings again: one banner instead of eight "no change" deltas.
+  await page.locator('[data-submit]').click();
+  await expect(page.locator('[data-same-result]')).toContainText('الإعدادات نفسها', {
+    timeout: 10_000,
+  });
+  await expect(page.locator('[data-panel="summary"] stat-tile[delta]')).toHaveCount(0);
+
+  // A strategy without fixed rules gets the person's exit back.
+  await openSetup(page);
+  await page.locator('#bt-strategy').selectOption('london_breakout');
+  await expect(page.locator('#bt-exit')).toBeEnabled();
+  await expect(page.locator('#bt-exit')).toHaveValue('tp2');
+  expect(errors).toEqual([]);
+});
+
+test('a second run shows the change from the previous run of the same strategy', async ({
+  page,
+}) => {
+  await open(page);
+  await runOnce(page);
+  await page.locator('#bt-risk').fill('0.5');
+  await runOnce(page);
+  await expect(page.locator('[data-panel="summary"] .bt-prev')).toBeVisible();
+  await expect(page.locator('[data-panel="summary"] stat-tile[delta]')).toHaveCount(8);
 });
 
 test('single run: queued → done, gate, metrics, equity, trades, history, deep link', async ({
@@ -68,7 +118,7 @@ test('single run: queued → done, gate, metrics, equity, trades, history, deep 
 test('walk-forward: combination count and the 50-combination guard', async ({ page }) => {
   await open(page);
   await page.locator('#bt-strategy').selectOption('trend_pullback');
-  await page.getByRole('button', { name: 'Walk-forward' }).click();
+  await page.getByRole('button', { name: 'متدرّج' }).click();
   await expect(page.locator('#bt-train')).toBeVisible();
   await page.locator('#bt-param-rsi_low').fill('35, 40, 45');
   await page.locator('#bt-param-rr1').fill('1.5, 2');

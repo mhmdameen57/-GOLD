@@ -76,6 +76,39 @@ async def test_strategies_endpoint(api) -> None:  # type: ignore[no-untyped-def]
     }
 
 
+async def test_strategies_endpoint_lists_the_rules_a_strategy_fixes(api) -> None:  # type: ignore[no-untyped-def]
+    by_name = {s["name"]: s for s in (await api.get("/api/v1/strategies")).json()}
+    assert by_name["ai_scalper"]["fixed_rules"] == {
+        "exit_mode": "partial",
+        "partial_fraction": 0.5,
+        "time_stop_bars": 36,
+        "max_consecutive_losses": 2,
+        "trail_after_tp1": True,
+    }
+    # The profit lock is a run setting, not a fixed rule.
+    assert by_name["london_breakout"]["fixed_rules"] == {}
+
+
+async def test_a_run_stores_the_settings_it_executes(api) -> None:  # type: ignore[no-untyped-def]
+    """The settings page lets you pick tp2, but ai_scalper always exits partially: the stored
+    config says what ran, and what was asked and ignored."""
+    body = {
+        "strategy": "ai_scalper",
+        "start": "2023-05-01T00:00:00Z",
+        "end": "2024-02-01T00:00:00Z",
+        "config": {"exit_mode": "tp2", "risk_percent": 0.5},
+    }
+    res = await api.post("/api/v1/backtests", json=body)
+    assert res.status_code == 202, res.text
+    config = (await api.get(f"/api/v1/backtests/{res.json()['id']}")).json()["config"]
+    assert config["exit_mode"] == "partial"
+    assert config["time_stop_bars"] == 36 and config["max_consecutive_losses"] == 2
+    assert config["risk_percent"] == 0.5
+    assert config["fixed_by_strategy"]["exit_mode"] == "partial"
+    # Only what the request chose is reported as ignored (not the time stop it never set).
+    assert config["ignored_by_strategy"] == {"exit_mode": "tp2"}
+
+
 @pytest.mark.parametrize(
     ("lock", "expected"),
     [

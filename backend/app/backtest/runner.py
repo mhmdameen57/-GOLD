@@ -46,6 +46,21 @@ def warmup_margin(cls: type[Strategy]) -> timedelta:
     return max(WARMUP_MARGIN, need)
 
 
+def fixed_rules(cls: type[Strategy]) -> dict[str, Any]:
+    """The engine settings the strategy fixes itself (its engine_overrides, without the profit
+    lock a run may change), JSON-ready. A run's own value for any of them is ignored: the
+    backtest measures the strategy as it trades live (`execute`). `trail_after_tp1` is added
+    when set: after TP1 the rest trails instead of aiming at TP2."""
+    rules = {
+        k: list(v) if isinstance(v, tuple) else v
+        for k, v in cls.engine_overrides.items()
+        if k not in TUNABLE_OVERRIDES
+    }
+    if cls.trail_after_tp1:
+        rules["trail_after_tp1"] = True
+    return rules
+
+
 def lock_config(lock: ProfitLock | None) -> dict[str, Any]:
     """EngineConfig fields for a profit lock (None = no lock)."""
     if lock is None:

@@ -40,8 +40,29 @@ export function eligibility(m) {
   return { passed: Object.values(checks).every((c) => c.ok), checks };
 }
 
-function simulate(run, number) {
-  const random = rng(number * 7919 + run.strategy.length);
+/** A backtest is deterministic: the same effective settings give the same result. */
+function settingsSeed(run) {
+  const config = { ...run.config };
+  delete config.fixed_by_strategy;
+  delete config.ignored_by_strategy;
+  const key = JSON.stringify([
+    run.strategy,
+    run.mode,
+    run.start,
+    run.end,
+    run.params,
+    run.costs,
+    config,
+  ]);
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function simulate(run) {
+  const seed = settingsSeed(run);
+  const number = seed % 1000;
+  const random = rng(seed);
   const start = Date.parse(run.start) / 1000;
   const end = Date.parse(run.end) / 1000;
   const n = 30 + Math.floor(random() * 60);
@@ -148,7 +169,7 @@ function simulate(run, number) {
 function view(run) {
   const age = Date.now() - run.createdMs;
   const status = age < 800 ? 'queued' : age < 2200 ? 'running' : 'done';
-  if (status === 'done' && !run.result) run.result = simulate(run, run.number);
+  if (status === 'done' && !run.result) run.result = simulate(run);
   const r = status === 'done' ? run.result : null;
   return {
     id: run.id,
@@ -214,6 +235,28 @@ export function createRun(body, strategies) {
   if (body.mode === 'walk_forward' && combos > 50)
     return invalid(`${combos} parameter combinations > 50 (overfitting guard)`);
 
+  // Same as the API: the strategy's own rules replace the form's choices; both are stored.
+  const requested = {
+    initial_balance: balance,
+    risk_percent: risk,
+    exit_mode: body.config?.exit_mode ?? 'partial',
+    partial_fraction: body.config?.partial_fraction ?? 0.5,
+    max_hold_bars: null,
+    time_stop_bars: null,
+    max_trades_per_day: null,
+    max_consecutive_losses: null,
+    signal_exit: false,
+    trail_after_tp1: false,
+    ...lockConfig(body.config ?? {}, strat),
+  };
+  const rules = strat.fixed_rules ?? {};
+  const sent = body.config ?? {};
+  const ignored = Object.fromEntries(
+    Object.entries(rules)
+      .filter(([k, v]) => sent[k] !== undefined && sent[k] !== v)
+      .map(([k]) => [k, sent[k]]),
+  );
+
   seq += 1;
   const run = {
     id: `mock-${seq}-${Date.now().toString(36)}`,
@@ -234,12 +277,10 @@ export function createRun(body, strategies) {
         : null,
     costs,
     config: {
-      initial_balance: balance,
-      risk_percent: risk,
-      exit_mode: body.config?.exit_mode ?? 'partial',
-      partial_fraction: 0.5,
-      max_hold_bars: null,
-      ...lockConfig(body.config ?? {}, strat),
+      ...requested,
+      ...rules,
+      fixed_by_strategy: rules,
+      ignored_by_strategy: ignored,
     },
   };
   runs.set(run.id, run);
