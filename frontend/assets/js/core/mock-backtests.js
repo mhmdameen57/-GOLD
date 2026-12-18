@@ -43,8 +43,8 @@ export function eligibility(m) {
 /** A backtest is deterministic: the same effective settings give the same result. */
 function settingsSeed(run) {
   const config = { ...run.config };
-  delete config.fixed_by_strategy;
-  delete config.ignored_by_strategy;
+  delete config.strategy_rules;
+  delete config.changed_from_strategy;
   const key = JSON.stringify([
     run.strategy,
     run.mode,
@@ -235,26 +235,36 @@ export function createRun(body, strategies) {
   if (body.mode === 'walk_forward' && combos > 50)
     return invalid(`${combos} parameter combinations > 50 (overfitting guard)`);
 
-  // Same as the API: the strategy's own rules replace the form's choices; both are stored.
-  const requested = {
-    initial_balance: balance,
-    risk_percent: risk,
-    exit_mode: body.config?.exit_mode ?? 'partial',
-    partial_fraction: body.config?.partial_fraction ?? 0.5,
+  // Same as the API: the strategy's live rules are the defaults, whatever is sent is run as sent,
+  // and the live value of each rule the run changed is stored.
+  const rules = strat.strategy_rules ?? {};
+  const sent = Object.fromEntries(
+    Object.entries(body.config ?? {}).filter(([, v]) => v !== undefined),
+  );
+  if (sent.exit_mode === 'trail' && rules.exit_mode !== 'trail')
+    return invalid(`${body.strategy} has no trailing-stop data (exit_mode trail)`);
+  if (sent.signal_exit && !rules.signal_exit) return invalid(`${body.strategy} has no exit signal`);
+  const engine = {
+    exit_mode: 'partial',
+    partial_fraction: 0.5,
     max_hold_bars: null,
     time_stop_bars: null,
     max_trades_per_day: null,
     max_consecutive_losses: null,
     signal_exit: false,
-    trail_after_tp1: false,
+    trail_after_tp1: null,
+  };
+  const pick = (keys) => Object.fromEntries(keys.filter((k) => k in sent).map((k) => [k, sent[k]]));
+  const config = {
+    ...engine,
+    ...rules,
+    ...pick(Object.keys(engine)),
+    initial_balance: balance,
+    risk_percent: risk,
     ...lockConfig(body.config ?? {}, strat),
   };
-  const rules = strat.fixed_rules ?? {};
-  const sent = body.config ?? {};
-  const ignored = Object.fromEntries(
-    Object.entries(rules)
-      .filter(([k, v]) => sent[k] !== undefined && sent[k] !== v)
-      .map(([k]) => [k, sent[k]]),
+  const changed = Object.fromEntries(
+    Object.entries(rules).filter(([k, v]) => k in sent && config[k] !== v),
   );
 
   seq += 1;
@@ -276,12 +286,7 @@ export function createRun(body, strategies) {
           }
         : null,
     costs,
-    config: {
-      ...requested,
-      ...rules,
-      fixed_by_strategy: rules,
-      ignored_by_strategy: ignored,
-    },
+    config: { ...config, strategy_rules: rules, changed_from_strategy: changed },
   };
   runs.set(run.id, run);
   const { status, ...rest } = view(run);

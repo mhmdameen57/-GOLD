@@ -465,6 +465,32 @@
   block-size: 12px;
 }
 
+/* Live trading rules: a field changed from what the strategy was tested with carries a marker;
+   the warning under the group names them and the tested values. */
+.rule-check {
+  align-self: end;
+  min-block-size: var(--touch-target);
+  font-size: var(--fs-xs);
+}
+
+.rules-group [data-rule][data-changed] > label:first-child::after,
+.rules-group label.rule-check[data-changed]::after {
+  content: ' •';
+  color: var(--color-primary);
+  font-weight: var(--fw-bold);
+}
+
+.rules-group [data-rule][data-changed] .input,
+.rules-group [data-rule][data-changed] .select {
+  border-color: var(--color-primary);
+}
+
+.rules-note-body {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
 .strategy-params-box summary {
   min-block-size: var(--touch-target);
   align-content: center;

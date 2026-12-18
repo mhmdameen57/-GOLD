@@ -4,7 +4,7 @@
 // returns — with polling while queued/running, history to reopen or reuse runs, and comparison.
 import { api } from '../core/api.js';
 import { boot } from '../core/boot.js';
-import { h, icon } from '../core/dom.js';
+import { h } from '../core/dom.js';
 import {
   formatDateTime,
   formatMoney,
@@ -79,7 +79,7 @@ function lockOf(run) {
   return describeLock({ levels: c.lock_levels, unit: c.lock_unit, trail: c.lock_trail });
 }
 
-// --- Rules a strategy fixes (engine_overrides): the form cannot change them ----------------
+// --- Exit and daily rules: the strategy's live values are the defaults, all editable ---------
 
 const TF_MINUTES = { M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4: 240, D1: 1440 };
 const strategyOf = (name) => strategies.find((s) => s.name === name);
@@ -88,6 +88,22 @@ const paramLabel = (key) => (hasKey(`param.${key}`) ? t(`param.${key}`) : key);
 const listText = (items) =>
   new Intl.ListFormat(document.documentElement.lang || 'ar').format(items);
 
+// What a strategy without its own rule runs with (EngineConfig defaults).
+const RULE_DEFAULTS = {
+  exit_mode: 'partial',
+  partial_fraction: 0.5,
+  trail_after_tp1: false,
+  time_stop_bars: null,
+  max_trades_per_day: null,
+  max_consecutive_losses: null,
+  signal_exit: false,
+};
+const RULES = Object.keys(RULE_DEFAULTS);
+
+/** The settings the strategy trades with live. */
+const liveRules = (s) => ({ ...RULE_DEFAULTS, ...(s?.strategy_rules ?? {}) });
+const ruleLabel = (key) => t(`backtest.${key}`);
+
 function duration(minutes) {
   if (minutes < 60) return t('backtest.minutes', { n: formatNumber(minutes, { digits: 0 }) });
   if (minutes < 2 * 1440)
@@ -95,61 +111,45 @@ function duration(minutes) {
   return t('backtest.days', { n: formatNumber(minutes / 1440, { digits: 1 }) });
 }
 
-/** One rule in words; null for a rule that is off. */
-function ruleText(key, value, timeframe) {
-  switch (key) {
-    case 'exit_mode':
-      return t('backtest.rule_exit', { value: exitName(value) });
-    case 'partial_fraction':
-      return t('backtest.rule_partial', { pct: formatPercent(value, { digits: 0 }) });
-    case 'time_stop_bars':
-    case 'max_hold_bars': {
-      const tf = TF_MINUTES[timeframe];
-      return t('backtest.rule_time_stop', { bars: value, time: tf ? duration(value * tf) : '—' });
-    }
-    case 'max_trades_per_day':
-      return t('backtest.rule_max_trades', { n: value });
-    case 'max_consecutive_losses':
-      return t('backtest.rule_max_losses', { n: value });
-    case 'signal_exit':
-      return value ? t('backtest.rule_signal_exit') : null;
-    case 'trail_after_tp1':
-      return value ? t('backtest.rule_trail') : null;
-    default:
-      return `${key}: ${[].concat(value).join(', ')}`; // a rule newer than this page
+/** A rule's value in words ("No limit" for an empty number). */
+function ruleValue(key, v, timeframe) {
+  if (key === 'exit_mode') return exitName(v);
+  if (key === 'partial_fraction') return formatPercent(v, { digits: 0 });
+  if (typeof v === 'boolean') return t(v ? 'common.yes' : 'common.no');
+  if (isNil(v)) return t('backtest.no_limit');
+  if (key === 'time_stop_bars' && TF_MINUTES[timeframe]) {
+    return t('backtest.bars_value', { n: v, time: duration(v * TF_MINUTES[timeframe]) });
   }
+  return String(v);
 }
 
-function rulesList(rules, timeframe) {
-  const items = Object.entries(rules ?? {})
-    .map(([k, v]) => ruleText(k, v, timeframe))
-    .filter(Boolean);
-  return items.length
-    ? h(
-        'ul',
-        { class: 'bt-rules-list', role: 'list' },
-        items.map((x) => h('li', {}, x)),
-      )
-    : null;
-}
-
-/** The rules a run ran under; runs saved before they were stored fall back to today's. */
+/**
+ * The rules a run ran under. Runs of this version store them (`strategy_rules` = live values,
+ * `changed_from_strategy` = what the run changed); runs from the version that fixed them
+ * (`fixed_by_strategy`) and older ones had the strategy's rules forced over the request.
+ */
 function rulesOf(run) {
   const c = run.config ?? {};
-  if (c.fixed_by_strategy) return { rules: c.fixed_by_strategy, legacy: false };
-  return { rules: strategyOf(run.strategy)?.fixed_rules ?? {}, legacy: true };
+  if (c.strategy_rules) return { rules: c.strategy_rules, forced: false, legacy: false };
+  if (c.fixed_by_strategy) return { rules: c.fixed_by_strategy, forced: true, legacy: false };
+  return { rules: strategyOf(run.strategy)?.strategy_rules ?? {}, forced: true, legacy: true };
 }
 
-/** The exit the run used (for an old run of a strategy that fixes it, the strategy's). */
-function exitOf(run) {
-  const { rules } = rulesOf(run);
-  return rules.exit_mode ?? run.config?.exit_mode;
-}
-
-/** The exit the person asked for, applied or not. */
-function askedExit(run) {
+/** The exit and daily settings the run executed. */
+function effectiveRules(run) {
   const c = run.config ?? {};
-  return c.ignored_by_strategy?.exit_mode ?? c.exit_mode;
+  const { rules, legacy } = rulesOf(run);
+  const stored = Object.fromEntries(RULES.filter((k) => k in c).map((k) => [k, c[k]]));
+  // A run stored before the rules were recorded kept the request; the strategy's rules ran.
+  return { ...RULE_DEFAULTS, ...stored, ...(legacy ? rules : {}) };
+}
+
+const exitOf = (run) => effectiveRules(run).exit_mode;
+
+/** What the person asked for (an older run may not have applied it). */
+function asked(run, key) {
+  const c = run.config ?? {};
+  return c.ignored_by_strategy?.[key] ?? c[key] ?? RULE_DEFAULTS[key];
 }
 
 function valueText(v) {
@@ -204,33 +204,101 @@ function updateLock() {
 }
 
 const exitSelect = form.elements.exit_mode;
-let freeExit = exitSelect.value; // the person's own choice, kept while a strategy fixes the exit
 
-/** Shows the strategy's fixed rules and locks the exit field when the strategy sets it. */
-function updateRules(s) {
-  const rules = s?.fixed_rules ?? {};
-  const list = rulesList(rules, s?.timeframe);
-  const box = $('[data-rules]');
-  box.hidden = !list;
-  $('[data-rules-list]').replaceChildren(...(list ? list.children : []));
-  if (list) strategySelect.setAttribute('aria-describedby', 'bt-rules');
-  else strategySelect.removeAttribute('aria-describedby');
-
-  const forced = rules.exit_mode;
-  exitSelect.querySelector('[data-forced]')?.remove();
-  if (forced && ![...exitSelect.options].some((o) => o.value === forced)) {
-    exitSelect.append(h('option', { value: forced, dataset: { forced: '' } }, exitName(forced)));
+/** Fills the exit and daily fields; the trailing exit and the exit signal only for strategies
+ *  that compute the data they need. */
+function setRuleFields(values, s) {
+  const el = form.elements;
+  const live = liveRules(s);
+  exitSelect.querySelector('[data-trail]')?.remove();
+  if (live.exit_mode === 'trail') {
+    exitSelect.append(h('option', { value: 'trail', dataset: { trail: '' } }, exitName('trail')));
   }
-  exitSelect.value = forced ?? freeExit;
-  exitSelect.disabled = Boolean(forced);
-  $('[data-exit-hint]').hidden = !forced;
+  exitSelect.value = values.exit_mode;
+  el.partial_pct.value = String(Math.round(values.partial_fraction * 100));
+  el.trail_after_tp1.checked = Boolean(values.trail_after_tp1);
+  for (const k of ['time_stop_bars', 'max_trades_per_day', 'max_consecutive_losses']) {
+    el[k].value = isNil(values[k]) ? '' : String(values[k]);
+  }
+  $('[data-signal-exit]').hidden = !live.signal_exit;
+  el.signal_exit.checked = Boolean(values.signal_exit) && live.signal_exit;
+  updateRuleState();
+}
+
+/** The exit and daily fields as the API takes them; throws with a message for a bad number. */
+function readRuleFields() {
+  const el = form.elements;
+  const int = (name, max) => {
+    const raw = el[name].value.trim();
+    if (raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > max) {
+      throw new Error(t('backtest.invalid_rule', { name: ruleLabel(name), max }));
+    }
+    return n;
+  };
+  const pct = Number(el.partial_pct.value);
+  if (!(pct >= 10 && pct <= 90)) {
+    throw new Error(t('backtest.invalid_rule_pct', { name: ruleLabel('partial_fraction') }));
+  }
+  return {
+    exit_mode: exitSelect.value,
+    partial_fraction: pct / 100,
+    trail_after_tp1: el.trail_after_tp1.checked,
+    time_stop_bars: int('time_stop_bars', 10000),
+    max_trades_per_day: int('max_trades_per_day', 100),
+    max_consecutive_losses: int('max_consecutive_losses', 100),
+    signal_exit: el.signal_exit.checked,
+  };
+}
+
+/** Rules whose form value differs from the strategy's live one ([] when a number is invalid). */
+function changedRules() {
+  let values;
+  try {
+    values = readRuleFields();
+  } catch {
+    return [];
+  }
+  const live = liveRules(strategyOf(strategySelect.value));
+  // Partial-exit details only matter with the partial exit.
+  const relevant = RULES.filter(
+    (k) =>
+      !['partial_fraction', 'trail_after_tp1'].includes(k) ||
+      (values.exit_mode === 'partial' && live.exit_mode === 'partial'),
+  );
+  return relevant.filter((k) => values[k] !== live[k]);
+}
+
+/** Shows the partial-exit fields only for that exit, marks fields that differ from live trading
+ *  and says the result then won't measure the strategy as it trades. */
+function updateRuleState() {
+  const s = strategyOf(strategySelect.value);
+  $('[data-partial-only]').hidden = exitSelect.value !== 'partial';
+  const tf = TF_MINUTES[s?.timeframe];
+  const bars = Number(form.elements.time_stop_bars.value);
+  $('[data-time-stop-hint]').textContent =
+    tf && bars >= 1 ? `≈ ${duration(bars * tf)}` : t('backtest.empty_no_limit');
+  const changed = changedRules();
+  for (const box of form.querySelectorAll('[data-rule]')) {
+    box.toggleAttribute('data-changed', changed.includes(box.dataset.rule));
+  }
+  const live = liveRules(s);
+  $('[data-live-note]').hidden = !changed.length;
+  $('[data-live-diff]').textContent = changed.length
+    ? t('backtest.live_diff', {
+        list: listText(
+          changed.map((k) => `${ruleLabel(k)} (${ruleValue(k, live[k], s?.timeframe)})`),
+        ),
+      })
+    : '';
 }
 
 function renderParams() {
   const s = strategies.find((x) => x.name === strategySelect.value);
   if (!s) return;
   updateLock();
-  updateRules(s);
+  setRuleFields(liveRules(s), s);
   const props = s.params_schema.properties ?? {};
   paramsBox.replaceChildren(
     ...Object.entries(s.defaults).map(([key, value]) => {
@@ -372,10 +440,18 @@ async function submit(event) {
 
   let params;
   let grid;
+  let rules;
   try {
     ({ params, grid } = readParams());
+    rules = readRuleFields();
   } catch (err) {
     return showFormError(err.message);
+  }
+  if (rules.exit_mode !== 'partial') {
+    // Partial-exit details don't apply: send the live ones so they don't read as changes.
+    const live = liveRules(strategyOf(data.get('strategy')));
+    rules.partial_fraction = live.partial_fraction;
+    rules.trail_after_tp1 = live.trail_after_tp1;
   }
   if (mode === 'walk_forward' && comboCount() > MAX_GRID) {
     return showFormError(t('backtest.too_many', { max: MAX_GRID }));
@@ -391,8 +467,7 @@ async function submit(event) {
     config: {
       initial_balance: balance,
       risk_percent: risk,
-      // A strategy that fixes its exit gets none: the run then records nothing as ignored.
-      ...(exitSelect.disabled ? {} : { exit_mode: exitSelect.value }),
+      ...rules,
       profit_lock: lockMode,
       ...(lockMode === 'pips' ? { lock_levels: lock.levels, lock_trail: lock.trail } : {}),
     },
@@ -529,14 +604,18 @@ function settingsDiff(run, prev) {
   const changed = [];
   const forced = [];
   const add = (label, isForced = false) => (isForced ? forced : changed).push(label);
-  const fixed = { ...rulesOf(prev).rules, ...rulesOf(run).rules };
+  // Only runs from before rules became editable had them forced over the request.
+  const forcedRules = (r) => (rulesOf(r).forced ? rulesOf(r).rules : {});
+  const fixed = { ...forcedRules(prev), ...forcedRules(run) };
   const differs = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
   const c = run.config ?? {};
   const p = prev.config ?? {};
   if (run.start !== prev.start || run.end !== prev.end) add(t('backtest.h_period'));
   if (differs(c.risk_percent, p.risk_percent)) add(t('backtest.risk'));
   if (differs(c.initial_balance, p.initial_balance)) add(t('backtest.initial_balance'));
-  if (differs(askedExit(run), askedExit(prev))) add(t('backtest.exit_mode'), 'exit_mode' in fixed);
+  for (const k of RULES) {
+    if (differs(asked(run, k), asked(prev, k))) add(ruleLabel(k), k in fixed);
+  }
   if (lockOf(run) !== lockOf(prev)) add(t('backtest.lock'));
   const keys = new Set([...Object.keys(run.params ?? {}), ...Object.keys(prev.params ?? {})]);
   for (const k of keys) if (differs(run.params?.[k], prev.params?.[k])) add(paramLabel(k));
@@ -868,9 +947,36 @@ function lockData(run) {
   };
 }
 
-/** "Fixed" next to a value the strategy set, so it doesn't read as the person's choice. */
-function fixedMark() {
-  return h('span', { class: 'bt-fixed' }, icon('shield'), t('backtest.fixed_mark'));
+/** "Changed" beside a value that differs from how the strategy trades live, with the live one. */
+function changedMark(live) {
+  return h(
+    'span',
+    { class: 'bt-changed', title: t('backtest.live_value', { value: live }) },
+    t('backtest.changed_mark'),
+    h('span', { class: 'visually-hidden' }, ` (${t('backtest.live_value', { value: live })})`),
+  );
+}
+
+/** One row per exit and daily rule, as executed; partial-exit details only with that exit. */
+function ruleRows(run) {
+  const values = effectiveRules(run);
+  const changed = run.config?.changed_from_strategy ?? {};
+  const tf = strategyOf(run.strategy)?.timeframe;
+  const { rules } = rulesOf(run);
+  const shown = RULES.filter(
+    (k) =>
+      (!['partial_fraction', 'trail_after_tp1'].includes(k) || values.exit_mode === 'partial') &&
+      (k !== 'signal_exit' || values.signal_exit || 'signal_exit' in rules),
+  );
+  return shown.map((k) => [
+    `backtest.${k}`, // figures() translates the label key
+    h(
+      'span',
+      { class: 'bt-value-row', dataset: { rule: k } },
+      ruleValue(k, values[k], tf),
+      k in changed ? changedMark(ruleValue(k, changed[k], tf)) : null,
+    ),
+  ]);
 }
 
 function settingsView(run) {
@@ -878,21 +984,21 @@ function settingsView(run) {
   const costs = run.costs ?? {};
   const params = Object.entries(run.params ?? {});
   const grid = Object.entries(run.grid?.values ?? {});
-  const { rules } = rulesOf(run);
-  const tf = strategyOf(run.strategy)?.timeframe;
-  const otherRules = rulesList(
-    Object.fromEntries(Object.entries(rules).filter(([k]) => k !== 'exit_mode')),
-    tf,
-  );
   return figures([
-    ['backtest.h_period', h('span', { class: 'num bt-nowrap' }, period(run))],
+    // Two unbreakable dates that may stack: long rule labels leave this column narrow.
+    [
+      'backtest.h_period',
+      h(
+        'span',
+        { class: 'num' },
+        h('span', { class: 'bt-nowrap' }, `${run.start.slice(0, 10)} →`),
+        ' ',
+        h('span', { class: 'bt-nowrap' }, run.end.slice(0, 10)),
+      ),
+    ],
     opt('backtest.initial_balance', c.initial_balance, moneyText),
     opt('backtest.risk', c.risk_percent, plain),
-    opt('backtest.exit_mode', exitOf(run), (v) =>
-      h('span', { class: 'bt-value-row' }, exitName(v), rules.exit_mode ? fixedMark() : null),
-    ),
-    // The exit is on its own row above (marked fixed); the list holds the other rules.
-    otherRules ? ['backtest.fixed_rules', otherRules] : null,
+    ...ruleRows(run),
     ['backtest.lock', h('span', { dataset: lockData(run) }, lockOf(run))],
     [
       'backtest.g_costs',
@@ -951,6 +1057,39 @@ function ignoredBanner(run) {
           ),
         ),
       ),
+    ),
+  );
+}
+
+/** The run changed some of the strategy's live rules: its result measures those settings. */
+function changedBanner(run) {
+  const changed = Object.entries(run.config?.changed_from_strategy ?? {});
+  if (!changed.length) return null;
+  const values = effectiveRules(run);
+  const tf = strategyOf(run.strategy)?.timeframe;
+  return h(
+    'div',
+    { class: 'banner banner-info bt-note', dataset: { changed: '' } },
+    h(
+      'div',
+      { class: 'bt-note-body' },
+      h('strong', {}, t('backtest.changed_title')),
+      h(
+        'ul',
+        { role: 'list' },
+        changed.map(([k, live]) =>
+          h(
+            'li',
+            {},
+            t('backtest.changed_item', {
+              name: ruleLabel(k),
+              value: ruleValue(k, values[k], tf),
+              live: ruleValue(k, live, tf),
+            }),
+          ),
+        ),
+      ),
+      h('p', {}, t('backtest.changed_note')),
     ),
   );
 }
@@ -1056,6 +1195,7 @@ async function renderResult(run) {
       ? h('p', { class: 'banner banner-info' }, t('backtest.oos_note'))
       : null,
     ignoredBanner(run),
+    changedBanner(run),
     sameBox,
     gateView(run),
     h(
@@ -1193,12 +1333,9 @@ function applyRun(run) {
   const el = form.elements;
   const c = run.config ?? {};
   if (strategies.some((s) => s.name === run.strategy)) strategySelect.value = run.strategy;
-  // The exit the person picked comes back; one the strategy fixed was never theirs.
-  const asked = askedExit(run);
-  if ([...exitSelect.options].some((o) => o.value === asked && !('forced' in o.dataset))) {
-    freeExit = asked;
-  }
   renderParams();
+  // What ran, so running again reproduces it (for an older run, the rules forced on it).
+  setRuleFields(effectiveRules(run), strategyOf(strategySelect.value));
   setMode(run.mode === 'walk_forward' ? 'walk_forward' : 'single');
   el.start.value = run.start.slice(0, 10);
   el.end.value = run.end.slice(0, 10);
@@ -1467,8 +1604,23 @@ async function init() {
   renderParams();
 
   strategySelect.addEventListener('change', renderParams);
-  exitSelect.addEventListener('change', () => {
-    if (!exitSelect.disabled) freeExit = exitSelect.value;
+  for (const name of [
+    'exit_mode',
+    'partial_pct',
+    'trail_after_tp1',
+    'time_stop_bars',
+    'max_trades_per_day',
+    'max_consecutive_losses',
+    'signal_exit',
+  ]) {
+    const input = form.elements[name];
+    input.addEventListener('input', updateRuleState);
+    input.addEventListener('change', updateRuleState);
+  }
+  $('[data-reset-live]').addEventListener('click', () => {
+    const s = strategyOf(strategySelect.value);
+    setRuleFields(liveRules(s), s);
+    exitSelect.focus();
   });
   document.querySelector('[data-mode]').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-value]');
@@ -1488,7 +1640,8 @@ async function init() {
       opt.textContent = `${strategyName(opt.value)} (${strategies.find((s) => s.name === opt.value)?.timeframe})`;
     updateCombos();
     updateLock();
-    updateRules(strategyOf(strategySelect.value));
+    exitSelect.querySelector('[data-trail]')?.replaceChildren(exitName('trail'));
+    updateRuleState();
     updateCostsSummary();
     setConfigOpen(toggle.getAttribute('aria-expanded') === 'true');
     renderHistory();

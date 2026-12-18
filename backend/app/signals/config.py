@@ -16,6 +16,7 @@ from app.risk.limits import RiskSettings
 from app.risk.profit_lock import ProfitLock, resolve
 from app.strategies import REGISTRY
 from app.strategies.base import Strategy
+from app.strategies.rules import live_rules
 
 DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
     "london_breakout": {
@@ -97,6 +98,15 @@ async def load_configs(session: AsyncSession) -> dict[str, StrategyConfig]:
     return {r.name: r for r in rows if r.name in REGISTRY}
 
 
+async def load_rules(session: AsyncSession, strategy: str) -> dict[str, Any] | None:
+    """The strategy's live trading rules now (app.strategies.rules); None if unknown."""
+    cls = REGISTRY.get(strategy)
+    if cls is None:
+        return None
+    config = await session.get(StrategyConfig, strategy)
+    return live_rules(cls, config.rules if config else None)
+
+
 def lock_levels(s: EngineSettings) -> list[tuple[float, float]]:
     """The settings' pip levels: level 1, then level 2 when set."""
     levels = [(s.profit_lock_trigger_pips, s.profit_lock_pips)]
@@ -110,12 +120,14 @@ def settings_lock(s: EngineSettings, strategy: type[Strategy] | None) -> ProfitL
     return resolve(s.profit_lock_mode, lock_levels(s), s.profit_lock_trail, strategy)
 
 
-def risk_settings(s: EngineSettings, strategy: str | None = None) -> RiskSettings:
+def risk_settings(
+    s: EngineSettings, strategy: str | None = None, rules: dict[str, Any] | None = None
+) -> RiskSettings:
     """The account's limits; with `strategy`, its own minimum reward/risk applies
-    (Strategy.min_risk_reward: a trailing strategy is judged on TP1)."""
+    (Strategy.min_risk_reward: a trailing strategy is judged on TP1) under its live `rules`."""
     min_rr = float(s.min_risk_reward)
     if strategy is not None and (cls := REGISTRY.get(strategy)) is not None:
-        min_rr = cls.min_risk_reward(min_rr)
+        min_rr = cls.min_risk_reward(min_rr, rules)
     return RiskSettings(
         risk_percent=Decimal(str(s.risk_percent)),
         daily_loss_limit_percent=Decimal(str(s.daily_loss_limit_percent)),

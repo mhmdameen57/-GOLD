@@ -528,14 +528,29 @@ export async function currentSettings(fixture) {
 
 export function settingsRoutes(fixture) {
   const settings = () => currentSettings(fixture);
+  // As app.strategies.rules: the code's rules, and the live ones the settings page may change.
+  const testedRules = (s) => ({
+    exit_mode: 'partial',
+    partial_fraction: 0.5,
+    trail_after_tp1: false,
+    time_stop_bars: null,
+    max_trades_per_day: null,
+    max_consecutive_losses: null,
+    ...Object.fromEntries(
+      Object.entries(s.strategy_rules ?? {}).filter(([k]) => k !== 'signal_exit'),
+    ),
+  });
   const configs = async () =>
     (state.configs ??= (await fixture('strategies')).map((s) => ({
       name: s.name,
+      timeframe: s.timeframe,
       enabled: !DISABLED[s.name],
       execution_enabled: false,
       weight: 1,
       params: { ...s.defaults },
       disabled_reason: DISABLED[s.name] ?? null,
+      rules: testedRules(s),
+      default_rules: testedRules(s),
     })));
   const fieldError = (field, msg) =>
     error(422, 'VALIDATION_ERROR', 'Invalid request', {
@@ -584,7 +599,16 @@ export function settingsRoutes(fixture) {
         if (body?.weight !== undefined && !(body.weight >= 0 && body.weight <= 5))
           return fieldError('weight', 'between 0 and 5');
         if (body?.execution_enabled) return error(409, 'NOT_ELIGIBLE', '', eligibility(config));
-        Object.assign(config, body);
+        const { rules, ...rest } = body ?? {};
+        if (rules) {
+          const next = { ...config.default_rules, ...rules };
+          if (!(next.partial_fraction >= 0.1 && next.partial_fraction <= 0.9))
+            return error(422, 'VALIDATION_ERROR', 'invalid strategy rules');
+          if ((next.exit_mode === 'trail') !== (config.default_rules.exit_mode === 'trail'))
+            return error(422, 'VALIDATION_ERROR', `${name} has no trailing-stop data`);
+          config.rules = next;
+        }
+        Object.assign(config, rest);
         if (body?.enabled !== undefined) config.disabled_reason = body.enabled ? null : 'USER';
         return ok(config);
       },

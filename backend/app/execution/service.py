@@ -69,7 +69,13 @@ from app.risk.prop import (
     needs_trading_day,
 )
 from app.risk.sizing import XAUUSD, SymbolSpec, risk_amount
-from app.signals.config import load_configs, load_settings, risk_settings, settings_lock
+from app.signals.config import (
+    load_configs,
+    load_rules,
+    load_settings,
+    risk_settings,
+    settings_lock,
+)
 from app.signals.lifecycle import check_transition
 from app.signals.serialize import signal_to_dict
 from app.strategies import REGISTRY
@@ -393,7 +399,10 @@ class ExecutionService:
                 if signal.risk_reward is not None
                 else abs((tps[0] if tps else entry) - entry) / stop_distance
             )
-            limits = risk_settings(settings, signal.strategy)
+            # The strategy's live rules as the settings page left them, fixed for this trade
+            # (app.strategies.rules): a change applies to the next trade, not an open one.
+            rules = await load_rules(s, signal.strategy)
+            limits = risk_settings(settings, signal.strategy, rules)
             decision = check_signal(
                 snapshot,
                 limits,
@@ -475,7 +484,10 @@ class ExecutionService:
                 )
 
             strategy_cls = REGISTRY.get(signal.strategy)
-            trails = bool(strategy_cls and strategy_cls.trail_after_tp1)
+            exit_mode = rules["exit_mode"] if rules else "partial"
+            trails = bool(rules and rules["trail_after_tp1"]) and exit_mode == "partial"
+            if exit_mode in ("tp1", "tp2") and tps:  # the whole trade at one target
+                tps = [tps[0] if exit_mode == "tp1" else tps[-1]]
             lock = settings_lock(settings, strategy_cls)
             execution = Execution(
                 signal_id=signal.id,
@@ -552,6 +564,10 @@ class ExecutionService:
                 "order": _jsonable(result.details),
                 "risk": float(stop_distance),  # the trailing distance after TP1
                 "trail": trails,
+                # The strategy's exits fixed at entry (app.execution.monitor)
+                "exit_mode": exit_mode,
+                "partial_fraction": float(rules["partial_fraction"]) if rules else 0.5,
+                "time_stop_bars": rules["time_stop_bars"] if rules else None,
                 # Money per lot per 1.0 of price at entry (the broker's contract and currency):
                 # how the trades page turns the realized P/L into R.
                 "value_per_lot": float(spec.contract_size),

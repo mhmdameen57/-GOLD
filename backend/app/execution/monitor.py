@@ -13,7 +13,9 @@ For every execution we manage:
   open, stage 0, too old          the strategy's `time_stop_bars` passed without TP1 → closed at
                                   market ("timeout"), as in the backtest
   open, stage 0                   price reached TP1 → close `partial_fraction` of the lots and
-                                  move the stop to the fill price (break-even); like the backtest
+                                  move the stop to the fill price (break-even); like the backtest.
+                                  The time stop and the part are fixed at entry from the strategy's
+                                  live rules (app.strategies.rules); tp1/tp2 exits skip this step
   partial, trailing strategy      the stop follows the price at the initial risk distance (only
                                   tightening) — the rest runs with no fixed exit
   otherwise, with a profit lock   price `trigger` in profit → stop to entry + `amount` (the
@@ -523,11 +525,17 @@ class Monitor:
 
     @staticmethod
     def _time_stop_due(e: Execution, signal: Signal, now: datetime) -> bool:
-        """The strategy's time stop (engine_overrides time_stop_bars, entry-timeframe bars)."""
+        """The strategy's time stop in entry-timeframe bars, as fixed at entry (its live rules,
+        app.strategies.rules); a trade opened before that was recorded uses the code's."""
         cls = REGISTRY.get(signal.strategy)
         if cls is None or e.opened_at is None:
             return False
-        bars = cls.engine_overrides.get("time_stop_bars")
+        details = e.details or {}
+        bars = (
+            details["time_stop_bars"]
+            if "time_stop_bars" in details
+            else cls.engine_overrides.get("time_stop_bars")
+        )
         if not bars:
             return False
         return now - as_utc(e.opened_at) >= TF_DELTA[cls.timeframe] * int(bars)
@@ -542,7 +550,9 @@ class Monitor:
         step = Decimal(str(details.get("lot_step") or LOT_STEP))
         min_lot = Decimal(str(details.get("min_lot") or LOT_STEP))
         lots = pos.lots
-        part = (lots * self.partial_fraction / step).to_integral_value(ROUND_DOWN) * step
+        # The part fixed at entry (the strategy's live rules); older trades: the default.
+        fraction = Decimal(str(details.get("partial_fraction") or self.partial_fraction))
+        part = (lots * fraction / step).to_integral_value(ROUND_DOWN) * step
         if part >= min_lot and lots - part >= min_lot:
             await self.broker.close(pos.ticket, part)
             e.remaining_lots = lots - part

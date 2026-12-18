@@ -2,6 +2,7 @@
 check strategy health. `now` is the event time (candle close) so a replay behaves like live."""
 
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
 import structlog
@@ -23,6 +24,7 @@ from app.signals.lifecycle import check_transition
 from app.signals.outcomes import OutcomeState, Resolution, step
 from app.signals.serialize import signal_to_dict
 from app.strategies import REGISTRY
+from app.strategies.rules import live_rules
 
 log = structlog.get_logger()
 _COSTS = CostModel()
@@ -52,16 +54,22 @@ async def expire_signals(session: AsyncSession, redis: Redis, now: datetime) -> 
     return len(rows)
 
 
-def fix_exit_rules(state: OutcomeState, strategy: str) -> None:
+def fix_exit_rules(state: OutcomeState, strategy: str, rules: dict[str, Any] | None = None) -> None:
     """The strategy's exits, fixed when the paper trade opens, as a live trade's are (S0-1):
-    its time stop before TP1 and whether the rest trails after TP1 (app.signals.outcomes)."""
+    its exit mode, the part closed at TP1, its time stop before TP1 and whether the rest trails
+    after TP1 (app.signals.outcomes). `rules`: its live rules (None = as in its code)."""
     cls = REGISTRY.get(strategy)
     if cls is None:
         return
-    bars = cls.engine_overrides.get("time_stop_bars")
-    if bars:
-        state.time_stop_minutes = TF_DELTA[cls.timeframe].total_seconds() / 60 * int(bars)
-    state.trail = bool(cls.trail_after_tp1) and cls.engine_overrides.get("exit_mode") == "partial"
+    r = rules or live_rules(cls)
+    bars = r["time_stop_bars"]
+    state.time_stop_minutes = (
+        TF_DELTA[cls.timeframe].total_seconds() / 60 * int(bars) if bars else None
+    )
+    # As live: the rest trails only after a partial at TP1.
+    state.trail = bool(r["trail_after_tp1"]) and r["exit_mode"] == "partial"
+    state.exit_mode = r["exit_mode"] if r["exit_mode"] in ("tp1", "tp2") else "partial"
+    state.partial = float(r["partial_fraction"])
 
 
 async def advance(
@@ -114,12 +122,16 @@ async def update_outcomes(
     ).all()
     resolved_strategies: list[str] = []
     settings = await load_settings(session)
+    configs = await load_configs(session) if pending else {}
     for s in pending:
         state = OutcomeState.from_dict(s.outcome_state)
         if state.entry is None:  # the rules are fixed when the trade opens, like a live one
-            lock = settings_lock(settings, REGISTRY.get(s.strategy))
+            cls = REGISTRY.get(s.strategy)
+            lock = settings_lock(settings, cls)
             state.lock = lock.to_dict() if lock else None
-            fix_exit_rules(state, s.strategy)
+            cfg = configs.get(s.strategy)
+            rules = live_rules(cls, cfg.rules) if cls is not None and cfg is not None else None
+            fix_exit_rules(state, s.strategy, rules)
         fed, resolution = await advance(
             session,
             symbol,

@@ -274,6 +274,54 @@ async def test_tp1_partial_then_break_even_stop(service, sessions, broker) -> No
     assert (await get(sessions, Signal, e.signal_id)).status == "closed"
 
 
+async def _set_rules(sessions, name: str, rules: dict) -> None:  # type: ignore[no-untyped-def,type-arg]
+    from app.models.signals import StrategyConfig
+    from app.signals.config import ensure_defaults
+
+    async with sessions() as s:
+        await ensure_defaults(s)
+        (await s.get(StrategyConfig, name)).rules = rules
+        await s.commit()
+
+
+async def test_the_settings_pages_rules_shape_the_next_live_trade(
+    service, sessions, broker
+) -> None:  # type: ignore[no-untyped-def]
+    """Live rules changed on the settings page (app.strategies.rules): the part closed at TP1
+    is the stored one, fixed in the trade when it opens."""
+    await _set_rules(sessions, "london_breakout", {"partial_fraction": 0.7})
+    e = await service.execute(await add_signal(sessions), "user:test")
+    assert e.details["partial_fraction"] == 0.7 and e.details["exit_mode"] == "partial"
+    await _set_rules(sessions, "london_breakout", {})  # a later change leaves it as it opened
+    broker.set_price(2010.5)
+    assert (await Monitor(service).run_once())["partial"] == 1
+    e = await get(sessions, Execution, e.signal_id)
+    # 70 % of 0.09 rounded down to the 0.01 step: 0.06 closed, 0.03 left
+    assert e.remaining_lots == Decimal("0.03")
+
+
+@pytest.mark.parametrize(("mode", "target"), [("tp1", "2010.0"), ("tp2", "2020.0")])
+async def test_one_target_exits_send_the_whole_trade_to_it(  # type: ignore[no-untyped-def]
+    service, sessions, broker, mode, target
+) -> None:
+    await _set_rules(sessions, "london_breakout", {"exit_mode": mode})
+    e = await service.execute(await add_signal(sessions), "user:test")
+    assert broker.orders[0].take_profit == Decimal(target) and e.tp1 is None
+    broker.set_price(2010.5)
+    assert (await Monitor(service).run_once())["partial"] == 0  # no TP1 step
+
+
+async def test_the_settings_pages_time_stop_closes_a_live_trade(service, sessions, broker) -> None:  # type: ignore[no-untyped-def]
+    await _set_rules(sessions, "london_breakout", {"time_stop_bars": 2})
+    e = await service.execute(await add_signal(sessions), "user:test")
+    assert e.details["time_stop_bars"] == 2
+    async with sessions() as s:
+        row = await s.scalar(select(Execution).where(Execution.id == e.id))
+        row.opened_at = datetime.now(UTC) - timedelta(minutes=31)  # two M15 bars ago
+        await s.commit()
+    assert (await Monitor(service).run_once())["timeout"] == 1
+
+
 async def test_profit_locked_before_tp1_and_kept_at_tp1(service, sessions, broker) -> None:  # type: ignore[no-untyped-def]
     # london_breakout: stop to entry + 0.5 R once +1.25 R (engine_overrides)
     e = await service.execute(await add_signal(sessions), "user:test")

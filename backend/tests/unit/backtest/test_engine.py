@@ -376,6 +376,19 @@ def test_trail_after_tp1_has_no_tp2_and_follows_the_high() -> None:
     assert t.pnl == pytest.approx(0.5 * 1.5 * 100 + 0.5 * 3.0 * 100)
 
 
+def test_a_run_can_switch_trail_after_tp1_off() -> None:
+    """The backtest page may change any strategy rule: with trail_after_tp1=False the same bars
+    take TP2 at 103 instead of trailing."""
+    rows = [
+        FLAT,
+        (100, 101.6, 99.9, 101.5),
+        (101.5, 104.0, 101.4, 103.9),
+        (103.9, 104.2, 102.8, 103.0),
+    ]
+    [t] = run_trailing(rows, {0: buy()}, trail_after_tp1=False).trades
+    assert t.exit_reason == "tp1+tp2"
+
+
 def test_trail_never_loosens_and_starts_at_break_even() -> None:
     rows = [
         FLAT,

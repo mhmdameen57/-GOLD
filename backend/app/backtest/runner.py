@@ -46,11 +46,11 @@ def warmup_margin(cls: type[Strategy]) -> timedelta:
     return max(WARMUP_MARGIN, need)
 
 
-def fixed_rules(cls: type[Strategy]) -> dict[str, Any]:
-    """The engine settings the strategy fixes itself (its engine_overrides, without the profit
-    lock a run may change), JSON-ready. A run's own value for any of them is ignored: the
-    backtest measures the strategy as it trades live (`execute`). `trail_after_tp1` is added
-    when set: after TP1 the rest trails instead of aiming at TP2."""
+def strategy_rules(cls: type[Strategy]) -> dict[str, Any]:
+    """The engine settings the strategy trades with live (its engine_overrides, without the profit
+    lock), JSON-ready. A run starts from them and may change any of them; the run then records
+    what differs from live. `trail_after_tp1` is added when set: after TP1 the rest trails
+    instead of aiming at TP2."""
     rules = {
         k: list(v) if isinstance(v, tuple) else v
         for k, v in cls.engine_overrides.items()
@@ -167,11 +167,15 @@ def execute(
     config: EngineConfig,
     mode: str = "single",
     grid: dict[str, Any] | None = None,
+    apply_rules: bool = True,
 ) -> BacktestResult | WalkForwardResult:
-    """CPU-bound part; runs in a worker thread."""
+    """CPU-bound part; runs in a worker thread. `apply_rules`: put the strategy's live rules (time
+    stop…) over `config`; False when `config` already holds the settings to run (an API run, where
+    the person may have changed them)."""
     cls = REGISTRY[strategy_name]
-    rules = {k: v for k, v in cls.engine_overrides.items() if k not in TUNABLE_OVERRIDES}
-    config = replace(config, **rules)  # the strategy's own rules (time stop…)
+    if apply_rules:
+        rules = {k: v for k, v in cls.engine_overrides.items() if k not in TUNABLE_OVERRIDES}
+        config = replace(config, **rules)
     s, e = pd.Timestamp(start), pd.Timestamp(end)
     if mode == "walk_forward":
         g = grid or {}
@@ -224,6 +228,9 @@ async def execute_run(sessions: async_sessionmaker[AsyncSession], run_id: uuid.U
         cls = REGISTRY[strategy_name]
         known = EngineConfig.__dataclass_fields__  # a run stored by an older version may differ
         config = EngineConfig(**{k: v for k, v in config_d.items() if k in known})
+        # Runs from this version store the settings to run (strategy rules as defaults, changed
+        # or not); older runs get the strategy's rules applied, as they did when stored.
+        resolved = "strategy_rules" in config_d
         timeframes: tuple[Timeframe, ...] = (cls.timeframe, *cls.higher_timeframes)
         async with sessions() as s:
             frames = await load_frames(
@@ -251,6 +258,7 @@ async def execute_run(sessions: async_sessionmaker[AsyncSession], run_id: uuid.U
             config,
             mode,
             grid,
+            not resolved,
         )
         update: dict[str, Any] = {"status": "done", "finished_at": datetime.now(UTC), "error": None}
         if isinstance(result, WalkForwardResult):

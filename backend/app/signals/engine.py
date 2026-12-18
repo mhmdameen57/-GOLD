@@ -51,6 +51,7 @@ from app.signals.lifecycle import check_transition
 from app.signals.serialize import signal_to_dict
 from app.strategies import REGISTRY
 from app.strategies.base import BarContext, FeatureView, Strategy
+from app.strategies.rules import live_rules
 
 log = structlog.get_logger()
 
@@ -128,6 +129,8 @@ class SignalEngine:
         async with self.sessions() as session:
             settings = await load_settings(session)
             configs = await load_configs(session)
+            # Each strategy's live rules as the settings page left them (app.strategies.rules).
+            rules = {name: live_rules(REGISTRY[name], cfg.rules) for name, cfg in configs.items()}
             strategies: list[tuple[Strategy, float]] = []
             for name, cfg in configs.items():
                 cls = REGISTRY[name]
@@ -151,7 +154,11 @@ class SignalEngine:
             ]
             evaluated = [s.name for s, _ in strategies]
             votes = [
-                wv for wv in votes if not await self._held_back(session, wv.strategy, close_time)
+                wv
+                for wv in votes
+                if not await self._held_back(
+                    session, wv.strategy, close_time, rules.get(wv.strategy)
+                )
             ]
             if late:  # never pay a model to review a setup that can no longer be traded
                 votes = [wv for wv in votes if not REGISTRY[wv.strategy].needs_ai]
@@ -175,7 +182,11 @@ class SignalEngine:
             # signal expired on the M1 close that created it, before it could be executed.
             ttl = max(REGISTRY[v.strategy].ttl_bars for v in decision.votes)
             signal = self._new_signal(
-                decision, timeframe, candle_time, close_time + TF_DELTA[timeframe] * ttl
+                decision,
+                timeframe,
+                candle_time,
+                close_time + TF_DELTA[timeframe] * ttl,
+                rules.get(decision.primary.strategy),
             )
             signal.macro_score = round(macro, 3)
 
@@ -189,7 +200,7 @@ class SignalEngine:
                 paper = await paper_snapshot(session, settings, close_time)
                 risk = check_signal(
                     paper,
-                    risk_settings(settings, signal.strategy),
+                    risk_settings(settings, signal.strategy, rules.get(signal.strategy)),
                     entry=signal.entry,
                     stop=signal.stop_loss,
                     risk_reward=signal.risk_reward,
@@ -293,11 +304,19 @@ class SignalEngine:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
-    async def _held_back(self, session: AsyncSession, name: str, at: datetime) -> str | None:
-        """Why the strategy may not add a signal now (its live guards), or None."""
+    async def _held_back(
+        self,
+        session: AsyncSession,
+        name: str,
+        at: datetime,
+        rules: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Why the strategy may not add a signal now (its live guards, under its live `rules`:
+        None = as written in its code), or None."""
         cls = REGISTRY[name]
-        per_day = cls.engine_overrides.get("max_trades_per_day")
-        streak = cls.engine_overrides.get("max_consecutive_losses")
+        r = rules or live_rules(cls)
+        per_day = r["max_trades_per_day"]
+        streak = r["max_consecutive_losses"]
         if (
             cls.max_open_signals is None
             and not cls.loss_cooldown_bars
@@ -464,9 +483,15 @@ class SignalEngine:
         return out
 
     def _new_signal(
-        self, d: Decision, timeframe: str, candle_time: datetime, valid_until: datetime
+        self,
+        d: Decision,
+        timeframe: str,
+        candle_time: datetime,
+        valid_until: datetime,
+        rules: dict[str, Any] | None = None,
     ) -> Signal:
         v = d.vote
+        rr = REGISTRY[d.primary.strategy].signal_risk_reward(v, rules)
         return Signal(
             symbol=self.symbol,
             timeframe=timeframe,
@@ -476,7 +501,7 @@ class SignalEngine:
             entry=Decimal(str(round(v.entry, 3))),
             stop_loss=Decimal(str(round(v.stop_loss, 3))),
             take_profits={"values": [round(t, 3) for t in v.take_profits]},
-            risk_reward=Decimal(str(round(REGISTRY[d.primary.strategy].signal_risk_reward(v), 2))),
+            risk_reward=Decimal(str(round(rr, 2))),
             confidence=Decimal(str(d.confidence)),
             strategy=d.primary.strategy,
             votes={

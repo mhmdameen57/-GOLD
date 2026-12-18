@@ -74,7 +74,7 @@
       "unit": "R",
       "trail": true
     },
-    "fixed_rules": {}
+    "strategy_rules": {}
   },
   {
     "name": "trend_pullback",
@@ -144,7 +144,7 @@
       "max_sl_atr": 3.0
     },
     "profit_lock": null,
-    "fixed_rules": {}
+    "strategy_rules": {}
   },
   {
     "name": "ai_scalper",
@@ -251,7 +251,7 @@
       "max_stop_atr": 3.0
     },
     "profit_lock": null,
-    "fixed_rules": {
+    "strategy_rules": {
       "exit_mode": "partial",
       "partial_fraction": 0.5,
       "time_stop_bars": 36,

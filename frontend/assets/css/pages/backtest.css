@@ -117,9 +117,30 @@
   font-size: var(--fs-xs);
 }
 
-/* Rules the strategy fixes: read before the fields they override. */
-.bt-rules {
+/* Checkboxes beside inputs in a row: aligned with the inputs, not the labels. */
+.bt-check {
+  align-self: end;
+  min-block-size: var(--touch-target);
+  font-size: var(--fs-xs);
+}
+
+/* A field changed from the strategy's live value: a marker on its label (the note below says
+   which fields and what live trading uses). */
+.bt-form [data-rule][data-changed] > label:first-child::after,
+.bt-form label.bt-check[data-changed] > span::after {
+  content: ' •';
+  color: var(--color-primary);
+  font-weight: var(--fw-bold);
+}
+
+.bt-form [data-rule][data-changed] .input,
+.bt-form [data-rule][data-changed] .select {
+  border-color: var(--color-primary);
+}
+
+.bt-live-note {
   display: grid;
+  justify-items: start;
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--color-border-subtle);
@@ -128,60 +149,20 @@
   background: var(--color-surface-2);
 }
 
-.bt-rules-title,
-.bt-fixed-hint {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.bt-rules-title {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-}
-
-.bt-rules-title .icon,
-.bt-fixed-hint .icon,
-.bt-fixed .icon {
-  flex: none;
-  inline-size: 14px;
-  block-size: 14px;
-  color: var(--color-primary);
-}
-
-.bt-rules-list {
-  display: grid;
-  gap: var(--space-1);
-  padding-inline-start: var(--space-4);
-  font-size: var(--fs-sm);
-  list-style: disc;
-}
-
-.bt-fixed-hint {
-  margin-block-start: calc(var(--space-2) * -1);
-  color: var(--color-text-muted);
-}
-
-.bt-form select:disabled {
-  cursor: not-allowed;
-}
-
-/* "Fixed" beside a value the strategy set. */
+/* "Changed" beside a run value that differs from live trading. */
 .bt-value-row {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
 }
 
-.bt-fixed {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
+.bt-changed {
   padding: 0 var(--space-2);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-primary);
   border-radius: var(--radius-full);
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
 }
@@ -200,12 +181,7 @@
   gap: var(--space-1) var(--space-3);
 }
 
-.bt-kv .bt-rules-list {
-  padding-inline-start: var(--space-4);
-  font-size: var(--fs-xs);
-}
-
-/* A list value (rules, parameters) takes the full width under its label, not a squeezed column. */
+/* A list value (parameters) takes the full width under its label, not a squeezed column. */
 .bt-kv > dt:has(+ dd > ul) {
   grid-column: 1 / -1;
   padding-block-end: var(--space-1);

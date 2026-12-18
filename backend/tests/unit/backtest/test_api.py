@@ -76,37 +76,100 @@ async def test_strategies_endpoint(api) -> None:  # type: ignore[no-untyped-def]
     }
 
 
-async def test_strategies_endpoint_lists_the_rules_a_strategy_fixes(api) -> None:  # type: ignore[no-untyped-def]
+async def test_strategies_endpoint_lists_each_strategys_live_rules(api) -> None:  # type: ignore[no-untyped-def]
     by_name = {s["name"]: s for s in (await api.get("/api/v1/strategies")).json()}
-    assert by_name["ai_scalper"]["fixed_rules"] == {
+    assert by_name["ai_scalper"]["strategy_rules"] == {
         "exit_mode": "partial",
         "partial_fraction": 0.5,
         "time_stop_bars": 36,
         "max_consecutive_losses": 2,
         "trail_after_tp1": True,
     }
-    # The profit lock is a run setting, not a fixed rule.
-    assert by_name["london_breakout"]["fixed_rules"] == {}
+    # The profit lock is a run setting of its own, not among these rules.
+    assert by_name["london_breakout"]["strategy_rules"] == {}
 
 
-async def test_a_run_stores_the_settings_it_executes(api) -> None:  # type: ignore[no-untyped-def]
-    """The settings page lets you pick tp2, but ai_scalper always exits partially: the stored
-    config says what ran, and what was asked and ignored."""
+async def run_config(api, config: dict[str, object]) -> dict[str, object]:  # type: ignore[no-untyped-def]
     body = {
         "strategy": "ai_scalper",
         "start": "2023-05-01T00:00:00Z",
         "end": "2024-02-01T00:00:00Z",
-        "config": {"exit_mode": "tp2", "risk_percent": 0.5},
+        "config": config,
     }
     res = await api.post("/api/v1/backtests", json=body)
     assert res.status_code == 202, res.text
-    config = (await api.get(f"/api/v1/backtests/{res.json()['id']}")).json()["config"]
-    assert config["exit_mode"] == "partial"
+    stored: dict[str, object] = (await api.get(f"/api/v1/backtests/{res.json()['id']}")).json()[
+        "config"
+    ]
+    return stored
+
+
+async def test_a_run_takes_the_strategys_rules_for_what_it_leaves_out(api) -> None:  # type: ignore[no-untyped-def]
+    config = await run_config(api, {"risk_percent": 0.5})
+    assert config["exit_mode"] == "partial" and config["partial_fraction"] == 0.5
     assert config["time_stop_bars"] == 36 and config["max_consecutive_losses"] == 2
-    assert config["risk_percent"] == 0.5
-    assert config["fixed_by_strategy"]["exit_mode"] == "partial"
-    # Only what the request chose is reported as ignored (not the time stop it never set).
-    assert config["ignored_by_strategy"] == {"exit_mode": "tp2"}
+    assert config["trail_after_tp1"] is True and config["risk_percent"] == 0.5
+    assert config["changed_from_strategy"] == {}
+
+
+async def test_a_run_applies_every_setting_it_sends(api) -> None:  # type: ignore[no-untyped-def]
+    """No setting is refused: the run executes what was sent and records the live value of each
+    rule it changed (the page then says the result is not as traded live)."""
+    config = await run_config(
+        api,
+        {
+            "exit_mode": "tp2",
+            "time_stop_bars": None,
+            "max_consecutive_losses": 4,
+            "partial_fraction": 0.5,  # sent, but equal to live: not a change
+        },
+    )
+    assert config["exit_mode"] == "tp2"
+    assert config["time_stop_bars"] is None and config["max_consecutive_losses"] == 4
+    assert config["strategy_rules"]["exit_mode"] == "partial"  # type: ignore[index]
+    assert config["changed_from_strategy"] == {
+        "exit_mode": "partial",
+        "time_stop_bars": 36,
+        "max_consecutive_losses": 2,
+    }
+
+
+async def test_the_worker_runs_the_stored_settings(api, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A run that changed a rule is not put back to the strategy's rules by the worker."""
+    from app.backtest import runner
+
+    seen: list[tuple[str, bool]] = []
+    real = runner.execute
+
+    def spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+        seen.append((args[6].exit_mode, args[9]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "execute", spy)
+    body = {
+        "strategy": "trend_pullback",  # the strategy the test data serves
+        "start": "2023-05-01T00:00:00Z",
+        "end": "2024-02-01T00:00:00Z",
+        "config": {"exit_mode": "tp1"},
+    }
+    run_id = uuid.UUID((await api.post("/api/v1/backtests", json=body)).json()["id"])
+    await execute_run(api.sessions, run_id)
+    assert seen == [("tp1", False)]  # tp1 as sent; the strategy's rules are not applied again
+
+
+@pytest.mark.parametrize(
+    ("strategy", "config"),
+    [("ai_scalper", {"exit_mode": "trail"}), ("london_breakout", {"signal_exit": True})],
+)
+async def test_exits_a_strategy_has_no_data_for_are_explained(api, strategy, config) -> None:  # type: ignore[no-untyped-def]
+    body = {
+        "strategy": strategy,
+        "start": "2023-05-01T00:00:00Z",
+        "end": "2024-02-01T00:00:00Z",
+        "config": config,
+    }
+    res = await api.post("/api/v1/backtests", json=body)
+    assert res.status_code == 422 and strategy in res.text
 
 
 @pytest.mark.parametrize(

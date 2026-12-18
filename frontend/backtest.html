@@ -47,16 +47,6 @@
                 <select id="bt-strategy" class="select" name="strategy" required></select>
               </div>
 
-              <!-- What the strategy fixes itself: the fields below cannot change these. -->
-              <div class="bt-rules" id="bt-rules" data-rules hidden>
-                <p class="bt-rules-title">
-                  <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#shield"></use></svg>
-                  <span data-i18n="backtest.rules_title"></span>
-                </p>
-                <ul class="bt-rules-list" role="list" data-rules-list></ul>
-                <p class="muted text-xs" data-i18n="backtest.rules_note"></p>
-              </div>
-
               <div class="field">
                 <span class="bt-label" id="bt-mode-label" data-i18n="backtest.mode"></span>
                 <div class="segmented bt-mode" role="group" aria-labelledby="bt-mode-label" data-mode>
@@ -123,19 +113,91 @@
                     required
                   />
                 </div>
-                <div class="field">
+                <div class="field" data-rule="exit_mode">
                   <label for="bt-exit" data-i18n="backtest.exit_mode"></label>
-                  <select id="bt-exit" class="select" name="exit_mode" aria-describedby="bt-exit-hint">
+                  <select id="bt-exit" class="select" name="exit_mode">
                     <option value="partial" data-i18n="backtest.exit_partial"></option>
                     <option value="tp1" data-i18n="backtest.exit_tp1"></option>
                     <option value="tp2" data-i18n="backtest.exit_tp2"></option>
                   </select>
                 </div>
               </div>
-              <p class="bt-fixed-hint text-xs" id="bt-exit-hint" data-exit-hint hidden>
-                <svg class="icon" aria-hidden="true"><use href="/assets/icons/sprite.svg#shield"></use></svg>
-                <span data-i18n="backtest.exit_fixed"></span>
-              </p>
+
+              <!-- Exit and daily rules: filled with the strategy's live values, every one editable. -->
+              <p class="muted text-xs" data-i18n="backtest.live_values_hint"></p>
+              <div class="bt-row" data-partial-only>
+                <div class="field" data-rule="partial_fraction">
+                  <label for="bt-partial" data-i18n="backtest.partial_pct"></label>
+                  <input
+                    id="bt-partial"
+                    class="input num"
+                    type="number"
+                    name="partial_pct"
+                    min="10"
+                    max="90"
+                    step="5"
+                    value="50"
+                  />
+                </div>
+                <label class="checkbox bt-check" data-rule="trail_after_tp1"
+                  ><input type="checkbox" name="trail_after_tp1" /><span data-i18n="backtest.trail_after_tp1"></span
+                ></label>
+              </div>
+              <div class="bt-row">
+                <div class="field" data-rule="time_stop_bars">
+                  <label for="bt-time-stop" data-i18n="backtest.time_stop_bars"></label>
+                  <input
+                    id="bt-time-stop"
+                    class="input num"
+                    type="number"
+                    name="time_stop_bars"
+                    min="1"
+                    max="10000"
+                    step="1"
+                    aria-describedby="bt-time-stop-hint"
+                    data-i18n-attr="placeholder:backtest.no_limit"
+                  />
+                  <p id="bt-time-stop-hint" class="muted text-xs" data-time-stop-hint></p>
+                </div>
+                <div class="field" data-rule="max_trades_per_day">
+                  <label for="bt-max-trades" data-i18n="backtest.max_trades_per_day"></label>
+                  <input
+                    id="bt-max-trades"
+                    class="input num"
+                    type="number"
+                    name="max_trades_per_day"
+                    min="1"
+                    max="100"
+                    step="1"
+                    data-i18n-attr="placeholder:backtest.no_limit"
+                  />
+                </div>
+                <div class="field" data-rule="max_consecutive_losses">
+                  <label for="bt-max-losses" data-i18n="backtest.max_consecutive_losses"></label>
+                  <input
+                    id="bt-max-losses"
+                    class="input num"
+                    type="number"
+                    name="max_consecutive_losses"
+                    min="1"
+                    max="100"
+                    step="1"
+                    data-i18n-attr="placeholder:backtest.no_limit"
+                  />
+                </div>
+                <label class="checkbox bt-check" data-rule="signal_exit" data-signal-exit hidden
+                  ><input type="checkbox" name="signal_exit" /><span data-i18n="backtest.signal_exit"></span
+                ></label>
+              </div>
+              <div class="bt-live-note" data-live-note hidden>
+                <p class="text-xs" data-live-diff></p>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  data-reset-live
+                  data-i18n="backtest.reset_live"
+                ></button>
+              </div>
 
               <div class="field">
                 <label for="bt-lock" data-i18n="backtest.lock"></label>

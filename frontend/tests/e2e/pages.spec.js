@@ -732,6 +732,37 @@ test('settings: a strategy can be switched off and shows why', async ({ page }) 
   await expect(page.locator('[data-strategy="london_breakout"]')).toContainText('أوقفها المستخدم');
 });
 
+test('settings: live rules start from the tested values and can be changed', async ({ page }) => {
+  await open(page, '/settings.html');
+  await settingsTab(page, 'strategies');
+  await page.locator('[data-strategy-pick="ai_scalper"]').click();
+  const item = page.locator('[data-strategy="ai_scalper"]');
+  const rules = item.locator('[data-rules]');
+  await expect(rules.locator('[name="rule:exit_mode"]')).toHaveValue('partial');
+  await expect(rules.locator('[name="rule:time_stop_bars"]')).toHaveValue('36');
+  await expect(rules.locator('.rules-note')).toBeHidden();
+
+  await rules.locator('[name="rule:exit_mode"]').selectOption('tp2');
+  await rules.locator('[name="rule:time_stop_bars"]').fill('');
+  await expect(rules.locator('[data-partial-only]')).toBeHidden();
+  await expect(rules.locator('.rules-note')).toContainText('المختبَر «36 شمعة');
+  await item.locator('[type="submit"]').click();
+  await expect(page.locator('app-toast')).toContainText('تم حفظ');
+  const saved = page.locator('[data-strategy="ai_scalper"] [data-rules]');
+  await expect(saved.locator('[name="rule:exit_mode"]')).toHaveValue('tp2');
+  await expect(saved.locator('[name="rule:time_stop_bars"]')).toHaveValue('');
+
+  await saved.getByRole('button', { name: 'استعادة القيم المختبَرة' }).click();
+  await expect(saved.locator('[name="rule:exit_mode"]')).toHaveValue('partial');
+  await expect(saved.locator('.rules-note')).toBeHidden();
+
+  await saved.locator('[name="rule:max_trades_per_day"]').fill('0');
+  await page.locator('[data-strategy="ai_scalper"] [type="submit"]').click();
+  await expect(page.locator('[data-strategy="ai_scalper"] [data-error]')).toContainText(
+    'عدد صحيح بين 1 و',
+  );
+});
+
 // --- Admin (P4-T20) --------------------------------------------------------------------------
 
 test('admin: services, data freshness and users', async ({ page }) => {

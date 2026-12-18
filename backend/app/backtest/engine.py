@@ -76,6 +76,9 @@ class EngineConfig:
     lock_trail: bool = False
     intrabar: bool = False  # manage open positions on M1 candles (the runner loads them)
     signal_exit: bool = False  # exit at the next open when features["exit_signal"] is true
+    # After TP1 the rest trails instead of aiming at TP2 (exit_mode "partial" only). None: as the
+    # strategy trades live (its `trail_after_tp1`); a backtest may switch it either way.
+    trail_after_tp1: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -203,6 +206,8 @@ def run_backtest(
     # After TP1 the rest trails at the initial risk, as live (no fixed TP2).
     trail_after = config.exit_mode == "partial" and bool(
         getattr(strategy, "trail_after_tp1", False)
+        if config.trail_after_tp1 is None
+        else config.trail_after_tp1
     )
     if trailing and not {"trail_long", "trail_short"} <= set(features.columns):
         raise ValueError("exit_mode='trail' needs trail_long/trail_short feature columns")

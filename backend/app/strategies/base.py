@@ -135,23 +135,30 @@ class Strategy(ABC):
         return ProfitLock(tuple(levels), "R", bool(o.get("lock_trail"))) if levels else None
 
     @classmethod
-    def signal_risk_reward(cls, vote: Vote) -> float:
-        """The reward/risk the risk check compares with min_risk_reward.
+    def signal_risk_reward(cls, vote: Vote, rules: dict[str, Any] | None = None) -> float:
+        """The reward/risk the risk check compares with min_risk_reward, under the strategy's
+        live `rules` (app.strategies.rules; None = as written in its code).
 
-        A strategy that closes part of the position at TP1 (exit_mode "partial") earns the
-        weighted average of its two targets, not TP1 alone: half at 1 R + half at 2.5 R is
-        1.75 R. Judging it on TP1 only rejected every small-TP1 scalp. Other strategies keep
-        TP1."""
-        o = cls.engine_overrides
-        if o.get("exit_mode") != "partial" or len(vote.take_profits) < 2 or cls.trail_after_tp1:
+        A strategy that closes part of the position at TP1 (exit_mode "partial", set in its
+        code) earns the weighted average of its two targets, not TP1 alone: half at 1 R + half
+        at 2.5 R is 1.75 R. Judging it on TP1 only rejected every small-TP1 scalp. "tp2" earns
+        the last target; the others keep TP1."""
+        from app.strategies.rules import live_rules
+
+        r = rules or live_rules(cls)
+        if r["exit_mode"] == "tp2" and len(vote.take_profits) > 1:
+            return abs(vote.take_profits[-1] - vote.entry) / vote.risk
+        if r["exit_mode"] != "partial" or cls.engine_overrides.get("exit_mode") != "partial":
+            return vote.risk_reward
+        if len(vote.take_profits) < 2 or r["trail_after_tp1"]:
             # A trailing rest has no target: TP1 is the only reward known at entry (S4-2).
             return vote.risk_reward
-        f = float(o.get("partial_fraction", 0.5))
+        f = float(r["partial_fraction"])
         r1, r2 = (abs(t - vote.entry) / vote.risk for t in vote.take_profits[:2])
         return f * r1 + (1 - f) * r2
 
     @classmethod
-    def min_risk_reward(cls, configured: float) -> float:
+    def min_risk_reward(cls, configured: float, rules: dict[str, Any] | None = None) -> float:
         """The minimum reward/risk this strategy's signals must show (the risk check).
 
         The settings' minimum, except for a strategy whose rest trails after TP1: its only known
@@ -159,7 +166,12 @@ class Strategy(ABC):
         its edge is judged by the backtest of those very exits, not by a nominal TP2. Before
         2026-12-16 the reviewer pushed TP2 out until the blend passed, which made the check
         unable to refuse anything (S4-2, docs/plan-ai-scalper-and-coordination.md)."""
-        return TRAIL_MIN_TP1_R if cls.trail_after_tp1 else configured
+        trails = (
+            cls.trail_after_tp1
+            if rules is None
+            else rules["exit_mode"] == "partial" and bool(rules["trail_after_tp1"])
+        )
+        return TRAIL_MIN_TP1_R if trails else configured
 
     def __init__(self, params: "Strategy.Params | dict[str, Any] | None" = None) -> None:
         if isinstance(params, BaseModel):

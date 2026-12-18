@@ -37,42 +37,56 @@ test('form is generated from the strategy schema', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('a strategy that fixes its exit: rules shown, exit locked, run settings say so', async ({
+test('a strategy with its own rules: filled in, every one editable, changes are named', async ({
   page,
 }) => {
   const errors = await open(page);
-  const rules = page.locator('[data-rules]');
-  await expect(rules).toBeHidden(); // london_breakout fixes nothing
-  await expect(page.locator('#bt-exit')).toBeEnabled();
-  await page.locator('#bt-exit').selectOption('tp2');
-
   await page.locator('#bt-strategy').selectOption('ai_scalper');
-  await expect(rules).toBeVisible();
-  await expect(rules.locator('li')).toHaveCount(5);
-  await expect(rules).toContainText('36 شمعة');
-  await expect(page.locator('#bt-exit')).toBeDisabled();
-  await expect(page.locator('#bt-exit')).toHaveValue('partial');
-  await expect(page.locator('[data-exit-hint]')).toBeVisible();
+  // The strategy's live values, all editable.
+  const exit = page.locator('#bt-exit');
+  await expect(exit).toBeEnabled();
+  await expect(exit).toHaveValue('partial');
+  await expect(page.locator('#bt-partial')).toHaveValue('50');
+  await expect(page.locator('[name="trail_after_tp1"]')).toBeChecked();
+  await expect(page.locator('#bt-time-stop')).toHaveValue('36');
+  await expect(page.locator('#bt-max-losses')).toHaveValue('2');
+  await expect(page.locator('#bt-max-trades')).toHaveValue('');
+  await expect(page.locator('[data-live-note]')).toBeHidden();
   await expect(page.locator('#bt-param-session_clock')).toHaveValue('new_york'); // a choice list
 
+  // Same settings twice: one banner instead of eight "no change" deltas.
   await runOnce(page);
-  const settings = page.locator('[data-panel="summary"] .bt-kv').last();
-  await expect(settings.locator('.bt-fixed')).toHaveText('ثابت');
-  await expect(settings).toContainText('الهدف 1 (R)'); // translated parameter names
-  await expect(page.locator('[data-ignored]')).toHaveCount(0); // nothing asked, nothing ignored
-
-  // The same settings again: one banner instead of eight "no change" deltas.
+  await expect(page.locator('[data-panel="summary"] .banner[data-changed]')).toHaveCount(0);
   await page.locator('[data-submit]').click();
   await expect(page.locator('[data-same-result]')).toContainText('الإعدادات نفسها', {
     timeout: 10_000,
   });
   await expect(page.locator('[data-panel="summary"] stat-tile[delta]')).toHaveCount(0);
 
-  // A strategy without fixed rules gets the person's exit back.
+  // Change the exit and the time stop: both are applied and named as differing from live.
   await openSetup(page);
-  await page.locator('#bt-strategy').selectOption('london_breakout');
-  await expect(page.locator('#bt-exit')).toBeEnabled();
-  await expect(page.locator('#bt-exit')).toHaveValue('tp2');
+  await exit.selectOption('tp2');
+  await page.locator('#bt-time-stop').fill('');
+  await expect(page.locator('[data-partial-only]')).toBeHidden();
+  await expect(page.locator('[data-live-note]')).toContainText('طريقة الخروج');
+  await expect(page.locator('form [data-rule="time_stop_bars"]')).toHaveAttribute(
+    'data-changed',
+    '',
+  );
+  await runOnce(page);
+  const settings = page.locator('[data-panel="summary"] .bt-kv').last();
+  await expect(settings.locator('[data-rule="exit_mode"]')).toContainText('الكل عند الهدف 2');
+  await expect(settings.locator('[data-rule="time_stop_bars"]')).toContainText('بلا حد');
+  await expect(settings.locator('.bt-changed')).toHaveCount(2);
+  await expect(settings).toContainText('الهدف 1 (R)'); // translated parameter names
+  await expect(page.locator('[data-panel="summary"] .banner[data-changed]')).toContainText('حياً');
+
+  // One click back to the strategy's values.
+  await openSetup(page);
+  await page.locator('[data-reset-live]').click();
+  await expect(exit).toHaveValue('partial');
+  await expect(page.locator('#bt-time-stop')).toHaveValue('36');
+  await expect(page.locator('[data-live-note]')).toBeHidden();
   expect(errors).toEqual([]);
 });
 

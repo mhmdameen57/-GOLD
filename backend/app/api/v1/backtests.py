@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.backtest.costs import CostModel
 from app.backtest.engine import EngineConfig
 from app.backtest.metrics import eligibility
-from app.backtest.runner import fixed_rules, lock_config
+from app.backtest.runner import lock_config
 from app.backtest.walk_forward import MAX_GRID, expand_grid
 from app.config import get_settings
 from app.core.errors import AppError
@@ -26,8 +26,10 @@ from app.db import get_session
 from app.models.backtest import BacktestRun
 from app.risk.profit_lock import LockMode, check_levels, resolve
 from app.risk.sizing import MAX_RISK_PERCENT
+from app.signals.config import load_configs
 from app.strategies import REGISTRY
 from app.strategies.base import Strategy
+from app.strategies.rules import backtest_rules
 
 router = APIRouter(tags=["backtests"])
 
@@ -71,9 +73,9 @@ class StrategyInfo(BaseModel):
     defaults: dict[str, Any]
     # The strategy's own profit lock in R (ProfitLock.to_dict), or None when it has none.
     profit_lock: dict[str, Any] | None
-    # Engine settings the strategy fixes (exit mode, time stop, daily guards…): a run's own
-    # value for them is ignored, so the backtest page locks those fields.
-    fixed_rules: dict[str, Any]
+    # Engine settings the strategy trades with live (exit mode, time stop, daily guards…): the
+    # backtest page starts from them; a run may change any of them.
+    strategy_rules: dict[str, Any]
 
 
 def _own_lock(cls: type[Strategy]) -> dict[str, Any] | None:
@@ -81,8 +83,21 @@ def _own_lock(cls: type[Strategy]) -> dict[str, Any] | None:
     return None if lock is None else lock.to_dict()
 
 
+async def _live_rules(session: AsyncSession) -> dict[str, dict[str, Any]]:
+    """Each strategy's live rules as backtest engine settings: its code's, with what the
+    settings page changed (app.strategies.rules)."""
+    configs = await load_configs(session)
+    return {
+        name: backtest_rules(cls, configs[name].rules if name in configs else None)
+        for name, cls in REGISTRY.items()
+    }
+
+
 @router.get("/strategies", response_model=list[StrategyInfo])
-async def list_strategies() -> list[StrategyInfo]:
+async def list_strategies(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> list[StrategyInfo]:
+    rules = await _live_rules(session)
     return [
         StrategyInfo(
             name=name,
@@ -91,7 +106,7 @@ async def list_strategies() -> list[StrategyInfo]:
             params_schema=cls.Params.model_json_schema(),
             defaults=cls.Params().model_dump(),
             profit_lock=_own_lock(cls),
-            fixed_rules=fixed_rules(cls),
+            strategy_rules=rules[name],
         )
         for name, cls in sorted(REGISTRY.items())
     ]
@@ -113,9 +128,16 @@ Pips = Annotated[float, Field(ge=0, le=10_000)]
 class ConfigIn(BaseModel):
     initial_balance: float = Field(10_000, gt=0, le=100_000_000)
     risk_percent: float = Field(1.0, gt=0, le=float(MAX_RISK_PERCENT))
-    exit_mode: Literal["partial", "tp1", "tp2"] = "partial"
+    # Exit and daily rules. A field the request leaves out takes the strategy's live value
+    # (strategy_rules); a field it sends is run as sent, and the run records it as changed.
+    exit_mode: Literal["partial", "tp1", "tp2", "trail"] = "partial"
     partial_fraction: float = Field(0.5, gt=0, lt=1)
     max_hold_bars: int | None = Field(None, ge=1)
+    time_stop_bars: int | None = Field(None, ge=1, le=10_000)
+    max_trades_per_day: int | None = Field(None, ge=1, le=100)
+    max_consecutive_losses: int | None = Field(None, ge=1, le=100)
+    signal_exit: bool = False
+    trail_after_tp1: bool | None = None
     # Profit lock (app.risk.profit_lock): the strategy's own rule in R, these pip levels
     # ([trigger, locked], up to 2, optionally stepping on), or off.
     profit_lock: LockMode = "strategy"
@@ -224,24 +246,29 @@ async def create_backtest(
     c = body.config
     cls = REGISTRY[body.strategy]
     lock = resolve(c.profit_lock, c.lock_levels, c.lock_trail, cls)
-    requested = {
+    rules = (await _live_rules(session))[body.strategy]
+    # Two exits need data only some strategies compute: say so instead of failing in the worker.
+    if c.exit_mode == "trail" and rules.get("exit_mode") != "trail":
+        raise AppError(
+            "VALIDATION_ERROR", f"{body.strategy} has no trailing-stop data (exit_mode trail)", 422
+        )
+    if c.signal_exit and not rules.get("signal_exit"):
+        raise AppError("VALIDATION_ERROR", f"{body.strategy} has no exit signal", 422)
+    sent = c.model_dump(exclude={"profit_lock", "lock_levels", "lock_trail"})
+    engine_fields = EngineConfig.__dataclass_fields__
+    # The strategy's live rules are the defaults; whatever the request sets is run as set.
+    config = {
         **EngineConfig().to_dict(),
-        **c.model_dump(exclude={"profit_lock", "lock_levels", "lock_trail"}),
+        **{k: v for k, v in sent.items() if k not in rules},
+        **{k: v for k, v in rules.items() if k in engine_fields},
+        **{k: v for k, v in sent.items() if k in c.model_fields_set},
         **lock_config(lock),
     }
-    # The run stores what it executes: the strategy's own rules win over the request (the runner
-    # applies them too). What was asked and not applied is kept, so the page can say so.
-    rules = fixed_rules(cls)
-    engine_rules = {k: v for k, v in rules.items() if k in requested}
-    config = {
-        **requested,
-        **engine_rules,
-        "fixed_by_strategy": rules,
-        # Only values the request set itself (not defaults it never chose).
-        "ignored_by_strategy": {
-            k: requested[k]
-            for k, v in engine_rules.items()
-            if k in c.model_fields_set and requested[k] != v
+    config |= {
+        "strategy_rules": rules,
+        # Live value of each rule this run changed: the page says the run is not as traded live.
+        "changed_from_strategy": {
+            k: v for k, v in rules.items() if k in c.model_fields_set and config.get(k) != v
         },
     }
     run = BacktestRun(

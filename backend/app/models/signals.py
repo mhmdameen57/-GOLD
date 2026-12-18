@@ -108,6 +108,9 @@ class StrategyConfig(TimestampMixin, Base):
     weight: Mapped[float] = mapped_column(Float, nullable=False, server_default="1")
     params: Mapped[dict[str, Any]]
     disabled_reason: Mapped[str | None] = mapped_column(Text)
+    # Live trading rules changed on the settings page, only what differs from the strategy's
+    # code (app.strategies.rules); {} = as written and tested.
+    rules: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default=text("'{}'"))
 
 
 class EngineSettings(TimestampMixin, Base):

@@ -2,7 +2,8 @@
 
 Same conventions as the backtest engine (app.backtest.engine): the entry fills at the open of the
 first candle after the signal bar (buys pay the spread), stop before target within one candle,
-half closed at TP1 then stop to break-even, the rest at TP2; an optional profit `lock`
+half (`partial`) closed at TP1 then stop to break-even, the rest at TP2 (or, with exit_mode
+"tp1" / "tp2", the whole trade at that target); an optional profit `lock`
 (app.risk.profit_lock) moves the stop toward profit from the next candle. The result is in R,
 before commission. Positions still open after `max_hold` close at the
 candle close ("timeout").
@@ -41,6 +42,10 @@ class OutcomeState:
     lock: dict[str, Any] | None = None  # the profit lock fixed at entry (ProfitLock.to_dict)
     time_stop_minutes: float | None = None  # fixed at entry: no TP1 that long after it → closed
     trail: bool = False  # fixed at entry: after TP1 the stop trails at the initial risk
+    # Fixed at entry (app.strategies.rules): "partial" = `partial` of the trade at TP1, the rest
+    # at TP2; "tp1" / "tp2" = the whole trade at that target.
+    exit_mode: str = "partial"
+    partial: float = PARTIAL
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -116,11 +121,13 @@ def step(
         trail_from_this_candle()
         return _held_too_long(state, candle_time, signal_close, market, close)
 
+    if state.exit_mode in ("tp1", "tp2"):  # one target for the whole trade
+        take_profits = [take_profits[-1] if state.exit_mode == "tp2" else take_profits[0]]
     two_targets = len(take_profits) > 1
     target = take_profits[1] if (state.stage == 1 and two_targets) else take_profits[0]
     if (buy and bar_high >= target) or (not buy and bar_low <= target):
         if state.stage == 0 and two_targets:
-            close(target, PARTIAL, "tp1")
+            close(target, state.partial, "tp1")
             # Break-even from the next candle, unless a profit is already locked above it.
             state.stage = 1
             state.stop = max(state.stop, state.entry) if buy else min(state.stop, state.entry)
@@ -132,7 +139,7 @@ def step(
                 close(tp2, state.remaining, "tp2")
                 return done("tp2")
             return None
-        reason = "tp2" if state.stage == 1 else "tp1"
+        reason = "tp2" if state.stage == 1 or state.exit_mode == "tp2" else "tp1"
         close(target, state.remaining, reason)
         return done(reason)
 

@@ -25,6 +25,7 @@ from app.signals.config import load_configs, load_settings
 from app.signals.lifecycle import can_transition
 from app.signals.serialize import signal_to_dict
 from app.strategies import REGISTRY
+from app.strategies.rules import RulesError, changed_rules, default_rules, live_rules
 
 router = APIRouter(tags=["signals"])
 
@@ -133,16 +134,22 @@ class StrategyUpdate(BaseModel):
     execution_enabled: bool | None = None
     weight: float | None = Field(None, ge=0, le=5)
     params: dict[str, Any] | None = None
+    # Live trading rules (app.strategies.rules): the full set or only some; {} = the code's.
+    rules: dict[str, Any] | None = None
 
 
 def _config_dict(c: StrategyConfig) -> dict[str, Any]:
+    cls = REGISTRY[c.name]
     return {
         "name": c.name,
+        "timeframe": cls.timeframe,
         "enabled": c.enabled,
         "execution_enabled": c.execution_enabled,
         "weight": c.weight,
-        "params": {**REGISTRY[c.name].Params().model_dump(), **(c.params or {})},
+        "params": {**cls.Params().model_dump(), **(c.params or {})},
         "disabled_reason": c.disabled_reason,
+        "rules": live_rules(cls, c.rules),
+        "default_rules": default_rules(cls),
     }
 
 
@@ -170,6 +177,18 @@ async def update_strategy_config(
                 {"errors": exc.errors(include_url=False)},
             ) from exc
         config.params = body.params
+    if body.rules is not None:
+        try:
+            config.rules = changed_rules(REGISTRY[name], body.rules)
+        except ValidationError as exc:
+            raise AppError(
+                "VALIDATION_ERROR",
+                "invalid strategy rules",
+                422,
+                {"errors": exc.errors(include_url=False)},
+            ) from exc
+        except RulesError as exc:
+            raise AppError("VALIDATION_ERROR", str(exc), 422) from exc
     if body.enabled is not None:
         config.enabled = body.enabled
         config.disabled_reason = None if body.enabled else "USER"

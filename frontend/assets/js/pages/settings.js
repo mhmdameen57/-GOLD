@@ -704,9 +704,222 @@ async function loadEligibility(name) {
   renderEligibility(name);
 }
 
+// --- A strategy's live trading rules (exits, daily guards), as the API keeps them ----------------
+
+const TF_MINUTES = { M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4: 240, D1: 1440 };
+const RULE_NUMBERS = [
+  ['time_stop_bars', 10_000],
+  ['max_trades_per_day', 100],
+  ['max_consecutive_losses', 100],
+];
+const listText = (items) =>
+  new Intl.ListFormat(document.documentElement.lang || 'ar').format(items);
+
+function duration(minutes) {
+  if (minutes < 60) return t('backtest.minutes', { n: formatNumber(minutes, { digits: 0 }) });
+  if (minutes < 2 * 1440)
+    return t('backtest.hours', { n: formatNumber(minutes / 60, { digits: 1 }) });
+  return t('backtest.days', { n: formatNumber(minutes / 1440, { digits: 1 }) });
+}
+
+/** A rule's value in words, for the "differs from what was tested" note. */
+function ruleText(key, v, timeframe) {
+  if (key === 'exit_mode') return t(`backtest.exit_${v}`);
+  if (key === 'partial_fraction') return `${formatNumber(v * 100, { digits: 0 })}%`;
+  if (typeof v === 'boolean') return t(v ? 'common.yes' : 'common.no');
+  if (v === null || v === undefined) return t('backtest.no_limit');
+  if (key === 'time_stop_bars') {
+    const time = duration(v * (TF_MINUTES[timeframe] ?? 1));
+    return t('backtest.bars_value', { n: formatNumber(v, { digits: 0 }), time });
+  }
+  return formatNumber(v, { digits: 0 });
+}
+
+/**
+ * The rules group of one strategy's form: what it trades with live, starting from what it was
+ * tested with. Returns the group, a reader for the save (throws a message when a value is out
+ * of range) and an updater for the "differs from the test" marks.
+ */
+function rulesGroup(config, id, admin) {
+  const tested = config.default_rules;
+  const current = config.rules;
+  const fixedTrail = tested.exit_mode === 'trail'; // its own trailing stop: nothing else fits
+  const modes = fixedTrail ? ['trail'] : ['partial', 'tp1', 'tp2'];
+  const exit = h(
+    'select',
+    { id: `${id}-exit`, class: 'select', name: 'rule:exit_mode', disabled: !admin || fixedTrail },
+    modes.map((m) =>
+      h('option', { value: m, selected: current.exit_mode === m }, t(`backtest.exit_${m}`)),
+    ),
+  );
+  const partial = h('input', {
+    id: `${id}-partial`,
+    class: 'input num',
+    type: 'number',
+    name: 'rule:partial_pct',
+    min: 10,
+    max: 90,
+    step: 5,
+    inputmode: 'numeric',
+    value: String(Math.round(current.partial_fraction * 100)),
+    disabled: !admin,
+  });
+  const trail = h('input', {
+    type: 'checkbox',
+    name: 'rule:trail_after_tp1',
+    checked: current.trail_after_tp1,
+    disabled: !admin,
+  });
+  const timeHint = h('p', { class: 'field-hint', id: `${id}-time-stop-hint` });
+  const numbers = Object.fromEntries(
+    RULE_NUMBERS.map(([key, max]) => [
+      key,
+      h('input', {
+        id: `${id}-${key}`,
+        class: 'input num',
+        type: 'number',
+        name: `rule:${key}`,
+        min: 1,
+        max,
+        step: 1,
+        inputmode: 'numeric',
+        placeholder: t('backtest.no_limit'),
+        value: current[key] ?? '',
+        disabled: !admin,
+        ...(key === 'time_stop_bars' ? { 'aria-describedby': `${id}-time-stop-hint` } : {}),
+      }),
+    ]),
+  );
+  const field = (key, control, ...extra) =>
+    h(
+      'div',
+      { class: 'field', dataset: { rule: key } },
+      h('label', { for: control.id }, t(`backtest.${key}`)),
+      control,
+      ...extra,
+    );
+  const partialRow = h(
+    'div',
+    { class: 'settings-grid', dataset: { partialOnly: '' } },
+    field('partial_fraction', partial),
+    h(
+      'label',
+      { class: 'checkbox rule-check', dataset: { rule: 'trail_after_tp1' } },
+      trail,
+      t('backtest.trail_after_tp1'),
+    ),
+  );
+  const diff = h('p', { 'data-rules-diff': '' });
+  const reset = h(
+    'button',
+    { type: 'button', class: 'btn btn-secondary btn-sm', hidden: !admin },
+    t('settings.s_rules_reset'),
+  );
+  const note = h(
+    'div',
+    { class: 'banner banner-warning rules-note', role: 'status', hidden: true },
+    h(
+      'div',
+      { class: 'rules-note-body' },
+      diff,
+      h(
+        'div',
+        { class: 'row' },
+        reset,
+        h('a', { href: '/backtest.html', class: 'text-sm' }, t('settings.s_rules_backtest')),
+      ),
+    ),
+  );
+
+  function read() {
+    const rules = { exit_mode: exit.value, trail_after_tp1: trail.checked };
+    const pct = Number(partial.value);
+    if (!(Number.isInteger(pct) && pct >= 10 && pct <= 90)) {
+      throw new Error(t('backtest.invalid_rule_pct', { name: t('backtest.partial_pct') }));
+    }
+    rules.partial_fraction = pct / 100;
+    for (const [key, max] of RULE_NUMBERS) {
+      const raw = numbers[key].value.trim();
+      const n = Number(raw);
+      if (raw !== '' && !(Number.isInteger(n) && n >= 1 && n <= max)) {
+        throw new Error(t('backtest.invalid_rule', { name: t(`backtest.${key}`), max }));
+      }
+      rules[key] = raw === '' ? null : n;
+    }
+    return rules;
+  }
+
+  function update() {
+    partialRow.hidden = exit.value !== 'partial';
+    const bars = Number(numbers.time_stop_bars.value);
+    timeHint.textContent =
+      numbers.time_stop_bars.value.trim() && bars > 0
+        ? `≈ ${duration(bars * (TF_MINUTES[config.timeframe] ?? 1))}`
+        : t('backtest.empty_no_limit');
+    let rules;
+    try {
+      rules = read();
+    } catch {
+      return; // the save says what is wrong
+    }
+    const changed = Object.keys(tested).filter(
+      (k) =>
+        rules[k] !== undefined &&
+        (k === 'partial_fraction'
+          ? Math.abs(rules[k] - tested[k]) > 1e-9
+          : (rules[k] ?? null) !== (tested[k] ?? null)),
+    );
+    for (const el of group.querySelectorAll('[data-rule]')) {
+      el.toggleAttribute('data-changed', changed.includes(el.dataset.rule));
+    }
+    note.hidden = !changed.length;
+    diff.textContent = t('settings.s_rules_changed', {
+      list: listText(
+        changed.map((k) =>
+          t('settings.s_rules_item', {
+            name: t(`backtest.${k}`),
+            value: ruleText(k, tested[k], config.timeframe),
+          }),
+        ),
+      ),
+    });
+  }
+
+  reset.addEventListener('click', () => {
+    exit.value = tested.exit_mode;
+    partial.value = String(Math.round(tested.partial_fraction * 100));
+    trail.checked = tested.trail_after_tp1;
+    for (const [key] of RULE_NUMBERS) numbers[key].value = tested[key] ?? '';
+    exit.dispatchEvent(new Event('change', { bubbles: true })); // the form becomes dirty
+    update();
+  });
+
+  const group = h(
+    'fieldset',
+    { class: 'settings-group rules-group', dataset: { rules: '' } },
+    h('legend', {}, t('settings.s_rules')),
+    h('p', { class: 'field-hint' }, t('settings.s_rules_hint')),
+    h('div', { class: 'settings-grid' }, field('exit_mode', exit)),
+    partialRow,
+    h(
+      'div',
+      { class: 'settings-grid rules-numbers' },
+      field('time_stop_bars', numbers.time_stop_bars, timeHint),
+      field('max_trades_per_day', numbers.max_trades_per_day),
+      field('max_consecutive_losses', numbers.max_consecutive_losses),
+    ),
+    note,
+  );
+  group.addEventListener('input', update);
+  group.addEventListener('change', update);
+  update();
+  return { group, read };
+}
+
 function strategyItem(config) {
   const admin = !locked();
   const id = `st-${config.name}`;
+  const rules = config.rules && config.default_rules ? rulesGroup(config, id, admin) : null;
   const enabled = h('input', {
     type: 'checkbox',
     name: 'enabled',
@@ -797,6 +1010,7 @@ function strategyItem(config) {
         modeHint,
       ),
     ),
+    rules?.group ?? null,
     params.length
       ? h(
           'details',
@@ -828,6 +1042,14 @@ function strategyItem(config) {
       const value = Number(input.value);
       body.params[input.name.slice(6)] =
         Number.isFinite(value) && input.value.trim() !== '' ? value : input.value;
+    }
+    if (rules) {
+      try {
+        body.rules = rules.read();
+      } catch (err) {
+        setFormError(errorBox, err.message);
+        return;
+      }
     }
     await whileBusy(form.querySelector('[type="submit"]'), 'common.saving', async () => {
       try {
