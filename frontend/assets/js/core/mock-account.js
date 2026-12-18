@@ -526,6 +526,20 @@ export async function currentSettings(fixture) {
   return (state.settings ??= await fixture('settings'));
 }
 
+/** GET /strategies as the API builds it: each strategy's rules with the settings page's changes
+ *  (app.strategies.rules.backtest_rules), so a backtest starts from how it trades live. */
+export async function liveStrategies(fixture) {
+  const list = await fixture('strategies');
+  return list.map((s) => {
+    const c = state.configs?.find((x) => x.name === s.name);
+    if (!c) return s;
+    const changed = Object.entries(c.rules).filter(([k, v]) => v !== c.default_rules[k]);
+    return changed.length
+      ? { ...s, strategy_rules: { ...s.strategy_rules, ...Object.fromEntries(changed) } }
+      : s;
+  });
+}
+
 export function settingsRoutes(fixture) {
   const settings = () => currentSettings(fixture);
   // As app.strategies.rules: the code's rules, and the live ones the settings page may change.

@@ -13,8 +13,10 @@ import {
   formatPrice,
   formatR,
 } from '../core/format.js';
+import { errorText } from '../core/auth.js';
 import { hasKey, t } from '../core/i18n.js';
 import { describeLock, levelsProblem } from '../core/profit-lock.js';
+import { store } from '../core/store.js';
 import { bidiText, timeAgo } from '../core/ui.js';
 import { renderUnderwater } from './underwater.js';
 
@@ -25,6 +27,7 @@ const MAX_POLL_RETRIES = 10; // consecutive timeouts/network errors before givin
 
 await boot();
 const { toast } = await import('../components/app-toast.js');
+const { confirmDialog } = await import('../components/app-modal.js');
 
 const $ = (sel) => document.querySelector(sel);
 const form = $('[data-form]');
@@ -886,6 +889,9 @@ function setStatus(run) {
     h('span', { class: 'num bt-nowrap' }, period(run)),
   );
   $('[data-reuse]').hidden = !run.config;
+  // Live settings are the admin's (the API refuses anyone else): a finished run only.
+  $('[data-apply-live]').hidden =
+    !run.config || run.status !== 'done' || store.get('user')?.role !== 'admin';
 }
 
 /** Queued → running → done, with the time since it was queued (the API gives no percentage). */
@@ -1378,6 +1384,111 @@ function applyRun(run) {
   toast(t('backtest.reused'), { type: 'success' });
 }
 
+// --- Use a run's settings for live trading (settings → strategies, as the API keeps them) ------
+
+const LIVE_RULES = RULES.filter((k) => k !== 'signal_exit'); // the exit signal is tsmom's own
+
+/** What PUT /strategy-configs/{name} needs to trade like the run, and the lines that change. */
+function liveChange(run, cfg) {
+  const ran = effectiveRules(run);
+  const rules = Object.fromEntries(LIVE_RULES.map((k) => [k, ran[k] ?? null]));
+  // A run that left it unset traded the strategy's own value (EngineConfig: None = the code's).
+  rules.trail_after_tp1 = Boolean(ran.trail_after_tp1 ?? cfg.default_rules?.trail_after_tp1);
+  rules.partial_fraction ??= cfg.rules.partial_fraction;
+  if (rules.exit_mode !== 'partial') {
+    // Partial-exit details don't apply to this exit: keep the live ones, not as a change.
+    rules.partial_fraction = cfg.rules.partial_fraction;
+    rules.trail_after_tp1 = cfg.rules.trail_after_tp1;
+  }
+  // Parameters the strategy still has; a walk-forward grid has no single value to move.
+  const params = { ...cfg.params };
+  for (const [k, v] of Object.entries(run.params ?? {})) if (k in params) params[k] = v;
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const tf = cfg.timeframe;
+  const items = [
+    ...LIVE_RULES.filter((k) => !same(rules[k], cfg.rules[k])).map((k) => ({
+      name: ruleLabel(k),
+      to: ruleValue(k, rules[k], tf),
+      from: ruleValue(k, cfg.rules[k], tf),
+    })),
+    ...Object.keys(params)
+      .filter((k) => !same(params[k], cfg.params[k]))
+      .map((k) => ({
+        name: paramLabel(k),
+        to: valueText(params[k]),
+        from: valueText(cfg.params[k]),
+      })),
+  ];
+  return { body: { rules, params }, items };
+}
+
+async function applyToLive(run, button) {
+  const name = strategyName(run.strategy);
+  let cfg;
+  try {
+    cfg = (await api.get('/strategy-configs')).find((c) => c.name === run.strategy);
+  } catch (err) {
+    toast(errorText(err), { type: 'error' });
+    return;
+  }
+  if (!cfg) {
+    toast(t('common.error_generic'), { type: 'error' });
+    return;
+  }
+  const { body, items } = liveChange(run, cfg);
+  if (!items.length) {
+    toast(t('backtest.apply_live_same', { name }), { type: 'info' });
+    return;
+  }
+  const grid = Object.keys(run.grid?.values ?? {});
+  const failedGate = run.eligibility && !run.eligibility.passed;
+  const ok = await confirmDialog({
+    title: t('backtest.apply_live_title'),
+    body: t('backtest.apply_live_body', { name }),
+    content: h(
+      'div',
+      { class: 'bt-apply-live' },
+      failedGate ? h('p', { class: 'banner banner-warning' }, t('backtest.apply_live_gate')) : null,
+      h('strong', {}, t('backtest.apply_live_changes')),
+      h(
+        'ul',
+        { role: 'list', dataset: { applyChanges: '' } },
+        items.map((i) => h('li', {}, ...bidiText(t('backtest.apply_live_item', i)))),
+      ),
+      grid.length
+        ? h(
+            'p',
+            { class: 'muted text-sm' },
+            t('backtest.apply_live_grid', { list: listText(grid.map(paramLabel)) }),
+          )
+        : null,
+      cfg.enabled ? null : h('p', { class: 'muted text-sm' }, t('backtest.apply_live_off')),
+      h('p', { class: 'muted text-sm' }, t('backtest.apply_live_not_moved')),
+    ),
+    confirmText: t('backtest.apply_live_confirm'),
+    danger: Boolean(failedGate),
+    opener: button,
+  });
+  if (!ok) return;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    await api.put(`/strategy-configs/${encodeURIComponent(run.strategy)}`, body);
+    toast(t('backtest.apply_live_done', { name }), { type: 'success' });
+    // The form starts from the live values: they changed.
+    strategies = await api.get('/strategies');
+    if (strategySelect.value === run.strategy) {
+      const s = strategyOf(run.strategy);
+      setRuleFields(liveRules(s), s);
+    }
+  } catch (err) {
+    toast(errorText(err), { type: 'error' });
+  } finally {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+  }
+}
+
 // --- Config panel: collapsible on phones, costs summary --------------------------------------
 
 const config = $('[data-config]');
@@ -1630,6 +1741,10 @@ async function init() {
   for (const name of COSTS) form.elements[name].addEventListener('input', updateCostsSummary);
   updateCostsSummary();
   $('[data-reuse]').addEventListener('click', () => current && applyRun(current));
+  $('[data-apply-live]').addEventListener(
+    'click',
+    (e) => current && applyToLive(current, e.currentTarget),
+  );
   toggle.addEventListener('click', () =>
     setConfigOpen(toggle.getAttribute('aria-expanded') !== 'true'),
   );

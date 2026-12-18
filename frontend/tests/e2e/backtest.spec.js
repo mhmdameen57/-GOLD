@@ -90,6 +90,41 @@ test('a strategy with its own rules: filled in, every one editable, changes are 
   expect(errors).toEqual([]);
 });
 
+test("a run's settings can be used for live trading, after a confirmation naming each change", async ({
+  page,
+}) => {
+  const errors = await open(page);
+  await page.locator('#bt-strategy').selectOption('ai_scalper');
+  await page.locator('#bt-exit').selectOption('tp2');
+  await page.locator('#bt-time-stop').fill('');
+  await runOnce(page);
+
+  const apply = page.locator('[data-apply-live]');
+  await expect(apply).toBeVisible();
+  await apply.click();
+  const dialog = page.getByRole('dialog');
+  const changes = dialog.locator('[data-apply-changes] li');
+  await expect(changes).toHaveCount(2);
+  await expect(changes.first()).toContainText('الكل عند الهدف 2');
+  await expect(dialog).toContainText('نسبة المخاطرة'); // what is not moved is said
+  // Cancel changes nothing.
+  await dialog.getByRole('button', { name: 'إلغاء' }).click();
+  await expect(dialog).toBeHidden();
+
+  await apply.click();
+  await dialog.getByRole('button', { name: 'اعتماد', exact: true }).click();
+  await expect(page.locator('.toast').last()).toContainText('يتداول حياً بإعدادات هذا الاختبار');
+  // The form starts from the live values, which are now the run's.
+  await openSetup(page);
+  await expect(page.locator('#bt-exit')).toHaveValue('tp2');
+  await expect(page.locator('[data-live-note]')).toBeHidden();
+  // Nothing left to move: no dialog.
+  await apply.click();
+  await expect(page.locator('.toast').last()).toContainText('بهذه الإعدادات أصلاً');
+  await expect(dialog).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('a second run shows the change from the previous run of the same strategy', async ({
   page,
 }) => {

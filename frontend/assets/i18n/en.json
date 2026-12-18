@@ -413,7 +413,19 @@
     "changed_item": "{name}: “{value}” here, “{live}” live.",
     "changed_note": "The result measures the strategy with these settings, not as it trades live.",
     "invalid_rule": "{name}: a whole number from 1 to {max}, or leave it empty",
-    "invalid_rule_pct": "{name}: from 10 to 90"
+    "invalid_rule_pct": "{name}: from 10 to 90",
+    "apply_live": "Use for live trading",
+    "apply_live_title": "Use this run's settings for live trading",
+    "apply_live_body": "{name} will trade live and on paper with these settings from its next trade. Open trades keep their rules.",
+    "apply_live_changes": "What changes",
+    "apply_live_item": "{name}: {to}; now {from}",
+    "apply_live_not_moved": "Risk, starting balance, costs and the profit lock are not moved: they are account-wide settings on the settings page.",
+    "apply_live_grid": "Walk-forward grid parameters are not moved ({list}). Pick one value for each and run again.",
+    "apply_live_gate": "This run did not pass the acceptance gate: using it may mean trading losing settings.",
+    "apply_live_off": "The strategy is off now: the settings are saved and apply once it is turned on.",
+    "apply_live_confirm": "Apply",
+    "apply_live_done": "{name} now trades live with this run's settings.",
+    "apply_live_same": "{name} already trades live with these settings."
   },
   "exit": {
     "sl": "Stop",

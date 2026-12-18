@@ -257,11 +257,11 @@ const routes = [
         },
       }),
   ],
-  ['GET', /^\/strategies$/, async () => ok(await fixture('strategies'))],
+  ['GET', /^\/strategies$/, async () => ok(await account.liveStrategies(fixture))],
   [
     'POST',
     /^\/backtests$/,
-    async ({ body }) => backtests.createRun(body, await fixture('strategies')),
+    async ({ body }) => backtests.createRun(body, await account.liveStrategies(fixture)),
   ],
   ['GET', /^\/backtests$/, ({ query }) => backtests.listRuns(Number(query?.limit ?? 20))],
   ['GET', /^\/backtests\/([\w-]+)$/, (_req, [, id]) => backtests.getRun(id)],

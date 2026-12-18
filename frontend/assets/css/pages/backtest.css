@@ -484,3 +484,21 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The changes listed in the "use for live trading" confirmation. */
+.bt-apply-live {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.bt-apply-live ul {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+
+.bt-apply-live .banner {
+  margin: 0;
+}
